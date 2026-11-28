@@ -231,6 +231,9 @@ minutes: mark a new integration test `slow` when CI's durations show it past tha
   clear them after a test (`tests/test_pointing_integration.py`).
 - Set those index errors with the mount already on the field: changed just before
   a go to, the next frame once landed right on the target, with no error to correct.
+- ZWO's camera driver reads `STREAMING_EXPOSURE` only when its stream starts: a new
+  video exposure needs the stream restarted. The CCD simulator's stream, started again
+  right after it stops, never sends another frame (until indiserver restarts).
 - The ZWO AM5/AM7 keeps a sync away from the pole, but at home (Dec −90°) goes
   back to −90° at its next poll.
 

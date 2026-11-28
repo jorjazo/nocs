@@ -123,6 +123,11 @@ def test_stream_preview_region_and_recording(api: TestClient) -> None:
     current = state(api)["video"]["frame"]
     assert (current["frame_width"], current["frame_height"]) == (sensor["width"], sensor["height"])
 
+    # A new exposure restarts the stream (ZWO's driver reads it only then).
+    assert api.put("/api/video/settings", json={"exposure": 0.02}).status_code == 204
+    wait(api, lambda s: (f := s["video"]["frame"]) is not None and f["seq"] > newer + 3)
+    assert state(api)["video"]["exposure"] == 0.02
+
     # Explore cannot take the camera meanwhile.
     response = api.post("/api/cameras/main_camera/loop", json={"exposure": 1})
     assert response.status_code == 409, response.text

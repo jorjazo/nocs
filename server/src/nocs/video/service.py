@@ -61,6 +61,9 @@ RECORDING_KIND = "recording"
 RECORDING_HOLDS = (Role.MOUNT.value, Role.FOCUSER.value, Role.FILTER_WHEEL.value)
 """What a recording keeps still besides the camera the stream holds."""
 EXPOSURE_DEFAULT = 0.01
+RESTART_PAUSE = 0.25
+"""Seconds between stopping the stream and starting it again (plus the frame's own
+exposure, up to as much again)."""
 PREVIEW_BYTES = 8_000_000
 """Bytes of raw frames a second the preview takes at most (each BLOB costs the Pi's CPU)."""
 PREVIEW_FPS = (1.0, 10.0)
@@ -274,8 +277,8 @@ class VideoService:
         region: Region | None = None,
         full_frame: bool = False,
     ) -> None:
-        """Change what the stream takes; while it streams, at once (a new region or depth
-        restarts it). Refused while recording."""
+        """Change what the stream takes; while it streams, at once (a new exposure, region
+        or depth restarts it). Refused while recording."""
         if self._recording is not None:
             raise VideoError("a recording is running: stop it first")
         camera = self._camera()
@@ -307,11 +310,14 @@ class VideoService:
         self._publish()
         if not self._streaming:
             return
-        if settings.region != previous.region or settings.depth != previous.depth:
+        # ZWO's driver reads the exposure only when its stream starts.
+        if (
+            settings.region != previous.region
+            or settings.depth != previous.depth
+            or settings.exposure != previous.exposure
+        ):
             self._restart.set()
             return
-        if settings.exposure != previous.exposure:
-            await camera.set_stream_exposure(settings.exposure)
         if settings.gain is not None and settings.gain != previous.gain:
             await camera.set_gain(settings.gain)
 
@@ -442,6 +448,10 @@ class VideoService:
                 await self._stream(camera)
                 self._streaming = False
                 await camera.stop_stream()
+                # The CCD simulator's stream thread finishes the frame it is on after
+                # the stream stops, and sends none ever again if the stream starts
+                # meanwhile.
+                await asyncio.sleep(min(applied.exposure, RESTART_PAUSE) + RESTART_PAUSE)
         except Exception as e:
             self._error = str(e) or type(e).__name__
             raise

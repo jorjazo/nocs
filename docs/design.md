@@ -314,6 +314,8 @@ stopping it before a FAT drive's 4 GB limit or a full drive.
   1080p, 11 at full frame). ZWO's SDK reads the whole sensor again after a change of
   format or speed, so the region is set last, right before the stream. Drivers that
   stream the whole sensor anyway get it cut by the stream manager.
+- A new exposure, region or depth restarts the stream: ZWO's driver reads the
+  exposure only when its stream starts. Gain applies at once.
 - ZWO cameras stream with `BandWidth` at 90 and `HighSpeedMode` on (their defaults
   halve the frame rate); the video puts both back when it stops.
 - The depth offered is what is recorded: RAW8 or RAW16 where the camera has video
