@@ -52,7 +52,13 @@ def to_stack_image(data: Mono16, pattern: str | None) -> Image:
         cells = data[:h, :w]
         out = np.empty((h // 2, w // 2, 3), dtype=np.float32)
         out[..., 0] = cells[b[0] :: 2, b[1] :: 2]
-        np.add(cells[g1[0] :: 2, g1[1] :: 2], cells[g2[0] :: 2, g2[1] :: 2], out=out[..., 1])
+        # In float: two greens above 32767 overflow a 16-bit sum (bright star cores).
+        np.add(
+            cells[g1[0] :: 2, g1[1] :: 2],
+            cells[g2[0] :: 2, g2[1] :: 2],
+            out=out[..., 1],
+            dtype=np.float32,
+        )
         out[..., 1] *= np.float32(0.5)
         out[..., 2] = cells[r[0] :: 2, r[1] :: 2]
         return out
