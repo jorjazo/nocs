@@ -126,7 +126,8 @@ possible:
 
 - **Network:** access point mode (default on first boot), station mode (join
   an existing Wi-Fi network), automatic fallback to AP when the known network is
-  lost, Ethernet. Via NetworkManager.
+  lost, a role for each Wi-Fi interface (the Pi's own and USB adapters), Ethernet.
+  Via NetworkManager.
 - **Storage:** detection, mounting, ejection and formatting of USB drives;
   free-space monitoring. Formatting erases the whole drive into one exFAT
   partition (MBR, GPT above 2 TiB): files of any size, read and written by
@@ -375,6 +376,15 @@ parks the mount. Observatory devices will plug into this later.
   and the network and the name are NOCS's.
 - Station mode to join home Wi-Fi; Ethernet supported.
 - If the station network is lost, fall back to access point automatically.
+- Each Wi-Fi interface (the Pi's own, USB adapters) has a role: at most one is the
+  station, which joins the known networks (all interfaces share them: they are bound
+  to the station's interface), at most one the access point, and the rest are off.
+  By default the Pi's own is the station and none is the access point. The fallback
+  above is the station's while no interface is the access point, or its adapter is
+  unplugged; with an access point of its own, a phone on it stays there while the
+  station joins a network, and gets internet through it (NetworkManager's shared
+  mode). When neither role's interface is plugged in, the first one there is the
+  station, so the box stays reachable.
 - A station that stays connected but receives nothing for a minute, not even its
   gateway's answer to a ping, joins its network again: the Pi's Wi-Fi has stalled
   that way with NetworkManager still calling it connected. Wi-Fi power saving is off.

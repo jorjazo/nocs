@@ -380,6 +380,10 @@ export const en = {
     joinHint: (ssid: string, host: string) =>
       `The box leaves its access point to join ${ssid}. Join ${ssid} on this phone too and open http://${host}.local. If the box cannot join, its access point comes back within a minute.`,
     joinStarted: (ssid: string) => `Joining ${ssid}: switch this phone to it.`,
+    joinHintBeside: (ssid: string) =>
+      `The box joins ${ssid} with its station and keeps its access point: this phone may stay on it.`,
+    joinStartedBeside: (ssid: string) => `Joining ${ssid}.`,
+    joinNoStation: "No interface is the station: make one the station to join a network.",
     accessPoint: "Access point",
     apName: "Name",
     apPassword: "New password",
@@ -388,8 +392,14 @@ export const en = {
     countryHint: "Where the box is: the channels the radio may use.",
     save: "Save",
     saved: "Saved.",
-    mode: "Mode",
-    modes: { auto: "Automatic", ap: "Access point", station: "Known networks" },
+    interfaces: "Wi-Fi interfaces",
+    builtIn: "Built-in Wi-Fi",
+    usbAdapter: "USB adapter",
+    unplugged: "Unplugged",
+    off: "Off",
+    roles: { station: "Station", ap: "Access point", off: "Off" },
+    rolesHint:
+      "The station joins the networks the box knows; the access point is the box's own Wi-Fi. While no interface is the access point, the station opens one when it finds no network.",
   },
   tailscale: {
     title: "Tailscale",

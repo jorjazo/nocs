@@ -28,6 +28,7 @@
   import { formatDecimal } from "../lib/format";
   import { i18n } from "../lib/i18n";
   import { live } from "../lib/live.svelte";
+  import { onAir } from "../lib/network";
   import { boxSetup, guessCountry } from "../lib/setup.svelte";
 
   const t = $derived(i18n.t);
@@ -53,7 +54,7 @@
   const join = $derived(joining && ssid.trim() ? ssid.trim() : null);
   // The box on its access point (this phone, most likely, on it too); otherwise on a
   // network or a cable, where the access point takes the new password next time.
-  const onAp = $derived(network?.mode === "ap");
+  const onAp = $derived(network ? onAir(network).ap : false);
 
   // The site: the active one if the box has one already (it may have been set up
   // before), or a new one typed in, or filled from a mount or GPS that happens to be

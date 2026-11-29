@@ -8109,22 +8109,36 @@
       "title": "NetworkJoinRequest",
       "type": "object"
     },
-    "NetworkModeRequest": {
+    "NetworkRolesRequest": {
       "additionalProperties": false,
+      "description": "Which interface is the station and which the access point: never the same one,\nnot both none. The other interfaces are off.",
       "properties": {
-        "pin": {
-          "enum": [
-            "auto",
-            "ap",
-            "station"
-          ],
-          "type": "string"
+        "ap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "station": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "pin"
+        "station",
+        "ap"
       ],
-      "title": "NetworkModeRequest",
+      "title": "NetworkRolesRequest",
       "type": "object"
     },
     "NetworkSetupRequest": {
@@ -8173,6 +8187,17 @@
       "additionalProperties": false,
       "description": "The appliance's network, managed by nocs-system (ADR 0028).",
       "properties": {
+        "ap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The interface that is the access point."
+        },
         "ap_clients": {
           "description": "Devices on the access point now.",
           "type": "integer"
@@ -8192,6 +8217,13 @@
         "ethernet": {
           "description": "A cable is connected.",
           "type": "boolean"
+        },
+        "interfaces": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WifiInterface"
+          },
+          "description": "The Wi-Fi interfaces by name: those plugged in and those with a role.",
+          "type": "object"
         },
         "joining": {
           "anyOf": [
@@ -8221,28 +8253,11 @@
             }
           ]
         },
-        "mode": {
-          "enum": [
-            "ap",
-            "station",
-            "none"
-          ],
-          "type": "string"
-        },
-        "pin": {
-          "description": "auto: station when a known network is in range, else access point.",
-          "enum": [
-            "auto",
-            "ap",
-            "station"
-          ],
-          "type": "string"
-        },
         "set_up": {
           "description": "The owner has set the access point's country and password (the first run, which comes before anything else until then); the default password may stay.",
           "type": "boolean"
         },
-        "ssid": {
+        "station": {
           "anyOf": [
             {
               "type": "string"
@@ -8251,7 +8266,7 @@
               "type": "null"
             }
           ],
-          "description": "The network joined, as a station."
+          "description": "The interface that joins the known networks (all interfaces share them). Without an access point interface, it opens an access point of its own when it has no network."
         },
         "wifi": {
           "description": "The box has a Wi-Fi device.",
@@ -8260,10 +8275,10 @@
       },
       "required": [
         "wifi",
-        "mode",
-        "ssid",
+        "interfaces",
+        "station",
+        "ap",
         "ethernet",
-        "pin",
         "country",
         "ap_ssid",
         "set_up",
@@ -15108,6 +15123,63 @@
         "ZW"
       ],
       "type": "string"
+    },
+    "WifiInterface": {
+      "additionalProperties": false,
+      "description": "A Wi-Fi interface of the box: the Pi's own or a USB adapter.",
+      "properties": {
+        "ap_capable": {
+          "description": "Its radio can be an access point (False unplugged).",
+          "type": "boolean"
+        },
+        "mode": {
+          "description": "What it is doing now.",
+          "enum": [
+            "ap",
+            "station",
+            "none"
+          ],
+          "type": "string"
+        },
+        "present": {
+          "description": "Plugged in; an unplugged one keeps its role.",
+          "type": "boolean"
+        },
+        "role": {
+          "description": "The role the owner gave it: at most one station and one access point.",
+          "enum": [
+            "station",
+            "ap",
+            "off"
+          ],
+          "type": "string"
+        },
+        "ssid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The network it joined, as a station."
+        },
+        "usb": {
+          "description": "A USB adapter, not the computer's own Wi-Fi.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "present",
+        "usb",
+        "ap_capable",
+        "role",
+        "mode",
+        "ssid"
+      ],
+      "title": "WifiInterface",
+      "type": "object"
     },
     "WifiNetwork": {
       "additionalProperties": false,

@@ -8,7 +8,8 @@
   }: {
     // Accessible name of the group.
     label: string;
-    options: readonly { value: T; label: string }[];
+    // An option may be disabled on its own (one the device cannot take).
+    options: readonly { value: T; label: string; disabled?: boolean }[];
     value: T;
     disabled?: boolean;
     onchange: (value: T) => void;
@@ -36,7 +37,7 @@
       role="radio"
       aria-checked={option.value === value}
       class:selected={option.value === value}
-      {disabled}
+      disabled={disabled || option.disabled}
       onclick={() => onchange(option.value)}>
       {option.label}
     </button>

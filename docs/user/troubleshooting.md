@@ -30,7 +30,9 @@ it altogether.
 
 **The phone keeps leaving the box's Wi-Fi.** The phone prefers networks with
 internet. Turn off "switch to mobile data" (Android) or "Wi-Fi assist" (iOS), or
-answer "stay connected" when the phone asks.
+answer "stay connected" when the phone asks. With a USB Wi-Fi adapter, make one
+interface the access point and the other the station (Rig → Network): the access
+point then has the home network's internet whenever the station is on it.
 
 **I renamed the box and the app asks me to pair again.** A phone is paired with the
 name it used: after a rename, open `http://<new name>.local` and pair it with your

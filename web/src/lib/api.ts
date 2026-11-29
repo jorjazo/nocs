@@ -50,7 +50,7 @@ import type {
   MountSiteRequest,
   NetworkForgetRequest,
   NetworkJoinRequest,
-  NetworkModeRequest,
+  NetworkRolesRequest,
   NetworkSetupRequest,
   NightInfo,
   ObserverRequest,
@@ -297,8 +297,9 @@ export function setAccessPoint(body: AccessPointRequest): Promise<void> {
   return request("PUT", "/api/system/network/access-point", body);
 }
 
-export function setNetworkMode(pin: NetworkModeRequest["pin"]): Promise<void> {
-  return request("PUT", "/api/system/network/mode", { pin } satisfies NetworkModeRequest);
+// Which Wi-Fi interface is the station and which the access point; the others are off.
+export function setNetworkRoles(roles: NetworkRolesRequest): Promise<void> {
+  return request("PUT", "/api/system/network/roles", roles);
 }
 
 // The read-only SMB share of the frames (ADR 0039): on or off, at any time.

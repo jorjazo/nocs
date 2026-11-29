@@ -179,7 +179,7 @@ class SystemService:
             self._store.set(NETWORK_ROOT, state)
 
     async def network(self, op: str, args: Message) -> None:
-        """``network.join``, ``forget``, ``access_point`` or ``mode``; then read the state."""
+        """``network.join``, ``forget``, ``access_point`` or ``roles``; then read the state."""
         if not op.startswith("network.") or op == "network.status":
             raise ValueError(f"not a network operation: {op}")
         await self._call(op, args)
@@ -320,8 +320,10 @@ def _network_state(status: Message) -> Json:
         }
     else:
         last_join = None
-    keys = ("wifi", "mode", "ssid", "ethernet", "pin", "country", "ap_ssid")
+    keys = ("wifi", "station", "ap", "ethernet", "country", "ap_ssid")
     state: dict[str, Json] = {key: cast(Json, status.get(key)) for key in keys}
+    interfaces = status.get("interfaces")
+    state["interfaces"] = cast(Json, interfaces) if isinstance(interfaces, dict) else {}
     known = status.get("known")
     state |= {
         "set_up": bool(status.get("set_up")),

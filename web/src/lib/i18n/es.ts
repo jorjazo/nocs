@@ -358,6 +358,10 @@ export const es: Messages = {
     joinHint: (ssid: string, host: string) =>
       `El equipo deja su punto de acceso para unirse a ${ssid}. Conecta también este teléfono a ${ssid} y abre http://${host}.local. Si el equipo no puede unirse, su punto de acceso vuelve en menos de un minuto.`,
     joinStarted: (ssid: string) => `Uniéndose a ${ssid}: cambia este teléfono a esa red.`,
+    joinHintBeside: (ssid: string) =>
+      `El equipo se une a ${ssid} con su estación y mantiene su punto de acceso: este teléfono puede quedarse en él.`,
+    joinStartedBeside: (ssid: string) => `Uniéndose a ${ssid}.`,
+    joinNoStation: "Ninguna interfaz es la estación: haz que una lo sea para unirte a una red.",
     accessPoint: "Punto de acceso",
     apName: "Nombre",
     apPassword: "Contraseña nueva",
@@ -366,8 +370,14 @@ export const es: Messages = {
     countryHint: "Donde está el equipo: los canales que puede usar la radio.",
     save: "Guardar",
     saved: "Guardado.",
-    mode: "Modo",
-    modes: { auto: "Automático", ap: "Punto de acceso", station: "Redes conocidas" },
+    interfaces: "Interfaces Wi-Fi",
+    builtIn: "Wi-Fi interna",
+    usbAdapter: "Adaptador USB",
+    unplugged: "Desenchufada",
+    off: "Apagada",
+    roles: { station: "Estación", ap: "Punto de acceso", off: "Apagada" },
+    rolesHint:
+      "La estación se une a las redes que el equipo conoce; el punto de acceso es la Wi-Fi propia del equipo. Mientras ninguna interfaz sea el punto de acceso, la estación abre uno cuando no encuentra red.",
   },
   tailscale: {
     title: "Tailscale",
