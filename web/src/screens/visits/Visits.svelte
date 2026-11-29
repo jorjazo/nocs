@@ -56,18 +56,18 @@
   $effect(() => frames.run(videoOn));
   $effect(() => frames.resync(video?.frame?.seq ?? null));
   $effect(() => () => frames.close());
-  let stoppedAt = $state<number | null>(null);
+  const lastCapture = $derived(camera?.last_frame?.time ?? null);
+  let stopped = $state<{ capture: string | null } | null>(null);
   let wasOn = false;
   $effect(() => {
     const on = videoOn;
     untrack(() => {
-      if (on) stoppedAt = null;
-      else if (wasOn) stoppedAt = Date.now();
+      if (on) stopped = null;
+      else if (wasOn) stopped = { capture: lastCapture };
       wasOn = on;
     });
   });
-  const lastCapture = $derived(camera?.last_frame ? Date.parse(camera.last_frame.time) : 0);
-  const showVideo = $derived(showsVideo(videoOn, stoppedAt, frames.url !== null, lastCapture));
+  const showVideo = $derived(showsVideo(videoOn, stopped, frames.url !== null, lastCapture));
   const videoFrame = $derived(video?.frame ?? null);
   // The image's size, from the state; the last one known once the stream stopped.
   let videoSize = $state<{ width: number; height: number; frameWidth: number; frameHeight: number } | null>(null);
@@ -202,7 +202,11 @@
 
   async function download(): Promise<void> {
     if (kind === "video") {
-      if (frames.url) save(frames.url, videoFileName(object?.name ?? null, new Date()));
+      // A URL of its own: the viewer's goes as soon as the next image comes.
+      if (!frames.blob) return;
+      const url = URL.createObjectURL(frames.blob);
+      save(url, videoFileName(object?.name ?? null, new Date()));
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       return;
     }
     downloading = true;

@@ -17,12 +17,16 @@ test("a body's name and what a visitor may ask about it", () => {
   assert.ok(bodySummary(mars, en, "en").includes("1.8 million km away"));
 });
 
-test("the video while it streams, then its last image until a newer capture", () => {
-  assert.equal(showsVideo(true, null, false, 0), true);
-  assert.equal(showsVideo(false, null, true, 0), false);
-  assert.equal(showsVideo(false, 1000, true, 500), true);
-  assert.equal(showsVideo(false, 1000, true, 1500), false);
-  assert.equal(showsVideo(false, 1000, false, 500), false);
+test("the video while it streams, then its last image until another capture", () => {
+  const before = "2026-11-28T22:00:00+00:00";
+  const after = "2026-11-28T23:00:00+00:00";
+  assert.equal(showsVideo(true, null, false, before), true);
+  assert.equal(showsVideo(false, null, true, before), false);
+  assert.equal(showsVideo(false, { capture: before }, true, before), true);
+  assert.equal(showsVideo(false, { capture: null }, true, null), true);
+  assert.equal(showsVideo(false, { capture: before }, true, after), false);
+  assert.equal(showsVideo(false, { capture: null }, true, after), false);
+  assert.equal(showsVideo(false, { capture: before }, false, before), false);
 });
 
 test("a kept video image is named as the box names its pictures", () => {

@@ -34,10 +34,17 @@ export function bodySummary(body: PointedBody, t: Messages, locale: string): str
 }
 
 // Whether the viewer shows the video: while the Video view holds the camera, and once
-// it stopped, its last image until a newer capture comes (ms since the epoch).
-export function showsVideo(on: boolean, stoppedAt: number | null, image: boolean, lastCapture: number): boolean {
+// it stopped, its last image until another capture comes. `stopped`: the last
+// capture's time when the video stopped (the box's clock, never compared with this
+// device's).
+export function showsVideo(
+  on: boolean,
+  stopped: { capture: string | null } | null,
+  image: boolean,
+  lastCapture: string | null,
+): boolean {
   if (on) return true;
-  return stoppedAt !== null && image && lastCapture < stoppedAt;
+  return stopped !== null && image && lastCapture === stopped.capture;
 }
 
 // The name of a video image kept: NOCS_<what>_<UTC time>.jpg, as the box names the

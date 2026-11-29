@@ -1,9 +1,13 @@
 """The Video view's pieces that need no camera: previews, SER files, regions, names."""
 
+import itertools
 import struct
+import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
+import anyio
 import cv2
 import numpy as np
 import pytest
@@ -11,7 +15,7 @@ import pytest
 from nocs.devices.camera import Region
 from nocs.video.frames import FrameError, render
 from nocs.video.ser import HEADER, frames_written, read_header
-from nocs.video.service import fit_region, recorded_seconds, recording_name
+from nocs.video.service import VideoService, fit_region, recorded_seconds, recording_name
 
 
 def disc(width: int, height: int, blur: int = 0, peak: int = 200) -> np.ndarray:
@@ -122,3 +126,33 @@ def test_recording_names_keep_clear_of_indi_placeholders() -> None:
     name = recording_name(when, "M_T_ 42", 0.005, 300)
     assert name == "20261121-213000-M-T-42-5ms-g300"
     assert recording_name(when, None, 0.0125, None) == "20261121-213000-12.5ms"
+
+
+async def test_visitors_get_previews_a_pace_apart(tmp_path: Path) -> None:
+    # A source at 5 previews a second: a pace of a third of a second must not let
+    # through one made before it was due (which would give the visitor all five).
+    none = cast(Any, None)
+    video = VideoService(none, none, none, none, none, none, tmp_path)
+    preview = render(bytes(64 * 48), 64, 48, None)
+    sent: list[float] = []
+
+    async def source() -> None:
+        for _ in range(13):
+            video._show(preview)  # pyright: ignore[reportPrivateUsage]
+            await anyio.sleep(0.2)
+
+    async def visitor() -> None:
+        seq = 0
+        with anyio.move_on_after(2.4):
+            while True:
+                found = await video.next_frame(seq, pace=1 / 3)
+                assert found is not None
+                seq = found[0]
+                sent.append(time.monotonic())
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(source)
+        tasks.start_soon(visitor)
+    gaps = [b - a for a, b in itertools.pairwise(sent)]
+    assert len(sent) >= 4
+    assert min(gaps) > 1 / 3 - 0.02

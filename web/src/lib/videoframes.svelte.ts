@@ -9,6 +9,8 @@ const RETRY_MS = 1000;
 
 export class VideoFrames {
   url: string | null = $state(null);
+  // The image behind `url`, to keep it (a link to `url` may outlive it).
+  blob: Blob | null = null;
   #controller: AbortController | null = null;
   #seq = 0;
   readonly #path: string | undefined;
@@ -40,6 +42,7 @@ export class VideoFrames {
     this.run(false);
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = null;
+    this.blob = null;
   }
 
   async #loop(signal: AbortSignal): Promise<void> {
@@ -50,6 +53,7 @@ export class VideoFrames {
         // A restarted server counts from zero again.
         this.#seq = next.seq;
         const previous = this.url;
+        this.blob = next.image;
         this.url = URL.createObjectURL(next.image);
         // The viewer draws the new image once loaded: free the old one after that.
         if (previous) setTimeout(() => URL.revokeObjectURL(previous), 2000);

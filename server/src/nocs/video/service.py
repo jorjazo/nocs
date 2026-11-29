@@ -414,9 +414,16 @@ class VideoService:
         after preview ``after`` was made: a slower stream for whoever asks so (visitors),
         from the same previews."""
         came = next((at for seq, at in self._came if seq == after), None)
-        if pace > 0 and came is not None and (wait := came + pace - time.monotonic()) > 0:
+        due = came + pace if pace > 0 and came is not None else None
+        if due is not None and (wait := due - time.monotonic()) > 0:
             await anyio.sleep(wait)
-        while self._seq <= after or self._jpeg is None:
+        # A preview made before it is due would start the next wait early: one made
+        # since then, even if that takes up to a frame longer.
+        while (
+            self._seq <= after
+            or self._jpeg is None
+            or (due is not None and self._came[-1][1] < due)
+        ):
             await self._new_frame.wait()
         return self._seq, self._jpeg
 
@@ -589,13 +596,17 @@ class VideoService:
                     log.warning("video frames cannot be shown: %s", e)
                 continue
             failures = 0
-            self._rendered = rendered
-            self._frame_time = self._now()
-            self._jpeg = rendered.jpeg
-            self._seq += 1
-            self._came.append((self._seq, time.monotonic()))
-            event, self._new_frame = self._new_frame, asyncio.Event()
-            event.set()
+            self._show(rendered)
+
+    def _show(self, rendered: Rendered) -> None:
+        """A new preview: to those waiting for one."""
+        self._rendered = rendered
+        self._frame_time = self._now()
+        self._jpeg = rendered.jpeg
+        self._seq += 1
+        self._came.append((self._seq, time.monotonic()))
+        event, self._new_frame = self._new_frame, asyncio.Event()
+        event.set()
 
     async def _stats(self) -> None:
         """Publish the frame rate; raises when the camera goes or stops streaming."""

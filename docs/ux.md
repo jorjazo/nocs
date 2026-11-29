@@ -555,10 +555,11 @@ Tonight and Plan:
 - Pointing: the mount's altitude and azimuth and J2000 coordinates, what is there
   (one of tonight's objects, the plan's targets, the first in priority, when it is in
   the main camera's frame, else the Sun, the Moon or a planet, else the nearest
-  catalog object, else nothing), its altitude through the night, and the guiding RMS
-  (total, RA and Dec). Parked and no mount say so. A mount tracking at the solar or
-  lunar rate is on the Sun or the Moon whatever its coordinates say: the finder
-  centres a disc by its brightness without a sync.
+  catalog object, else nothing; a planet in a wide field gives way to a catalog object
+  nearer the centre), its altitude through the night, and the guiding RMS (total, RA
+  and Dec). Parked and no mount say so. A mount tracking at the solar or lunar rate
+  within 5° of the Sun or the Moon is on it: the finder centres a disc by its
+  brightness without a sync, leaving the coordinates a degree or two off.
 - Actuators, read only: the camera's cooler (sensor against target, power, ramp; a
   chip when it stays more than 1 °C off once the ramp had time), dew heaters (fixed
   or automatic), 12 V outputs, the input (a chip under 12.0 V, red under 11.5 V).

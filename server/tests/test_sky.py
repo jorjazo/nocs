@@ -21,7 +21,7 @@ from owner import pair_owner
 from nocs.api import create_app
 from nocs.api.schemas import SkyMatch, SkyPointing
 from nocs.config import Settings
-from nocs.devices import Location
+from nocs.devices import Coordinates, Location
 from nocs.mount.coords import jnow_to_j2000
 from nocs.sequence.sky import Place, altitude
 from nocs.sites import HorizonPoint, Site, SiteFile, SiteStore
@@ -502,6 +502,22 @@ def test_pointing_at_a_planet(client: TestClient) -> None:
     assert body.illuminated is None
 
 
+def test_a_planet_in_a_wide_fields_corner_is_not_what_it_is_of(client: TestClient) -> None:
+    now = datetime.now(UTC)
+    jupiter = position(Body.JUPITER, DIAGUITAS, now)
+    at = jnow_to_j2000(jupiter.jnow.ra, jupiter.jnow.dec, now)
+    # A catalog object some degrees away, at the centre of a field that reaches Jupiter.
+    catalog = bundled_catalog()
+    centre = next(
+        t for t in catalog.near(at.ra, at.dec, 8) if separation(Coordinates(t.ra, t.dec), at) > 3
+    )
+    radius = separation(Coordinates(centre.ra, centre.dec), at) + 0.5
+    params = {"ra": centre.ra, "dec": centre.dec, "radius": radius}
+    pointing = SkyPointing.model_validate(client.get("/api/sky/pointing", params=params).json())
+    assert pointing.body is None or pointing.body.name in ("sun", "moon")
+    assert pointing.objects
+
+
 def test_pointing_at_the_body_the_mount_follows(client: TestClient) -> None:
     # A disc centred by its brightness leaves the mount's coordinates off it: its
     # tracking rate says what it follows.
@@ -516,3 +532,10 @@ def test_pointing_at_the_body_the_mount_follows(client: TestClient) -> None:
     assert body is not None
     assert body.name == "sun"
     assert 1.4e8 < body.distance < 1.53e8
+    # A solar rate left on after a go to far from the Sun names nothing.
+    far = jnow_to_j2000(
+        sun.jnow.ra, sun.jnow.dec + 30 if sun.jnow.dec < 0 else sun.jnow.dec - 30, now
+    )
+    params = {"ra": far.ra, "dec": far.dec, "radius": 0.5, "follows": "sun"}
+    elsewhere = SkyPointing.model_validate(client.get("/api/sky/pointing", params=params).json())
+    assert elsewhere.body is None or elsewhere.body.name != "sun"
