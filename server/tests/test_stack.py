@@ -383,7 +383,8 @@ def test_a_brighter_sky_does_not_freeze_the_stack(tmp_path: Path) -> None:
     assert float(np.median(stacked.mean[..., 1])) == pytest.approx(800, abs=10)
 
 
-def test_a_saturated_core_takes_every_frame(tmp_path: Path) -> None:
+@pytest.mark.parametrize("haze", [0.8, 0.4])
+def test_a_saturated_core_takes_every_frame(tmp_path: Path, haze: float) -> None:
     # A star bright enough to saturate; haze then dims the frames, which are scaled
     # back up, so the core's clipped values rise above all the earlier ones.
     star = (WIDTH / 2 + 0.3, HEIGHT / 2 + 0.2)
@@ -393,7 +394,7 @@ def test_a_saturated_core_takes_every_frame(tmp_path: Path) -> None:
         np.append(FIELD.flux, 2e7),
         np.vstack([FIELD.colour, [1 / 3, 1 / 3, 1 / 3]]),
     )
-    hazy = Sky(field.x, field.y, field.flux * 0.8, field.colour)
+    hazy = Sky(field.x, field.y, field.flux * haze, field.colour)
     frames = 16
     for i in range(frames):
         move = Transform.of(0.0, (2.0 * (i % 4), 0.0))

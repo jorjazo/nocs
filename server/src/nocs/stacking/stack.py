@@ -57,8 +57,8 @@ noisy to judge by (with 5, ~5 % of good values went)."""
 LEAST_NOISE = 1.0
 """ADU: the noise floor of the rejection when a frame's own noise reads lower."""
 BRIGHT = 0.5
-"""Pixels whose stacked mean is above this fraction of the frame's range (its peak over
-its sky) take every value: star cores, saturated ones above all, differ between frames
+"""Pixels whose stacked mean is above this fraction of the range (peak over sky: the
+reference's, or the frame's if smaller) take every value: star cores, saturated ones above all, differ between frames
 by the brightness scale and the seeing, not by satellites. A saturated core's values
 have no spread until the scale changes, and were then rejected for good: the core
 fell below the coverage and showed as a hole of sky."""
@@ -164,6 +164,8 @@ class Stack:
         self.calibration = Calibration(cosmetic=False)
         self.background: NDArray[np.float32] | None = None
         """The reference's sky level per channel: every frame is matched to it."""
+        self.range: NDArray[np.float32] | None = None
+        """The reference's peak over its sky per channel, the units of the stack's mean."""
 
     @property
     def nbytes(self) -> int:
@@ -314,6 +316,7 @@ def add_frame(
     background, noise = sky(image)
     if stack.background is None:
         stack.background = background
+        stack.range = (peak - background).astype(np.float32)
     scale = 1.0
     if registration.flux_ratio is not None:
         scale = min(max(registration.flux_ratio, SCALE_LIMITS[0]), SCALE_LIMITS[1])
@@ -325,7 +328,11 @@ def add_frame(
         image = warp(image, transform, channel_offsets(pattern, image.shape[2]))
     steps["warp"] = _since(t)
     t = time.perf_counter()
-    bright = np.float32(BRIGHT) * (peak - background) * np.float32(scale) + stack.background
+    # In the stack's units: a hazy frame scaled up has a wider range than the stack,
+    # and its own would lift the threshold above the cores' mean again.
+    assert stack.range is not None
+    own = (peak - background) * np.float32(scale)
+    bright = np.float32(BRIGHT) * np.minimum(own, stack.range) + stack.background
     clipped = stack.accumulate(
         image, (noise * np.float32(scale)).astype(np.float32), bright.astype(np.float32)
     )
