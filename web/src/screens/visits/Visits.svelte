@@ -1,11 +1,13 @@
 <script lang="ts">
   // Visitors (#/visits): the night's image for people watching it, and the only view
   // of a device that is not paired when the owner lets others watch. The image (the
-  // live stack or the last capture, each visitor's choice), what it is of, how it was
-  // taken, the temperature and humidity, and a full-size JPEG of it to keep. Night
-  // mode is there, off unless the visitor turns it on.
+  // live stack or the last capture, each visitor's choice; the Video view's stream
+  // while it runs), what it is of, how it was taken, the temperature and humidity,
+  // and a JPEG of it to keep. Night mode is there, off unless the visitor turns it on.
+  import { untrack } from "svelte";
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
+  import Chip, { type Tone } from "../../components/Chip.svelte";
   import ImageScreen from "../../components/ImageScreen.svelte";
   import Icon from "../../components/Icon.svelte";
   import SegmentedControl from "../../components/SegmentedControl.svelte";
@@ -19,8 +21,10 @@
   import { AroundMount } from "../../lib/pointed.svelte";
   import { stackView, type StackView } from "../../lib/stackview.svelte";
   import { objectName, objectSummary } from "../../lib/targets";
-  import { forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
-  import type { CatalogObject } from "../../lib/types";
+  import { followedBody, forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
+  import type { CatalogObject, PointedBody } from "../../lib/types";
+  import { VideoFrames } from "../../lib/videoframes.svelte";
+  import { bodyName, bodySummary, showsVideo, videoFileName } from "../../lib/visits";
   import Viewer from "../explore/Viewer.svelte";
 
   const t = $derived(i18n.t);
@@ -42,8 +46,52 @@
   // The stack when the visitor asked for it and there is one, or when it is all there
   // is; else the last capture.
   const showStack = $derived(stacked !== null && (stackView.view === "stack" || preview === null));
-  const shown = $derived(showStack ? stacked : preview);
-  const kind = $derived(showStack ? "stack" : "frame");
+
+  // The Video view's stream, at a visitor's pace, while it holds the camera (a new
+  // exposure restarts the stream, not the job); once it stops, its last image stays
+  // until a newer capture comes.
+  const video = $derived(live.app.video ?? null);
+  const videoOn = $derived(!!video?.job);
+  const frames = new VideoFrames("/api/visit/video");
+  $effect(() => frames.run(videoOn));
+  $effect(() => frames.resync(video?.frame?.seq ?? null));
+  $effect(() => () => frames.close());
+  let stoppedAt = $state<number | null>(null);
+  let wasOn = false;
+  $effect(() => {
+    const on = videoOn;
+    untrack(() => {
+      if (on) stoppedAt = null;
+      else if (wasOn) stoppedAt = Date.now();
+      wasOn = on;
+    });
+  });
+  const lastCapture = $derived(camera?.last_frame ? Date.parse(camera.last_frame.time) : 0);
+  const showVideo = $derived(showsVideo(videoOn, stoppedAt, frames.url !== null, lastCapture));
+  const videoFrame = $derived(video?.frame ?? null);
+  // The image's size, from the state; the last one known once the stream stopped.
+  let videoSize = $state<{ width: number; height: number; frameWidth: number; frameHeight: number } | null>(null);
+  $effect(() => {
+    if (videoFrame) {
+      videoSize = {
+        width: videoFrame.width,
+        height: videoFrame.height,
+        frameWidth: videoFrame.frame_width,
+        frameHeight: videoFrame.frame_height,
+      };
+    }
+  });
+
+  const shown = $derived(
+    showVideo
+      ? frames.url
+        ? { url: frames.url, width: videoSize?.width ?? 0, height: videoSize?.height ?? 0 }
+        : null
+      : showStack
+        ? stacked
+        : preview,
+  );
+  const kind = $derived(showVideo ? "video" : showStack ? "stack" : "frame");
 
   // -- What it is of -------------------------------------------------------------------
 
@@ -51,16 +99,16 @@
   const radius = $derived(frameRadius(camera?.field));
   const at = $derived<Sky | null>(mount ? { ra: mount.ra_j2000, dec: mount.dec_j2000 } : null);
   const watch = new AroundMount();
-  $effect(() => watch.look(at, radius, now, !!mount?.slewing));
+  $effect(() => watch.look(at, radius, now, !!mount?.slewing, followedBody(mount)));
   const pointed = $derived(at ? pointedAt(at, radius, live.app.plan?.targets ?? [], watch.around) : null);
-  const object = $derived.by((): { name: string; about: CatalogObject | null } | null => {
+  const object = $derived.by((): { name: string; about: CatalogObject | null; body?: PointedBody } | null => {
     switch (pointed?.kind) {
       case "planned": {
         const about = pointed.target.object ? catalogObjects.get(pointed.target.object) : null;
         return { name: plannedName(pointed.target, locale), about };
       }
       case "body":
-        return { name: pointed.body === "sun" ? t.tonight.pointing.sun : t.tonight.pointing.moon, about: null };
+        return { name: bodyName(pointed.body.name, t), about: null, body: pointed.body };
       case "catalog":
         return { name: objectName(pointed.object, locale), about: pointed.object };
       default:
@@ -77,6 +125,17 @@
   // -- How it was taken --------------------------------------------------------------
 
   const taken = $derived.by((): { label: string; value: string }[] => {
+    if (showVideo) {
+      if (!video) return [];
+      const filter = live.app.filter_wheel?.filter ?? null;
+      return [
+        { label: v.frameExposure, value: `${formatPlain(video.exposure * 1000, locale, 1)} ms` },
+        ...(video.gain !== null ? [{ label: v.gain, value: formatPlain(video.gain, locale) }] : []),
+        ...(videoSize ? [{ label: v.size, value: `${videoSize.frameWidth} × ${videoSize.frameHeight}` }] : []),
+        ...(video.fps !== null && videoOn ? [{ label: v.fps, value: formatDecimal(video.fps, locale, 0) }] : []),
+        ...(filter ? [{ label: v.filter, value: filter }] : []),
+      ];
+    }
     if (showStack && stack) {
       return [
         { label: v.frames, value: formatPlain(stack.frames, locale) },
@@ -95,6 +154,20 @@
       ...(filter ? [{ label: v.filter, value: filter }] : []),
       ...(last ? [{ label: v.at, value: formatTime(last.time, locale) }] : []),
     ];
+  });
+
+  const takenLabel = $derived(showVideo ? v.videoTaken : showStack ? v.stackTaken : v.frameTaken);
+
+  // What is happening, over the image: live, recording, stopped, the mount moving.
+  const chips = $derived.by((): { text: string; tone: Tone }[] => {
+    const list: { text: string; tone: Tone }[] = [];
+    if (showVideo && frames.url) {
+      if (video?.streaming) list.push({ text: v.live, tone: "error" });
+      else if (!videoOn) list.push({ text: v.stopped, tone: "neutral" });
+      if (video?.recording) list.push({ text: v.recording, tone: "accent" });
+    }
+    if (mount?.slewing) list.push({ text: v.slewing, tone: "warning" });
+    return list;
   });
 
   // -- The night's air -------------------------------------------------------------
@@ -117,7 +190,21 @@
   let downloading = $state(false);
   let failed = $state("");
 
+  // A video image is the one on screen, which the page has: nothing to ask the box.
+  function save(url: string, name: string): void {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
   async function download(): Promise<void> {
+    if (kind === "video") {
+      if (frames.url) save(frames.url, videoFileName(object?.name ?? null, new Date()));
+      return;
+    }
     downloading = true;
     failed = "";
     const asked = kind;
@@ -130,12 +217,7 @@
       const blob = await response.blob();
       const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1];
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = named ?? `NOCS_${asked}.jpg`;
-      document.body.append(link);
-      link.click();
-      link.remove();
+      save(url, named ?? `NOCS_${asked}.jpg`);
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch {
       failed = v.unreachable;
@@ -174,16 +256,23 @@
       url={shown?.url ?? null}
       width={shown?.width ?? 0}
       height={shown?.height ?? 0}
-      label={showStack ? v.stackLabel : v.frameLabel}
+      label={showVideo ? v.videoLabel : showStack ? v.stackLabel : v.frameLabel}
       reticle={false}
       ontap={() => (expanded = !expanded)}>
       {#snippet empty()}
         <div class="waiting">
-          <Icon name="camera" size={32} />
-          <p class="heading">{v.waiting}</p>
-          <p class="muted">{v.waitingBody}</p>
+          <Icon name={showVideo ? "video" : "camera"} size={32} />
+          <p class="heading">{showVideo ? v.videoWaiting : v.waiting}</p>
+          <p class="muted">{showVideo ? v.videoWaitingBody : v.waitingBody}</p>
         </div>
       {/snippet}
+      {#if chips.length}
+        <div class="chips" aria-live="polite">
+          {#each chips as chip (chip.text)}
+            <Chip tone={chip.tone}>{chip.text}</Chip>
+          {/each}
+        </div>
+      {/if}
     </Viewer>
   {/snippet}
   {#snippet body()}
@@ -195,8 +284,13 @@
       <p class="muted">
         {objectSummary(object.about, t, locale)}{size ? ` · ${size}` : ""}
       </p>
+    {:else if object?.body}
+      <p class="muted">{bodySummary(object.body, t, locale)}</p>
     {/if}
-    {#if stacked && preview}
+    {#if object?.body?.name === "sun"}
+      <p class="safety">{v.sunSafety}</p>
+    {/if}
+    {#if stacked && preview && !showVideo}
       <SegmentedControl
         label={v.show}
         options={[
@@ -207,8 +301,8 @@
         onchange={(view) => stackView.set(view)} />
     {/if}
     {#if taken.length}
-      <section aria-label={showStack ? v.stackTaken : v.frameTaken}>
-        <h3 class="label muted">{showStack ? v.stackTaken : v.frameTaken}</h3>
+      <section aria-label={takenLabel}>
+        <h3 class="label muted">{takenLabel}</h3>
         <dl class="facts">
           {#each taken as fact (fact.label)}
             <div>
@@ -248,9 +342,9 @@
       {#if failed}<p class="caption error" role="alert">{failed}</p>{/if}
       <Button variant="primary" wide busy={downloading} onclick={() => void download()}>
         <Icon name="download" size={20} />
-        {downloading ? v.making : showStack ? v.downloadStack : v.downloadFrame}
+        {downloading ? v.making : showVideo ? v.downloadVideo : showStack ? v.downloadStack : v.downloadFrame}
       </Button>
-      <p class="caption muted">{v.downloadHint}</p>
+      <p class="caption muted">{showVideo ? v.downloadVideoHint : v.downloadHint}</p>
     {/if}
   {/snippet}
 </ImageScreen>
@@ -310,6 +404,20 @@
   }
   .error {
     color: var(--error);
+  }
+  .safety {
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--warning);
+  }
+  .chips {
+    position: absolute;
+    top: var(--space-3);
+    left: var(--space-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    pointer-events: none;
   }
   .caption {
     font-size: 12px;

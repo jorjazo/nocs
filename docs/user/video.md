@@ -42,3 +42,6 @@ rate and size. Download them from there (large files take a while over Wi-Fi), o
 take the drive to your computer: they are in `NOCS/<night>/Video/<target>/`.
 
 While Video streams, Explore, Sequences and Plan wait: they all use the main camera.
+
+People watching on **Visitors** see the live video too, a few frames a second, with
+what you are filming and how far it is; they can save the image on their screen.

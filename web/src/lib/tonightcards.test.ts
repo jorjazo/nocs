@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   coolerOffTarget,
+  followedBody,
   forecastHours,
   frameRadius,
   inputAttention,
@@ -37,9 +38,10 @@ test("tonight's objects first, then the Sun or the Moon, then the catalog", () =
   const around: SkyPointing = { body: null, objects: [object("NGC 1977")] };
   assert.deepEqual(pointedAt(near, 0.5, [SMC, M42], around), { kind: "planned", target: M42 });
   assert.deepEqual(pointedAt({ ra: 7, dec: 0 }, 0.5, [M42], around), { kind: "catalog", object: around.objects[0] });
-  assert.deepEqual(pointedAt({ ra: 7, dec: 0 }, 0.5, [M42], { body: "moon", objects: around.objects }), {
+  const moon = { name: "moon" as const, diameter: 1860, distance: 384_400, illuminated: 0.5 };
+  assert.deepEqual(pointedAt({ ra: 7, dec: 0 }, 0.5, [M42], { body: moon, objects: around.objects }), {
     kind: "body",
-    body: "moon",
+    body: moon,
   });
   assert.deepEqual(pointedAt({ ra: 7, dec: 0 }, 0.5, [], { body: null, objects: [] }), { kind: "none" });
   assert.deepEqual(pointedAt({ ra: 7, dec: 0 }, 0.5, [], null), { kind: "none" });
@@ -95,4 +97,12 @@ test("forecast hours from the current one to the end of the dark", () => {
   );
   // After the dark: the current hour still.
   assert.equal(forecastHours(hours, now, 0).length, 1);
+});
+
+test("the Sun or the Moon the mount follows at its rate", () => {
+  assert.equal(followedBody({ tracking: true, track_mode: "solar" }), "sun");
+  assert.equal(followedBody({ tracking: true, track_mode: "lunar" }), "moon");
+  assert.equal(followedBody({ tracking: true, track_mode: "sidereal" }), null);
+  assert.equal(followedBody({ tracking: false, track_mode: "solar" }), null);
+  assert.equal(followedBody(null), null);
 });

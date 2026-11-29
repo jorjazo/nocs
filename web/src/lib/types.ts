@@ -216,6 +216,7 @@ export type {
   ForecastState,
   SkyMatch,
   SkyPointing,
+  PointedBody,
   CameraVideo,
   VideoFrame,
   VideoRecording,

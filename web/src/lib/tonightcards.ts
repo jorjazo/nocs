@@ -3,7 +3,7 @@
 // stands, and which forecast hours to show. Pure functions, tested with `pnpm test`.
 
 import { separation } from "./sky/projection.ts";
-import type { ForecastHour, PlanTarget, SkyPointing } from "./types.ts";
+import type { ForecastHour, MountState, PlanTarget, PointedBody, SkyPointing } from "./types.ts";
 
 // -- Pointing -------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ export interface Sky {
 
 export type Pointed =
   | { kind: "planned"; target: PlanTarget }
-  | { kind: "body"; body: "sun" | "moon" }
+  | { kind: "body"; body: PointedBody }
   | { kind: "catalog"; object: SkyPointing["objects"][number] }
   | { kind: "none" };
 
@@ -38,6 +38,13 @@ export function pointedAt(mount: Sky, radius: number, planned: PlanTarget[], aro
   if (around?.body) return { kind: "body", body: around.body };
   const object = around?.objects[0];
   return object ? { kind: "catalog", object } : { kind: "none" };
+}
+
+// The Sun or the Moon when the mount tracks at its rate: it is in the frame whatever
+// the coordinates say (the finder centres a disc by its brightness, without a sync).
+export function followedBody(mount: Pick<MountState, "tracking" | "track_mode"> | null): "sun" | "moon" | null {
+  if (!mount?.tracking) return null;
+  return mount.track_mode === "solar" ? "sun" : mount.track_mode === "lunar" ? "moon" : null;
 }
 
 // Whether the mount moved far enough from where the server was last asked to ask again.

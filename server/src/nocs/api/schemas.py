@@ -2614,12 +2614,26 @@ class SkyMatch(WireModel):
     azimuth: float = Field(description="Degrees from north through east.")
 
 
+class PointedBody(WireModel):
+    """The Sun, the Moon or a planet in a frame, with what a visitor may ask about it."""
+
+    name: Literal[
+        "sun", "moon", "mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune"
+    ]
+    diameter: float = Field(description="Apparent, arcseconds.")
+    distance: float = Field(description="Km from the site.")
+    illuminated: float | None = Field(
+        description="The Moon's lit fraction, 0..1; None for the others."
+    )
+
+
 class SkyPointing(WireModel):
     """What lies around a point: what a mount pointing there has in its frame."""
 
-    body: Literal["sun", "moon"] | None = Field(
-        description="The Sun or the Moon, when its disc reaches into the circle (the Sun "
-        "first); None also without an active site."
+    body: PointedBody | None = Field(
+        description="The Sun, the Moon or a planet, when its disc reaches into the circle "
+        "(in that order), or the body the mount follows (``follows``); None also without "
+        "an active site."
     )
     objects: list[CatalogObject] = Field(
         description="Catalog objects that reach into the circle, nearest centre first (5 at most)."

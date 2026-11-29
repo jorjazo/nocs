@@ -123,6 +123,18 @@ def test_stream_preview_region_and_recording(api: TestClient) -> None:
     current = state(api)["video"]["frame"]
     assert (current["frame_width"], current["frame_height"]) == (sensor["width"], sensor["height"])
 
+    # Visitors get the same previews, three a second at most.
+    response = api.get("/api/visit/video", params={"after": 0})
+    assert response.status_code == 200
+    seq = int(response.headers["x-frame"])
+    began = time.monotonic()
+    for _ in range(3):
+        response = api.get("/api/visit/video", params={"after": seq})
+        assert int(response.headers["x-frame"]) > seq
+        seq = int(response.headers["x-frame"])
+    # A third of a second from each frame made to the next one sent.
+    assert time.monotonic() - began > 0.8
+
     # A new exposure restarts the stream (ZWO's driver reads it only then).
     assert api.put("/api/video/settings", json={"exposure": 0.02}).status_code == 204
     wait(api, lambda s: (f := s["video"]["frame"]) is not None and f["seq"] > newer + 3)

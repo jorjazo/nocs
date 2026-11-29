@@ -5939,6 +5939,27 @@ export interface PatchOp {
   };
 }
 /**
+ * The Sun, the Moon or a planet in a frame, with what a visitor may ask about it.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "PointedBody".
+ */
+export interface PointedBody {
+  /**
+   * Apparent, arcseconds.
+   */
+  diameter: number;
+  /**
+   * Km from the site.
+   */
+  distance: number;
+  /**
+   * The Moon's lit fraction, 0..1; None for the others.
+   */
+  illuminated: number | null;
+  name: "sun" | "moon" | "mercury" | "venus" | "mars" | "jupiter" | "saturn" | "uranus" | "neptune";
+}
+/**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "PolarAlignRequest".
  */
@@ -6490,9 +6511,9 @@ export interface SkyMatch {
  */
 export interface SkyPointing {
   /**
-   * The Sun or the Moon, when its disc reaches into the circle (the Sun first); None also without an active site.
+   * The Sun, the Moon or a planet, when its disc reaches into the circle (in that order), or the body the mount follows (``follows``); None also without an active site.
    */
-  body: ("sun" | "moon") | null;
+  body: PointedBody | null;
   /**
    * Catalog objects that reach into the circle, nearest centre first (5 at most).
    */

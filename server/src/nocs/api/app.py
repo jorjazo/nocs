@@ -698,7 +698,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     app.include_router(sites_router(sites))
     app.include_router(targets_router())
     app.include_router(plan_router(plan, sequences))
-    app.include_router(visit_router(pictures))
+    app.include_router(visit_router(pictures, video))
     app.include_router(stacking_router(stacking, storage))
     app.include_router(video_router(video, lambda: explore_allowed("Video")))
 
