@@ -40,7 +40,7 @@ import os
 import re
 import socket
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -85,6 +85,8 @@ STALL_GRACE = 60.0
 
 PRIMARY = "wlan0"
 """The Pi's own Wi-Fi: the station until the owner says otherwise."""
+UNUSABLE = frozenset({"unavailable", "unmanaged"})
+"""NetworkManager's states of an interface it cannot use (switched off, no driver)."""
 _INTERFACE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
 
 type Role = Literal["station", "ap", "off"]
@@ -146,6 +148,12 @@ class _Timers:
     """The interface the known networks were last bound to."""
     station: str | None = None
     """The station's interface at the last tick."""
+    applied: tuple[str | None, str | None, frozenset[str]] | None = None
+    """The roles (station, access point) and interfaces NetworkManager was last set for."""
+    ap_failing_since: float | None = None
+    """The access point's interface has failed to start it since then."""
+    ap_skip_until: float = -math.inf
+    """Until then, the access point's interface is given up on: the station falls back."""
     wake: anyio.Event = field(default_factory=anyio.Event)
 
 
@@ -471,42 +479,72 @@ class Network:
             return
         if not devices:
             return
-        await self._bind(roles.station or roles.ap)
-        if roles.station != timers.station:
-            # A new station: NetworkManager may join by itself again (disconnecting an
-            # interface stops that), and the known networks are looked for at once.
-            timers.station, timers.last_try, timers.lost_since = roles.station, -math.inf, None
-            if roles.station is not None:
-                await _nmcli("device", "set", roles.station, "autoconnect", "yes", check=False)
+        # Each step on its own: one that fails (an adapter NetworkManager cannot use, a
+        # profile it cannot change) must not stop the others.
+        await _step("binding the known networks", self._bind(roles.station or roles.ap))
+        applied = (roles.station, roles.ap, frozenset(devices))
+        if applied != timers.applied:
+            timers.applied = applied
+            if roles.station != timers.station:
+                # A new station looks for the known networks at once.
+                timers.station, timers.last_try, timers.lost_since = roles.station, -math.inf, None
+            # Only the station joins networks by itself (disconnecting an interface
+            # stops that too, until it is switched on again).
+            for name in devices:
+                on = "yes" if name == roles.station else "no"
+                await _nmcli("device", "set", name, "autoconnect", on, check=False)
         for name, device in devices.items():
             if name not in (roles.station, roles.ap) and device.state == "connected":
                 log.info("%s is off: disconnecting it", name)
-                await _nmcli("device", "disconnect", name)
+                await _step(f"disconnecting {name}", _nmcli("device", "disconnect", name))
         if roles.ap is not None:
-            await self._keep_ap(roles.ap, devices[roles.ap])
+            await _step("the access point", self._keep_ap(roles.ap, devices[roles.ap]))
         if roles.station is not None:
-            await self._keep_station(roles.station, devices[roles.station], roles.fallback)
+            station = self._keep_station(roles.station, devices[roles.station], roles.fallback)
+            await _step("the station", station)
 
     # -- steps -------------------------------------------------------------------
 
     def _roles(self, devices: dict[str, Device]) -> Roles:
-        settings = self._settings
-        station = settings.station if settings.station in devices else None
-        ap = settings.ap if settings.ap in devices else None
-        if station is None and ap is None and devices:
+        settings, timers = self._settings, self._timers
+        usable = [name for name, d in devices.items() if d.state not in UNUSABLE]
+        station = settings.station if settings.station in usable else None
+        ap = settings.ap if settings.ap in usable else None
+        if ap is not None and self._now() < timers.ap_skip_until:
+            ap = None  # it does not start: the station keeps the box reachable meanwhile
+        if station is None and ap is None and usable:
             # Neither is plugged in: the first one there keeps the box reachable.
-            station = min(devices, key=lambda name: (self._usb(name), name))
+            station = min(usable, key=lambda name: (self._usb(name), name))
         return Roles(station, ap)
 
     async def _keep_ap(self, interface: str, device: Device) -> None:
+        timers = self._timers
         if device.mode == "ap":
-            if self._timers.pending_ap:
+            timers.ap_failing_since = None
+            if timers.pending_ap:
                 await anyio.sleep(JOIN_DELAY)
                 log.info("restarting the access point with its new settings")
                 await self._start_ap(interface)
             return
         log.info("%s is the access point: starting it", interface)
-        await self._start_ap(interface)
+        try:
+            await self._start_ap(interface)
+        except HelperError:
+            now = self._now()
+            if timers.ap_failing_since is None:
+                timers.ap_failing_since = now
+            elif now - timers.ap_failing_since >= LOST_GRACE:
+                log.warning(
+                    "%s has not started the access point for %.0f s: the station opens one "
+                    "of its own, and %s tries again in %.0f s",
+                    interface,
+                    now - timers.ap_failing_since,
+                    interface,
+                    RETRY_STATIONS,
+                )
+                timers.ap_failing_since, timers.ap_skip_until = None, now + RETRY_STATIONS
+            raise
+        timers.ap_failing_since = None
 
     async def _keep_station(self, interface: str, device: Device, fallback: bool) -> None:
         timers, now = self._timers, self._now()
@@ -532,6 +570,11 @@ class Network:
                 timers.last_try = now
                 await self._try_known(interface, fallback=False)
             return
+        if not timers.booting and now - timers.last_try >= RETRY_STATIONS:
+            # A network lost, or a new station: the known networks in range first.
+            timers.last_try = now
+            if await self._try_known(interface, fallback=False):
+                return
         if timers.lost_since is None:
             timers.lost_since = timers.started if timers.booting else now
         grace = BOOT_GRACE if timers.booting else LOST_GRACE
@@ -618,10 +661,11 @@ class Network:
             return
         self._record_join(ssid, None)
 
-    async def _try_known(self, interface: str, *, fallback: bool) -> None:
+    async def _try_known(self, interface: str, *, fallback: bool) -> bool:
+        """Join a known network in range on ``interface``; whether it did."""
         known = await self._known()
         if not known:
-            return
+            return False
         output = await _nmcli(
             "-t",
             "-f",
@@ -645,7 +689,9 @@ class Network:
                     log.info("cannot join %r: %s", network.ssid, e)
                     if fallback:
                         await self._start_ap(interface)
-                return
+                    return False
+                return True
+        return False
 
     async def _bind(self, interface: str | None) -> None:
         """Bind the known networks to ``interface``, so that NetworkManager joins them
@@ -781,6 +827,13 @@ def _write_secret(path: Path, content: str) -> None:
     with os.fdopen(fd, "w") as file:
         file.write(content)
     new.replace(path)
+
+
+async def _step(what: str, step: Awaitable[object]) -> None:
+    try:
+        await step
+    except HelperError as e:
+        log.warning("network: %s: %s", what, e)
 
 
 async def _run(*argv: str, check: bool = True) -> str:

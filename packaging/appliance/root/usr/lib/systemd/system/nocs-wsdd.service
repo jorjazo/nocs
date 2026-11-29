@@ -1,6 +1,6 @@
 # WS-Discovery for the SMB share (ADR 0039): Windows lists the box under Network.
-# Started and stopped with nocs-share.service by nocs-system, on the box's LAN
-# interfaces only.
+# Started and stopped with nocs-share.service by nocs-system, on every interface:
+# the firewall lets it through only on the LAN ones (Wi-Fi adapters come and go).
 [Unit]
 Description=NOCS SMB share: Windows discovery (wsdd)
 Documentation=https://github.com/jorjazo/nocs/blob/main/docs/adr/0039-smb-share.md
@@ -9,7 +9,7 @@ After=network.target network-online.target nocs-share.service
 BindsTo=nocs-share.service
 
 [Service]
-ExecStart=/usr/bin/wsdd --shortlog --interface wlan0 --interface eth0
+ExecStart=/usr/bin/wsdd --shortlog
 Restart=on-failure
 DynamicUser=yes
 Nice=10

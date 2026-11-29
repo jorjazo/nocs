@@ -67,6 +67,10 @@ class FakeNetworkManager:
         """The gateway answers a ping: the link passes traffic."""
         self.ap_phys = {"phy0"}
         """Radios that can be an access point."""
+        self.ap_fails: set[str] = set()
+        """Interfaces whose driver refuses the access point, whatever iw says."""
+        self.modify_fails = False
+        self.autoconnect: dict[str, bool] = {}
 
     # wlan0, the Pi's own, which most tests are about
     @property
@@ -132,6 +136,8 @@ class FakeNetworkManager:
         if interface not in self.devices:
             return False
         device = self.devices[interface]
+        if c["mode"] == "ap" and interface in self.ap_fails:
+            return False
         if c["mode"] == "ap" or self.reachable.get(c["ssid"], "missing") == (c["psk"] or None):
             for other in self.devices.values():
                 if other["active"] == name:
@@ -168,6 +174,8 @@ class FakeNetworkManager:
                 }
                 return ""
             case ["nmcli", "connection", "modify", "id", name, "connection.interface-name", to]:
+                if self.modify_fails:
+                    return self.fail(check, "Error: failed to modify: netplan")
                 self.connections[name]["interface"] = to
                 return ""
             case ["nmcli", "--wait", _, "connection", "up", "id", name]:
@@ -184,8 +192,9 @@ class FakeNetworkManager:
             case ["nmcli", "device", "disconnect", interface]:
                 self.devices[interface].update(active=None, state="disconnected")
                 return ""
-            case ["nmcli", "device", "set", interface, "autoconnect", "yes"]:
+            case ["nmcli", "device", "set", interface, "autoconnect", on]:
                 assert interface in self.devices
+                self.autoconnect[interface] = on == "yes"
                 return ""
             case ["nmcli", "connection", "delete", "id", name]:
                 self.connections.pop(name, None)
@@ -608,6 +617,68 @@ async def test_with_neither_interface_plugged_in_the_first_one_there_is_the_stat
     clock.now += BOOT_GRACE
     await network.tick()
     assert nm.ap_is_up("wlan0")
+
+
+async def test_an_access_point_that_does_not_start_gives_the_station_its_fallback(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.ap_fails.add(USB)
+    network = make(paths, clock)
+    await network.set_roles({"station": "wlan0", "ap": USB})
+    await network.tick()
+    assert not nm.ap_is_up(USB)
+    clock.now += LOST_GRACE
+    await network.tick()  # given up on for a while
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+    assert nm.autoconnect == {"wlan0": True, USB: False}
+    nm.ap_fails.clear()
+    clock.now += RETRY_STATIONS
+    await network.tick()
+    assert nm.ap_is_up(USB)  # it tries again, and the access point moves there
+
+
+async def test_a_step_that_fails_does_not_stop_the_others(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.modify_fails = True
+    network = make(paths, clock)
+    await network.set_roles({"station": USB, "ap": "wlan0"})
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+
+
+async def test_an_interface_networkmanager_cannot_use_has_no_role(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    network = make(paths, clock)
+    await network.set_roles({"station": "wlan0", "ap": USB})
+    nm.devices[USB]["state"] = "unavailable"
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+
+
+async def test_a_new_station_looks_for_the_known_networks_at_once(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.reachable = {"Home": "home-secret"}
+    nm.active, nm.state = "netplan-wlan0-Home", "connected"
+    network = make(paths, clock)
+    await network.tick()
+    clock.now += 10
+    await network.set_roles({"station": USB, "ap": None})
+    await network.tick()  # wlan0 is off now, and the adapter joins Home
+    assert nm.state == "disconnected"
+    assert nm.devices[USB]["active"] == "netplan-wlan0-Home"
+    assert not nm.ap_is_up(USB)
 
 
 async def test_roles_are_checked(nm: FakeNetworkManager, paths: Paths, clock: Clock) -> None:
