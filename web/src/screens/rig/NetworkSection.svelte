@@ -1,7 +1,9 @@
 <script lang="ts">
-  // Rig's network, where nocs-system runs it (the appliance, ADR 0028): what the box
-  // is on, the networks it joins by itself and its mode; joining one and the access
-  // point open as sheets. Observers see only where the box is.
+  // Rig's network, where nocs-system runs it (the appliance, ADR 0028): the box's
+  // name, what it is on, the networks it joins by itself and its mode; renaming it,
+  // joining a network and the access point open as sheets. Observers see only the
+  // name and where the box is. Where nocs-system renames the box but does not run
+  // its network (a PC whose owner enabled it), the section has only the name.
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
   import Chip from "../../components/Chip.svelte";
@@ -13,8 +15,9 @@
   import Sheet from "../../components/Sheet.svelte";
   import TextField from "../../components/TextField.svelte";
   import WifiPicker from "../../components/WifiPicker.svelte";
-  import { forgetNetwork, joinNetwork, setAccessPoint, setNetworkMode } from "../../lib/api";
+  import { forgetNetwork, joinNetwork, setAccessPoint, setHostname, setNetworkMode } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
+  import { hostName } from "../../lib/boxsetup";
   import { isCountry } from "../../lib/countries";
   import { errorText } from "../../lib/errors";
   import { i18n } from "../../lib/i18n";
@@ -25,6 +28,7 @@
   const t = $derived(i18n.t);
   const network = $derived(live.app.network ?? null);
   const hostname = $derived(live.app.system?.hostname ?? "nocs");
+  const canRename = $derived(auth.owner && (live.app.system?.operations.includes("hostname.set") ?? false));
 
   const where = $derived.by(() => {
     if (!network) return "";
@@ -36,9 +40,10 @@
   });
 
   const attention = $derived(networkAttention(network, auth.owner));
-  let sheet = $state<"join" | "ap" | null>(null);
+  type SheetName = "rename" | "join" | "ap";
+  let sheet = $state<SheetName | null>(null);
 
-  function openSheet(which: "join" | "ap"): void {
+  function openSheet(which: SheetName): void {
     error = "";
     note = "";
     sheet = which;
@@ -68,6 +73,29 @@
     } finally {
       busy = null;
     }
+  }
+
+  // -- The box's name -------------------------------------------------------------
+
+  let name = $state("");
+
+  function openRename(): void {
+    name = hostname;
+    openSheet("rename");
+  }
+
+  async function rename(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const wanted = hostName(name);
+    if (wanted === null) {
+      error = t.network.nameInvalid;
+      return;
+    }
+    if (wanted === hostname) {
+      sheet = null;
+      return;
+    }
+    if (await act("rename", () => setHostname(wanted), t.network.renamed(wanted))) sheet = null;
   }
 
   // -- Joining a network ----------------------------------------------------------
@@ -122,66 +150,91 @@
   const pin = $derived<NetworkState["pin"]>(network?.pin ?? "auto");
 </script>
 
-{#if network}
+{#if network || canRename}
   <Section
     id="network"
     title={t.network.title}
-    summary={where}
+    summary={network ? where : `${hostname}.local`}
     status={attention ? { tone: "warning", text: t.rig.attention[attention] } : null}>
-    <p class="where">
-      <span>{where}</span>
-      {#if network.mode === "ap"}<span class="muted">· {t.network.apClients(network.ap_clients)}</span>{/if}
-      {#if network.ethernet}<Chip tone="ok">{t.network.ethernet}</Chip>{/if}
-    </p>
-    {#if network.ap_default_password && auth.owner}
-      <Banner icon="alert" tone="warning">{t.network.defaultPassword}</Banner>
-    {/if}
-    {#if network.joining}
-      <p class="muted" role="status">{t.network.joining(network.joining)}</p>
-    {:else if network.last_join && !network.last_join.ok}
-      <p class="error">{t.network.joinFailed(network.last_join.ssid, network.last_join.error ?? "")}</p>
-    {/if}
+    <div class="name">
+      <span class="label muted">{t.network.name}</span>
+      <div class="line">
+        <span class="mono">{hostname}.local</span>
+        {#if canRename}<Button variant="text" onclick={openRename}>{t.network.renameOpen}</Button>{/if}
+      </div>
+    </div>
 
-    {#if auth.owner}
-      <h4 class="label muted subsection">{t.network.known}</h4>
-      {#if network.known.length === 0}
-        <p class="muted">{t.network.noKnown}</p>
-      {:else}
-        <ul class="rows">
-          {#each network.known as name (name)}
-            <DeviceRow icon="device" title={name}>
-              {#snippet trailing()}
-                <ConfirmButton
-                  label={t.network.forget}
-                  confirmLabel={t.network.confirmForget}
-                  busy={busy === `forget:${name}`}
-                  onconfirm={() => act(`forget:${name}`, () => forgetNetwork(name))} />
-              {/snippet}
-            </DeviceRow>
-          {/each}
-        </ul>
+    {#if network}
+      <p class="where">
+        <span>{where}</span>
+        {#if network.mode === "ap"}<span class="muted">· {t.network.apClients(network.ap_clients)}</span>{/if}
+        {#if network.ethernet}<Chip tone="ok">{t.network.ethernet}</Chip>{/if}
+      </p>
+      {#if network.ap_default_password && auth.owner}
+        <Banner icon="alert" tone="warning">{t.network.defaultPassword}</Banner>
+      {/if}
+      {#if network.joining}
+        <p class="muted" role="status">{t.network.joining(network.joining)}</p>
+      {:else if network.last_join && !network.last_join.ok}
+        <p class="error">{t.network.joinFailed(network.last_join.ssid, network.last_join.error ?? "")}</p>
       {/if}
 
-      <div class="buttons">
-        <Button onclick={() => openSheet("join")}>{t.network.joinOpen}</Button>
-        <Button onclick={() => openSheet("ap")}>{t.network.apOpen}</Button>
-      </div>
+      {#if auth.owner}
+        <h4 class="label muted subsection">{t.network.known}</h4>
+        {#if network.known.length === 0}
+          <p class="muted">{t.network.noKnown}</p>
+        {:else}
+          <ul class="rows">
+            {#each network.known as name (name)}
+              <DeviceRow icon="device" title={name}>
+                {#snippet trailing()}
+                  <ConfirmButton
+                    label={t.network.forget}
+                    confirmLabel={t.network.confirmForget}
+                    busy={busy === `forget:${name}`}
+                    onconfirm={() => act(`forget:${name}`, () => forgetNetwork(name))} />
+                {/snippet}
+              </DeviceRow>
+            {/each}
+          </ul>
+        {/if}
 
-      <div class="mode">
-        <span class="label muted">{t.network.mode}</span>
-        <SegmentedControl
-          label={t.network.mode}
-          options={modes}
-          value={pin}
-          disabled={busy === "mode"}
-          onchange={(value) => act("mode", () => setNetworkMode(value))} />
-      </div>
+        <div class="buttons">
+          <Button onclick={() => openSheet("join")}>{t.network.joinOpen}</Button>
+          <Button onclick={() => openSheet("ap")}>{t.network.apOpen}</Button>
+        </div>
+
+        <div class="mode">
+          <span class="label muted">{t.network.mode}</span>
+          <SegmentedControl
+            label={t.network.mode}
+            options={modes}
+            value={pin}
+            disabled={busy === "mode"}
+            onchange={(value) => act("mode", () => setNetworkMode(value))} />
+        </div>
+      {/if}
+    {/if}
+    {#if auth.owner}
       {#if error && sheet === null}<p class="error">{error}</p>{/if}
       {#if note}<p class="muted" role="status">{note}</p>{/if}
     {/if}
   </Section>
 
-  {#if sheet === "join"}
+  {#if sheet === "rename"}
+    <Sheet title={t.network.rename} onclose={closeSheet}>
+      <form class="form" onsubmit={rename}>
+        <TextField
+          label={t.network.name}
+          hint={t.network.renameHint}
+          bind:value={name}
+          required
+          maxlength={63} />
+        {#if error}<p class="error">{error}</p>{/if}
+        <div><Button variant="primary" type="submit" busy={busy === "rename"}>{t.network.save}</Button></div>
+      </form>
+    </Sheet>
+  {:else if sheet === "join"}
     <Sheet title={t.network.join} onclose={closeSheet}>
       <form class="form" onsubmit={join}>
         <WifiPicker label={t.network.ssid} bind:value={ssid} bind:open={openNetwork} />
@@ -220,6 +273,19 @@
 {/if}
 
 <style>
+  .name {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    font-size: 17px;
+  }
   .where {
     display: flex;
     flex-wrap: wrap;
