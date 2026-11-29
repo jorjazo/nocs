@@ -23,12 +23,19 @@ test("the computer's own Wi-Fi comes first", () => {
   );
 });
 
-test("a role taken leaves the interface that had it off", () => {
+test("a role taken leaves the interface that had it off, or swaps the two", () => {
   assert.deepEqual(withRole(two, "wlx1", "station"), { station: "wlx1", ap: null });
   assert.deepEqual(withRole(two, "wlx1", "ap"), { station: "wlan0", ap: "wlx1" });
-  const swapped = withRole({ station: "wlx1", ap: "wlan0" }, "wlan0", "station");
-  assert.deepEqual(swapped, { station: "wlan0", ap: null });
-  assert.deepEqual(withRole({ station: "wlan0", ap: "wlx1" }, "wlan0", "ap"), { station: null, ap: "wlan0" });
+  assert.deepEqual(withRole(two, "wlan0", "off"), { station: null, ap: null });
+  const both = network("wlx1", "wlan0", { wlan0: iface({ role: "ap" }), wlx1: iface({ usb: true, role: "station" }) });
+  assert.deepEqual(withRole(both, "wlan0", "station"), { station: "wlan0", ap: "wlx1" });
+  assert.deepEqual(withRole(both, "wlx1", "ap"), { station: "wlan0", ap: "wlx1" });
+  assert.deepEqual(withRole(both, "wlx1", "off"), { station: null, ap: "wlan0" });
+  // No swap onto an interface that cannot take the role, or is not plugged in.
+  const weak = network("wlan0", "wlx1", { wlan0: iface({ ap_capable: false }), wlx1: iface({ usb: true }) });
+  assert.deepEqual(withRole(weak, "wlx1", "station"), { station: "wlx1", ap: null });
+  const gone = network("wlan0", "wlx1", { wlan0: iface(), wlx1: iface({ usb: true, present: false }) });
+  assert.deepEqual(withRole(gone, "wlan0", "ap"), { station: null, ap: "wlan0" });
 });
 
 test("an interface keeps the box reachable, and takes what it can", () => {

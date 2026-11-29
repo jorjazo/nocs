@@ -193,6 +193,9 @@ Three channels, each used for what it does best:
    - Afterwards it receives incremental **patches**, each with a sequence
      number. On reconnect, the client asks for patches since its last version;
      if they are no longer available, it gets a new snapshot.
+   - The server pings after 10 s without a change; a client that hears nothing for
+     25 s drops the socket and reconnects, since a connection can die without closing
+     (the box's address moved to another Wi-Fi interface, the phone slept).
    - Events (job progress, log messages, alerts) travel on the same channel.
    - One exception: the mount's slew pad has a WebSocket of its own, whose
      messages double as a dead man's switch (ADR 0015).

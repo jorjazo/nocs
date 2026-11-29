@@ -8948,6 +8948,21 @@
       "title": "Phd2Server",
       "type": "object"
     },
+    "PingMessage": {
+      "description": "Sent when nothing changed for a while: a client that hears nothing for longer\nholds a dead connection (the box's address moved to another interface, the phone\nslept) and connects again.",
+      "properties": {
+        "type": {
+          "const": "ping",
+          "default": "ping",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "PingMessage",
+      "type": "object"
+    },
     "PlanLine": {
       "additionalProperties": false,
       "description": "Lights of a target taken alike.",

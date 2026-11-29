@@ -6045,6 +6045,17 @@ export interface PatchOp {
   };
 }
 /**
+ * Sent when nothing changed for a while: a client that hears nothing for longer
+ * holds a dead connection (the box's address moved to another interface, the phone
+ * slept) and connects again.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "PingMessage".
+ */
+export interface PingMessage {
+  type: "ping";
+}
+/**
  * The Sun, the Moon or a planet in a frame, with what a visitor may ask about it.
  *
  * This interface was referenced by `NOCSAPI`'s JSON-Schema

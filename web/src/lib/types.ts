@@ -238,4 +238,4 @@ export type PatchOp = Omit<Api.PatchOp, "value"> & { value?: Json };
 
 export type SnapshotMessage = Omit<Api.SnapshotMessage, "state"> & { state: Record<string, Json> };
 export type PatchMessage = Omit<Api.PatchMessage, "ops"> & { ops: PatchOp[] };
-export type ServerMessage = SnapshotMessage | PatchMessage;
+export type ServerMessage = SnapshotMessage | PatchMessage | Api.PingMessage;

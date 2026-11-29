@@ -2832,7 +2832,15 @@ class PatchMessage(WireModel):
         )
 
 
-type ServerMessage = SnapshotMessage | PatchMessage
+class PingMessage(WireModel):
+    """Sent when nothing changed for a while: a client that hears nothing for longer
+    holds a dead connection (the box's address moved to another interface, the phone
+    slept) and connects again."""
+
+    type: Literal["ping"] = "ping"
+
+
+type ServerMessage = SnapshotMessage | PatchMessage | PingMessage
 
 
 # -- Slew pad WebSocket (/api/mount/pad, ADR 0015) -------------------------------

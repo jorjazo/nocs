@@ -11,11 +11,23 @@ export function interfaces(network: NetworkState): [string, WifiInterface][] {
   );
 }
 
-// The roles with `name` given `role`: the interface that had it before is off now.
-export function withRole(network: Pick<NetworkState, "station" | "ap">, name: string, role: Role): NetworkRolesRequest {
-  const station = role === "station" ? name : network.station === name ? null : network.station;
-  const ap = role === "ap" ? name : network.ap === name ? null : network.ap;
-  return { station, ap };
+// The roles with `name` given `role`. An interface taking the other's role swaps them
+// (when the other can take its old one), so the box keeps a station; otherwise the
+// interface that had the role is off.
+export function withRole(
+  network: Pick<NetworkState, "station" | "ap" | "interfaces">,
+  name: string,
+  role: Role,
+): NetworkRolesRequest {
+  const roles: NetworkRolesRequest = { station: network.station, ap: network.ap };
+  const had = roles.station === name ? "station" : roles.ap === name ? "ap" : null;
+  if (had === role) return roles;
+  const other = role === "off" ? null : roles[role];
+  if (had !== null) roles[had] = null;
+  if (role !== "off") roles[role] = name;
+  const swap = other === null ? undefined : network.interfaces[other];
+  if (had !== null && other !== null && swap?.present && (had === "station" || swap.ap_capable)) roles[had] = other;
+  return roles;
 }
 
 // Whether `name` may take `role`: not both roles none, a new role only plugged in, the
