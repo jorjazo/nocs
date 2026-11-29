@@ -32,7 +32,7 @@ GROUPS: dict[str, str] = {
     "network.forget": "network",
     "network.scan": "network",
     "network.access_point": "network",
-    "network.mode": "network",
+    "network.roles": "network",
     "update.status": "update",
     "update.check": "update",
     "update.install": "update",

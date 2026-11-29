@@ -826,8 +826,12 @@ Appliance (phase 6):
   on screen; they stay there after applying. A later step is one more entry in
   `lib/boxsetup.ts` and its own section of the screen.
 - Rig gains "Status" (health, restart, shut down, diagnostics) and "Network"
-  (the box's name, where the box is, known networks, the mode; renaming the box,
-  joining a network and the access point open as sheets), in the box's group; INDI and PHD2 restarts sit under Devices, with their
+  (the box's name, where the box is, known networks, its Wi-Fi interfaces, the Pi's
+  own first, each with its role as a segmented control: Station, Access point or Off,
+  where the station and the access point swap when one takes the other's role (the
+  box keeps a station), taking a role otherwise leaves the interface that had it off,
+  and a role an interface cannot take is disabled; renaming the box, joining a network and the access point open as
+  sheets), in the box's group; INDI and PHD2 restarts sit under Devices, with their
   services' rows, and USB drives with Eject under Storage. Each USB drive has Format…
   too, also one NOCS cannot mount (blank, or a filesystem it does not read): a sheet
   says that everything on it is erased and its frames leave the catalog, takes a name

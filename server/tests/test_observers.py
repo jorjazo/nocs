@@ -25,8 +25,10 @@ def full_state() -> dict[str, Json]:
         },
         "clients": {"devices": [{"id": "a1", "name": "Pixel", "connections": 2}], "observers": 1},
         "network": {
-            "mode": "station",
-            "ssid": "Home",
+            "interfaces": {
+                "wlan0": {"role": "ap", "mode": "ap", "ssid": None},
+                "wlx1": {"role": "station", "mode": "station", "ssid": "Home"},
+            },
             "ap_ssid": "NOCS-1234",
             "known": ["Home", "Office"],
             "joining": "Office",
@@ -74,8 +76,10 @@ def test_observers_get_no_location_or_networks() -> None:
         "site": None,
     }
     assert view["network"] == {
-        "mode": "station",
-        "ssid": None,
+        "interfaces": {
+            "wlan0": {"role": "ap", "mode": "ap", "ssid": None},
+            "wlx1": {"role": "station", "mode": "station", "ssid": None},
+        },
         "ap_ssid": "NOCS-1234",  # the box's own access point, on the air anyway
         "known": [],
         "joining": None,
@@ -132,6 +136,8 @@ def test_redacted_state_is_still_valid() -> None:
         [Op("set", ("sites",), {"active": None, "saved": {}})],
         [Op("delete", ("sites",))],
         [Op("set", ("network", "known"), ["Neighbour"])],
+        [Op("set", ("network", "interfaces", "wlx1", "ssid"), "Cafe")],
+        [Op("set", ("network", "interfaces", "wlx1"), {"mode": "station", "ssid": "Cafe"})],
         [Op("set", ("clients",), {"devices": [{"id": "b", "name": "Tab", "connections": 1}]})],
         [Op("set", ("indi", "devices", "GPSD", "properties", "GEOGRAPHIC_COORD"), COORD)],
         [Op("delete", ("indi", "devices", "GPSD", "properties", "GEOGRAPHIC_COORD"))],
@@ -145,7 +151,13 @@ def test_redacted_state_is_still_valid() -> None:
         # above hidden nodes
         [Op("set", ("mount",), {"device": "AM7", "site": SITE})],
         [Op("set", ("gps",), {"latitude": 5.0, "longitude": 6.0, "fix": "2d"})],
-        [Op("set", ("network",), {"ssid": "Cafe", "known": ["Cafe"]})],
+        [
+            Op(
+                "set",
+                ("network",),
+                {"interfaces": {"wlan0": {"ssid": "Cafe"}}, "known": ["Cafe"]},
+            )
+        ],
         [Op("set", ("indi", "devices", "AM7"), {"properties": {"GEOGRAPHIC_COORD": COORD}})],
         [Op("set", ("indi",), {"devices": {}, "messages": []})],
         [Op("delete", ("mount",))],
@@ -170,7 +182,12 @@ def test_redacted_state_is_still_valid() -> None:
             Op(
                 "set",
                 ("network",),
-                {"ssid": "A", "known": ["A"], "joining": "B", "last_join": {"ssid": "A"}},
+                {
+                    "interfaces": {"wlan0": {"ssid": "A"}},
+                    "known": ["A"],
+                    "joining": "B",
+                    "last_join": {"ssid": "A"},
+                },
             )
         ],
         # elsewhere
@@ -213,6 +230,7 @@ def test_messages_about_the_location_are_dropped() -> None:
 
 
 def test_a_patch_of_hidden_changes_only_keeps_its_version() -> None:
-    patch = Patch(7, (Op("set", ("network", "ssid"), "Home"), Op("delete", ("sites",))))
-    assert observer_patch(patch) == Patch(7, (Op("set", ("network", "ssid"), None),))
+    ssid = ("network", "interfaces", "wlan0", "ssid")
+    patch = Patch(7, (Op("set", ssid, "Home"), Op("delete", ("sites",))))
+    assert observer_patch(patch) == Patch(7, (Op("set", ssid, None),))
     assert observer_patch(Patch(8, (Op("delete", ("sites",)),))) == Patch(8, ())

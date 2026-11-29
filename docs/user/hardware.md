@@ -40,7 +40,11 @@ not, are welcome: send the diagnostics bundle (see [troubleshooting](troubleshoo
   is several times faster and keeps the system disk responsive. USB drives formatted
   FAT, exFAT, NTFS, ext4, btrfs or XFS are mounted when plugged in; Format… on Rig
   makes any USB drive exFAT, the best fit (no 4 GB limit, any computer reads it).
-- **Wi-Fi:** the Pi's own. A USB hub with its own power helps when the camera, the
+- **Wi-Fi:** the Pi's own. A USB Wi-Fi adapter adds a second radio: on Rig → Network
+  one can be the box's access point and the other join your home Wi-Fi, so the phone
+  on the access point stays there (with the home network's internet). The adapter
+  must support access point mode to be one (Rig disables it otherwise); a Realtek
+  RTL8852BU one works. A USB hub with its own power helps when the camera, the
   guide camera, the focuser, the filter wheel and the mount all hang off the Pi.
 - **USB 3 next to the Pi** interferes with its Wi-Fi: USB 3 ports, cables and devices
   (cameras, drives, hubs) radiate in the 2.4 GHz band, the only band of the box's

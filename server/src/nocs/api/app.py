@@ -64,6 +64,7 @@ from nocs.api.schemas import (
     NightGroup,
     NightInfo,
     PatchMessage,
+    PingMessage,
     SavedFrameTypeName,
     SerialPortInfo,
     ServerMessage,
@@ -176,6 +177,9 @@ log = logging.getLogger(__name__)
 SEQUENCE_ROLES = [Role(r) for r in SEQUENCE_RESOURCES]
 
 _HELLO_TIMEOUT = 5.0
+# A ping after this long without a change: clients take a longer silence for a dead
+# connection (web/src/lib/live.svelte.ts).
+_KEEPALIVE = 10.0
 
 
 def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
@@ -1352,8 +1356,12 @@ async def _stream_state(
                 await send(patch(item))
                 last = item.version
         while True:
-            item = await subscription.get()
-            if isinstance(item, Resync):
+            item: Patch | Resync | None = None
+            with anyio.move_on_after(_KEEPALIVE):
+                item = await subscription.get()
+            if item is None:
+                await send(PingMessage())
+            elif isinstance(item, Resync):
                 last = store.version
                 await send(snapshot())
             elif item.version > last:

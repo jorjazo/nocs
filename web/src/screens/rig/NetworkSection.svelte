@@ -1,9 +1,10 @@
 <script lang="ts">
   // Rig's network, where nocs-system runs it (the appliance, ADR 0028): the box's
-  // name, what it is on, the networks it joins by itself and its mode; renaming it,
-  // joining a network and the access point open as sheets. Observers see only the
-  // name and where the box is. Where nocs-system renames the box but does not run
-  // its network (a PC whose owner enabled it), the section has only the name.
+  // name, what it is on, the networks it joins by itself and the role of each Wi-Fi
+  // interface; renaming it, joining a network and the access point open as sheets.
+  // Observers see only the name and where the box is. Where nocs-system renames the
+  // box but does not run its network (a PC whose owner enabled it), the section has
+  // only the name.
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
   import Chip from "../../components/Chip.svelte";
@@ -15,29 +16,32 @@
   import Sheet from "../../components/Sheet.svelte";
   import TextField from "../../components/TextField.svelte";
   import WifiPicker from "../../components/WifiPicker.svelte";
-  import { forgetNetwork, joinNetwork, setAccessPoint, setHostname, setNetworkMode } from "../../lib/api";
+  import { forgetNetwork, joinNetwork, setAccessPoint, setHostname, setNetworkRoles } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { hostName } from "../../lib/boxsetup";
   import { isCountry } from "../../lib/countries";
   import { errorText } from "../../lib/errors";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
+  import { apBeside, canJoin, canTake, interfaces, onAir, withRole, type Role } from "../../lib/network";
   import { networkAttention } from "../../lib/rigsections";
-  import type { AccessPointRequest, NetworkState } from "../../lib/types";
+  import type { AccessPointRequest, WifiInterface } from "../../lib/types";
 
   const t = $derived(i18n.t);
   const network = $derived(live.app.network ?? null);
   const hostname = $derived(live.app.system?.hostname ?? "nocs");
   const canRename = $derived(auth.owner && (live.app.system?.operations.includes("hostname.set") ?? false));
 
+  const air = $derived(network ? onAir(network) : null);
   const where = $derived.by(() => {
-    if (!network) return "";
-    if (network.mode === "ap") return t.network.ap(network.ap_ssid);
-    if (network.mode === "station" && network.ssid) return t.network.station(network.ssid);
+    if (!network || !air) return "";
+    const parts: string[] = [];
+    if (air.ap) parts.push(t.network.ap(network.ap_ssid));
     // Observers do not get network names (ADR 0047).
-    if (network.mode === "station" && !auth.owner) return t.network.stationHidden;
-    return t.network.none;
+    if (air.station) parts.push(air.ssid ? t.network.station(air.ssid) : t.network.stationHidden);
+    return parts.length ? parts.join(" · ") : t.network.none;
   });
+  const beside = $derived(network ? apBeside(network) : false);
 
   const attention = $derived(networkAttention(network, auth.owner));
   type SheetName = "rename" | "join" | "ap";
@@ -107,7 +111,8 @@
   async function join(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const name = ssid.trim();
-    if (await act("join", () => joinNetwork(name, openNetwork ? null : password || null), t.network.joinStarted(name))) {
+    const started = beside ? t.network.joinStartedBeside(name) : t.network.joinStarted(name);
+    if (await act("join", () => joinNetwork(name, openNetwork ? null : password || null), started)) {
       password = "";
       sheet = null;
     }
@@ -144,10 +149,30 @@
     }
   }
 
-  const modes = $derived(
-    (["auto", "ap", "station"] as const).map((value) => ({ value, label: t.network.modes[value] })),
-  );
-  const pin = $derived<NetworkState["pin"]>(network?.pin ?? "auto");
+  // -- Interfaces -----------------------------------------------------------------
+
+  const listed = $derived(network ? interfaces(network) : []);
+
+  function roleOptions(name: string): { value: Role; label: string; disabled: boolean }[] {
+    return (["station", "ap", "off"] as const).map((value) => ({
+      value,
+      label: t.network.roles[value],
+      disabled: !network || !canTake(network, name, value),
+    }));
+  }
+
+  function setRole(name: string, role: Role): void {
+    if (!network || network.interfaces[name]?.role === role) return;
+    void act("roles", () => setNetworkRoles(withRole(network, name, role)));
+  }
+
+  function doing(iface: WifiInterface): string {
+    if (!network) return "";
+    if (!iface.present) return t.network.unplugged;
+    if (iface.mode === "ap") return `${t.network.ap(network.ap_ssid)} · ${t.network.apClients(network.ap_clients)}`;
+    if (iface.mode === "station") return iface.ssid ? t.network.station(iface.ssid) : t.network.stationHidden;
+    return iface.role === "off" ? t.network.off : t.network.none;
+  }
 </script>
 
 {#if network || canRename}
@@ -167,7 +192,7 @@
     {#if network}
       <p class="where">
         <span>{where}</span>
-        {#if network.mode === "ap"}<span class="muted">· {t.network.apClients(network.ap_clients)}</span>{/if}
+        {#if air?.ap}<span class="muted">· {t.network.apClients(network.ap_clients)}</span>{/if}
         {#if network.ethernet}<Chip tone="ok">{t.network.ethernet}</Chip>{/if}
       </p>
       {#if network.ap_default_password && auth.owner}
@@ -200,19 +225,31 @@
         {/if}
 
         <div class="buttons">
-          <Button onclick={() => openSheet("join")}>{t.network.joinOpen}</Button>
+          <Button onclick={() => openSheet("join")} disabled={!canJoin(network)}>{t.network.joinOpen}</Button>
           <Button onclick={() => openSheet("ap")}>{t.network.apOpen}</Button>
         </div>
+        {#if !canJoin(network)}<p class="caption muted">{t.network.joinNoStation}</p>{/if}
 
-        <div class="mode">
-          <span class="label muted">{t.network.mode}</span>
-          <SegmentedControl
-            label={t.network.mode}
-            options={modes}
-            value={pin}
-            disabled={busy === "mode"}
-            onchange={(value) => act("mode", () => setNetworkMode(value))} />
+        <h4 class="label muted subsection">{t.network.interfaces}</h4>
+        <div>
+          {#each listed as [name, iface] (name)}
+            <div class="interface">
+              <ul class="rows">
+                <DeviceRow
+                  icon={iface.usb ? "device" : "server"}
+                  title={iface.usb ? t.network.usbAdapter : t.network.builtIn}
+                  subtitle={`${name} · ${doing(iface)}`} />
+              </ul>
+              <SegmentedControl
+                label={`${iface.usb ? t.network.usbAdapter : t.network.builtIn} ${name}`}
+                options={roleOptions(name)}
+                value={iface.role}
+                disabled={busy === "roles"}
+                onchange={(role) => setRole(name, role)} />
+            </div>
+          {/each}
         </div>
+        <p class="caption muted">{t.network.rolesHint}</p>
       {/if}
     {/if}
     {#if auth.owner}
@@ -247,7 +284,11 @@
             bind:value={password}
             maxlength={63} />
         {/if}
-        {#if ssid.trim()}<p class="caption muted">{t.network.joinHint(ssid.trim(), hostname)}</p>{/if}
+        {#if ssid.trim()}
+          <p class="caption muted">
+            {beside ? t.network.joinHintBeside(ssid.trim()) : t.network.joinHint(ssid.trim(), hostname)}
+          </p>
+        {/if}
         {#if error}<p class="error">{error}</p>{/if}
         <div><Button variant="primary" type="submit" busy={busy === "join"} disabled={!ssid.trim()}>{t.network.joinButton}</Button></div>
       </form>
@@ -311,11 +352,11 @@
     flex-direction: column;
     gap: var(--space-3);
   }
-  .mode {
+  .interface {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding-top: var(--space-2);
+    padding-bottom: var(--space-3);
   }
   .error {
     color: var(--error);

@@ -5,6 +5,7 @@
 
 import os
 import re
+import shutil
 import stat
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from nocs.system.network import (
     STALL_GRACE,
     Network,
     Paths,
+    ap_modes,
     check_country,
     check_password,
     check_ssid,
@@ -35,8 +37,11 @@ from nocs.system.network import (
     station_id,
 )
 from nocs.system.operations import Context
-from nocs.system.protocol import HelperError
+from nocs.system.protocol import HelperError, Message
 from nocs.system.server import Config
+
+USB = "wlx00c0ca123456"
+"""A USB adapter's interface, as systemd names it after its MAC address."""
 
 
 class FakeNetworkManager:
@@ -44,74 +49,168 @@ class FakeNetworkManager:
 
     def __init__(self) -> None:
         self.connections: dict[str, dict[str, str]] = {}
-        """id → {ssid, mode, psk}, as loaded from keyfiles."""
-        self.active: str | None = None
-        self.state = "disconnected"
+        """id → {ssid, mode, psk, interface}, as loaded from keyfiles."""
+        self.devices: dict[str, dict[str, str | None]] = {
+            "wlan0": {"state": "disconnected", "active": None}
+        }
         self.reachable: dict[str, str | None] = {}
         """Networks in range, with their passwords."""
         self.clients = 0
         self.scan = ""
         """``device wifi list`` with SSID, SIGNAL and SECURITY, in terse output."""
-        self.exists = True
         self.country: str | None = None
         self.calls: list[tuple[str, ...]] = []
-        self.rx_packets: Path | None = None
-        """wlan0's received packets, as /sys counts them."""
+        self.net: Path | None = None
+        """/sys/class/net."""
         self.gateway: str | None = "192.168.1.1"
         self.answers = True
         """The gateway answers a ping: the link passes traffic."""
+        self.ap_phys = {"phy0"}
+        """Radios that can be an access point."""
+        self.ap_fails: set[str] = set()
+        """Interfaces whose driver refuses the access point, whatever iw says."""
+        self.modify_fails = False
+        self.autoconnect: dict[str, bool] = {}
 
-    def known(self, ssid: str, password: str | None = None) -> None:
+    # wlan0, the Pi's own, which most tests are about
+    @property
+    def active(self) -> str | None:
+        return self.devices["wlan0"]["active"]
+
+    @active.setter
+    def active(self, name: str | None) -> None:
+        self.devices["wlan0"]["active"] = name
+
+    @property
+    def state(self) -> str:
+        return str(self.devices["wlan0"]["state"])
+
+    @state.setter
+    def state(self, state: str) -> None:
+        self.devices["wlan0"]["state"] = state
+
+    @property
+    def exists(self) -> bool:
+        return "wlan0" in self.devices
+
+    @exists.setter
+    def exists(self, exists: bool) -> None:
+        if not exists:
+            self.devices.pop("wlan0", None)
+
+    def plug(self, interface: str = USB, *, phy: str = "phy1", ap: bool = True) -> None:
+        """A USB adapter, as NetworkManager and /sys show it."""
+        assert self.net is not None
+        self.devices[interface] = {"state": "disconnected", "active": None}
+        sys = self.net.parent / "devices/platform/usb4/4-1/4-1.3/4-1.3:1.0"
+        sys.mkdir(parents=True, exist_ok=True)
+        (self.net / interface / "statistics").mkdir(parents=True)
+        (self.net / interface / "statistics" / "rx_packets").write_text("1000\n")
+        (self.net / interface / "device").symlink_to(sys)
+        (self.net / interface / "phy80211").mkdir()
+        (self.net / interface / "phy80211" / "name").write_text(f"{phy}\n")
+        if ap:
+            self.ap_phys.add(phy)
+
+    def unplug(self, interface: str = USB) -> None:
+        assert self.net is not None
+        del self.devices[interface]
+        shutil.rmtree(self.net / interface)
+
+    def known(self, ssid: str, password: str | None = None, interface: str = "wlan0") -> None:
         self.connections[f"netplan-wlan0-{ssid}"] = {
             "ssid": ssid,
             "mode": "infrastructure",
             "psk": password or "",
+            "interface": interface,
         }
 
-    def receive(self, packets: int = 1) -> None:
-        assert self.rx_packets is not None
-        self.rx_packets.write_text(f"{int(self.rx_packets.read_text()) + packets}\n")
+    def receive(self, packets: int = 1, interface: str = "wlan0") -> None:
+        assert self.net is not None
+        path = self.net / interface / "statistics" / "rx_packets"
+        path.write_text(f"{int(path.read_text()) + packets}\n")
+
+    def up(self, name: str) -> bool:
+        c = self.connections[name]
+        interface = c["interface"] or "wlan0"
+        if interface not in self.devices:
+            return False
+        device = self.devices[interface]
+        if c["mode"] == "ap" and interface in self.ap_fails:
+            return False
+        if c["mode"] == "ap" or self.reachable.get(c["ssid"], "missing") == (c["psk"] or None):
+            for other in self.devices.values():
+                if other["active"] == name:
+                    other["active"], other["state"] = None, "disconnected"
+            device["active"], device["state"] = name, "connected"
+            return True
+        device["active"], device["state"] = None, "disconnected"
+        return False
 
     async def run(self, *argv: str, check: bool = True) -> str:
         self.calls.append(argv)
         command = [a for a in argv if a not in ("-t",)]
         match command:
             case ["nmcli", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"]:
-                wifi = f"wlan0:wifi:{self.state}:{self.active or ''}\n" if self.exists else ""
-                return f"{wifi}eth0:ethernet:unavailable:\n"
+                wifi = "".join(
+                    f"{name}:wifi:{d['state']}:{d['active'] or ''}\n"
+                    for name, d in self.devices.items()
+                )
+                return f"{wifi}eth0:ethernet:unavailable:\np2p-dev-wlan0:wifi-p2p:disconnected:\n"
             case ["nmcli", "-f", "NAME,TYPE", "connection", "show"]:
                 return "".join(f"{name}:802-11-wireless\n" for name in self.connections)
             case ["nmcli", "-g", _, "connection", "show", "id", name]:
                 # One value per line, as nmcli 1.54 prints a connection's fields.
                 c = self.connections[name]
-                return f"{c['ssid']}\n{c['mode']}\n"
+                return f"{c['ssid']}\n{c['mode']}\n{c['interface']}\n"
             case ["nmcli", "connection", "load", path]:
                 text = Path(path).read_text()  # noqa: ASYNC240 (a fake, in tests)
-                fields = dict(re.findall(r"^(\w+)=(.*)$", text, re.M))
+                fields = dict(re.findall(r"^([\w-]+)=(.*)$", text, re.M))
                 self.connections[fields["id"]] = {
                     "ssid": fields["ssid"],
                     "mode": fields["mode"],
                     "psk": fields.get("psk", ""),
+                    "interface": fields.get("interface-name", ""),
                 }
                 return ""
+            case ["nmcli", "connection", "modify", "id", name, "connection.interface-name", to]:
+                if self.modify_fails:
+                    return self.fail(check, "Error: failed to modify: netplan")
+                self.connections[name]["interface"] = to
+                return ""
             case ["nmcli", "--wait", _, "connection", "up", "id", name]:
-                c = self.connections[name]
-                if c["mode"] == "ap" or self.reachable.get(c["ssid"], "missing") == (
-                    c["psk"] or None
-                ):
-                    self.active, self.state = name, "connected"
+                if self.up(name):
                     return ""
-                self.active, self.state = None, "disconnected"
                 return self.fail(
                     check, "Error: Connection activation failed: Secrets were required"
                 )
-            case ["nmcli", "connection", "down", "id", _]:
-                self.active, self.state = None, "disconnected"
+            case ["nmcli", "connection", "down", "id", name]:
+                for d in self.devices.values():
+                    if d["active"] == name:
+                        d["active"], d["state"] = None, "disconnected"
+                return ""
+            case ["nmcli", "device", "disconnect", interface]:
+                self.devices[interface].update(active=None, state="disconnected")
+                return ""
+            case ["nmcli", "device", "set", interface, "autoconnect", on]:
+                assert interface in self.devices
+                self.autoconnect[interface] = on == "yes"
                 return ""
             case ["nmcli", "connection", "delete", "id", name]:
                 self.connections.pop(name, None)
                 return ""
-            case ["nmcli", "-f", "SSID", "device", "wifi", "list", "--rescan", "yes"]:
+            case [
+                "nmcli",
+                "-f",
+                "SSID",
+                "device",
+                "wifi",
+                "list",
+                "ifname",
+                _,
+                "--rescan",
+                "yes",
+            ]:
                 return "".join(f"{ssid}\n" for ssid in self.reachable)
             case [
                 "nmcli",
@@ -123,23 +222,30 @@ class FakeNetworkManager:
                 "wifi",
                 "list",
                 "ifname",
-                "wlan0",
+                interface,
                 "--rescan",
                 _,
             ]:
+                assert interface in self.devices
                 return self.scan
-            case ["iw", "dev", "wlan0", "station", "dump"]:
+            case ["iw", "dev", interface, "station", "dump"]:
                 return "".join(
-                    f"Station 00:11:22:33:44:{i:02x} (on wlan0)\n" for i in range(self.clients)
+                    f"Station 00:11:22:33:44:{i:02x} (on {interface})\n"
+                    for i in range(self.clients)
                 )
-            case ["ip", "-4", "route", "show", "default", "dev", "wlan0"]:
+            case ["iw", "phy", phy, "info"]:
+                modes = "\t\t * managed\n" + ("\t\t * AP\n" if phy in self.ap_phys else "")
+                return (
+                    f"Wiphy {phy}\n\tSupported interface modes:\n{modes}\t\t * monitor\n\tBand 1:\n"
+                )
+            case ["ip", "-4", "route", "show", "default", "dev", _]:
                 if self.gateway is None:
                     return ""
                 return f"default via {self.gateway} proto dhcp src 192.168.1.20 metric 600\n"
-            case ["ping", "-c", "1", "-W", _, "-I", "wlan0", gateway]:
+            case ["ping", "-c", "1", "-W", _, "-I", interface, gateway]:
                 assert gateway == self.gateway
                 if self.answers:
-                    self.receive()
+                    self.receive(interface=interface)
                 return ""
             case ["iw", "reg", "set", country]:
                 self.country = country
@@ -153,8 +259,9 @@ class FakeNetworkManager:
             raise HelperError("failed", f"nmcli: {message}")
         return ""
 
-    def ap_is_up(self) -> bool:
-        return self.active == AP_ID and self.state == "connected"
+    def ap_is_up(self, interface: str = "wlan0") -> bool:
+        device = self.devices.get(interface)
+        return device is not None and device["active"] == AP_ID and device["state"] == "connected"
 
 
 class Clock:
@@ -177,15 +284,17 @@ def nm(monkeypatch: pytest.MonkeyPatch) -> FakeNetworkManager:
 @pytest.fixture
 def paths(tmp_path: Path, nm: FakeNetworkManager) -> Paths:
     (tmp_path / "serial-number").write_text("10000000a1b2c3d4\0")
-    nm.rx_packets = tmp_path / "net/wlan0/statistics/rx_packets"
-    nm.rx_packets.parent.mkdir(parents=True)
-    nm.rx_packets.write_text("1000\n")
+    nm.net = tmp_path / "sys/class/net"
+    (nm.net / "wlan0/statistics").mkdir(parents=True)
+    (nm.net / "wlan0/statistics/rx_packets").write_text("1000\n")
+    (nm.net / "wlan0/phy80211").mkdir()
+    (nm.net / "wlan0/phy80211/name").write_text("phy0\n")
     return Paths(
         state=tmp_path / "state/network.json",
         connections=tmp_path / "connections",
         dnsmasq=tmp_path / "dnsmasq-shared.d/nocs.conf",
         serial=tmp_path / "serial-number",
-        interfaces=tmp_path / "net",
+        interfaces=nm.net,
     )
 
 
@@ -239,15 +348,13 @@ def rejoins(nm: FakeNetworkManager) -> int:
     )
 
 
-@pytest.mark.parametrize("pin", ["auto", "station"])
 async def test_a_station_that_receives_nothing_joins_again(
-    nm: FakeNetworkManager, paths: Paths, clock: Clock, pin: str
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
 ) -> None:
     nm.known("Home", "home-secret")
     nm.reachable = {"Home": "home-secret"}
     nm.active, nm.state = "netplan-wlan0-Home", "connected"
     network = make(paths, clock)
-    await network.set_mode({"pin": pin})
     for _ in range(10):  # quiet, but the gateway answers
         await network.tick()
         clock.now += 10
@@ -322,7 +429,17 @@ async def test_join_a_network(nm: FakeNetworkManager, paths: Paths, clock: Clock
     await network.tick()
     assert nm.active == station_id("Casa Pérez")
     status = await network.status({})
-    assert (status["mode"], status["ssid"], status["joining"]) == ("station", "Casa Pérez", None)
+    assert status["joining"] is None
+    assert status["interfaces"] == {
+        "wlan0": {
+            "present": True,
+            "usb": False,
+            "ap_capable": True,
+            "role": "station",
+            "mode": "station",
+            "ssid": "Casa Pérez",
+        }
+    }
     last = status["last_join"]
     assert isinstance(last, dict)
     assert (last["ssid"], last["ok"], last["error"]) == ("Casa Pérez", True, None)
@@ -344,29 +461,258 @@ async def test_a_failed_join_comes_back_as_the_access_point(
     assert "Secrets were required" in str(last["error"])
 
 
-async def test_pinned_modes(nm: FakeNetworkManager, paths: Paths, clock: Clock) -> None:
+async def test_only_an_access_point(nm: FakeNetworkManager, paths: Paths, clock: Clock) -> None:
     nm.known("Home", "home-secret")
     nm.active, nm.state = "netplan-wlan0-Home", "connected"
     network = make(paths, clock)
-    await network.set_mode({"pin": "ap"})
+    await network.set_roles({"station": None, "ap": "wlan0"})
     await network.tick()
     assert nm.ap_is_up()
-    await network.set_mode({"pin": "station"})
-    await network.tick()
-    assert nm.state == "disconnected"
-    clock.now += BOOT_GRACE * 10
-    await network.tick()
-    assert not nm.ap_is_up()  # pinned: never falls back
-    assert make(paths, clock).status  # the pin is kept for the next start
-    assert '"pin": "station"' in paths.state.read_text()
+    with pytest.raises(HelperError, match="no Wi-Fi interface is the station"):
+        await network.join({"ssid": "Home", "password": "home-secret"})
+    status = await network.status({})
+    assert (status["station"], status["ap"]) == (None, "wlan0")
+    assert '"station": null' in paths.state.read_text()  # kept for the next start
     assert stat.S_IMODE(paths.state.stat().st_mode) == 0o600
+
+
+def bound(nm: FakeNetworkManager) -> set[str]:
+    """The interfaces the known networks are bound to."""
+    return {c["interface"] for c in nm.connections.values() if c["mode"] != "ap"}
+
+
+async def test_an_access_point_beside_a_station(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.reachable = {"Home": "home-secret"}
+    nm.active, nm.state = "netplan-wlan0-Home", "connected"
+    network = make(paths, clock)
+    await network.set_roles({"station": USB, "ap": "wlan0"})
+    await network.tick()
+    # The access point starts at once on its own interface, which leaves the network
+    # for the adapter.
+    assert nm.ap_is_up("wlan0")
+    assert bound(nm) == {USB}
+    assert ("nmcli", "device", "set", USB, "autoconnect", "yes") in nm.calls
+    clock.now += BOOT_GRACE
+    await network.tick()  # NetworkManager may join by itself; else the box asks it to
+    assert nm.devices[USB]["active"] == "netplan-wlan0-Home"
+    status = await network.status({})
+    interfaces = status["interfaces"]
+    assert isinstance(interfaces, dict)
+    assert interfaces[USB] == {
+        "present": True,
+        "usb": True,
+        "ap_capable": True,
+        "role": "station",
+        "mode": "station",
+        "ssid": "Home",
+    }
+    assert interfaces["wlan0"] == {
+        "present": True,
+        "usb": False,
+        "ap_capable": True,
+        "role": "ap",
+        "mode": "ap",
+        "ssid": None,
+    }
+    # The station loses its network: it never opens an access point of its own.
+    nm.reachable = {}
+    nm.devices[USB].update(active=None, state="disconnected")
+    for _ in range(10):
+        clock.now += BOOT_GRACE
+        await network.tick()
+    assert nm.ap_is_up("wlan0")
+    assert nm.devices[USB]["state"] == "disconnected"
+    # A join goes to the adapter; a failure leaves the access point alone.
+    await network.join({"ssid": "Cafe", "password": "cafe-secret"})
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+    assert nm.connections == {
+        AP_ID: nm.connections[AP_ID],
+        "netplan-wlan0-Home": nm.connections["netplan-wlan0-Home"],
+    }
+    nm.reachable = {"Cafe": "cafe-secret"}
+    await network.join({"ssid": "Cafe", "password": "cafe-secret"})
+    await network.tick()
+    assert nm.devices[USB]["active"] == station_id("Cafe")
+    assert nm.connections[station_id("Cafe")]["interface"] == USB
+
+
+async def test_the_roles_swap(nm: FakeNetworkManager, paths: Paths, clock: Clock) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.reachable = {"Home": "home-secret"}
+    network = make(paths, clock)
+    await network.set_roles({"station": USB, "ap": "wlan0"})
+    await network.tick()
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+    assert nm.devices[USB]["active"] == "netplan-wlan0-Home"
+    await network.set_roles({"station": "wlan0", "ap": USB})
+    await network.tick()
+    assert nm.ap_is_up(USB)
+    assert nm.connections[AP_ID]["interface"] == USB
+    assert bound(nm) == {"wlan0"}
+    await network.tick()
+    assert nm.active == "netplan-wlan0-Home"
+
+
+async def test_an_interface_off_is_disconnected(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.active, nm.state = "netplan-wlan0-Home", "connected"
+    nm.devices[USB].update(active="Neighbours", state="connected")
+    network = make(paths, clock)
+    await network.tick()  # wlan0 is the station, the adapter is off
+    assert nm.active == "netplan-wlan0-Home"
+    assert nm.devices[USB]["state"] == "disconnected"
+    interfaces = (await network.status({}))["interfaces"]
+    assert isinstance(interfaces, dict)
+    assert {name: i["role"] for name, i in interfaces.items()} == {"wlan0": "station", USB: "off"}
+
+
+async def test_an_access_point_unplugged_gives_the_station_its_fallback(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    network = make(paths, clock)
+    await network.set_roles({"station": "wlan0", "ap": USB})
+    await network.tick()
+    assert nm.ap_is_up(USB)
+    nm.unplug()
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")  # no known network: the box stays reachable
+    status = await network.status({})
+    interfaces = status["interfaces"]
+    assert isinstance(interfaces, dict)
+    assert interfaces[USB] == {
+        "present": False,
+        "usb": True,
+        "ap_capable": False,
+        "role": "ap",
+        "mode": "none",
+        "ssid": None,
+    }
+    nm.plug(phy="phy2")
+    await network.tick()
+    assert nm.ap_is_up(USB)  # back on its own interface
+    assert not nm.ap_is_up("wlan0")
+
+
+async def test_with_neither_interface_plugged_in_the_first_one_there_is_the_station(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.plug("wlx00c0ca654321", phy="phy2")
+    network = make(paths, clock)
+    await network.set_roles({"station": None, "ap": USB})
+    nm.unplug()
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+
+
+async def test_an_access_point_that_does_not_start_gives_the_station_its_fallback(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.ap_fails.add(USB)
+    network = make(paths, clock)
+    await network.set_roles({"station": "wlan0", "ap": USB})
+    await network.tick()
+    assert not nm.ap_is_up(USB)
+    clock.now += LOST_GRACE
+    await network.tick()  # given up on for a while
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+    assert nm.autoconnect == {"wlan0": True, USB: False}
+    nm.ap_fails.clear()
+    clock.now += RETRY_STATIONS
+    await network.tick()
+    assert nm.ap_is_up(USB)  # it tries again, and the access point moves there
+
+
+async def test_a_step_that_fails_does_not_stop_the_others(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.modify_fails = True
+    network = make(paths, clock)
+    await network.set_roles({"station": USB, "ap": "wlan0"})
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+
+
+async def test_an_interface_networkmanager_cannot_use_has_no_role(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    network = make(paths, clock)
+    await network.set_roles({"station": "wlan0", "ap": USB})
+    nm.devices[USB]["state"] = "unavailable"
+    clock.now += BOOT_GRACE
+    await network.tick()
+    assert nm.ap_is_up("wlan0")
+
+
+async def test_a_new_station_looks_for_the_known_networks_at_once(
+    nm: FakeNetworkManager, paths: Paths, clock: Clock
+) -> None:
+    nm.plug()
+    nm.known("Home", "home-secret")
+    nm.reachable = {"Home": "home-secret"}
+    nm.active, nm.state = "netplan-wlan0-Home", "connected"
+    network = make(paths, clock)
+    await network.tick()
+    clock.now += 10
+    await network.set_roles({"station": USB, "ap": None})
+    await network.tick()  # wlan0 is off now, and the adapter joins Home
+    assert nm.state == "disconnected"
+    assert nm.devices[USB]["active"] == "netplan-wlan0-Home"
+    assert not nm.ap_is_up(USB)
+
+
+async def test_roles_are_checked(nm: FakeNetworkManager, paths: Paths, clock: Clock) -> None:
+    nm.plug(ap=False)
+    network = make(paths, clock)
+    cases: list[tuple[Message, str]] = [
+        ({"station": None, "ap": None}, "must be the station or the access point"),
+        ({"station": "wlan0", "ap": "wlan0"}, "cannot be both"),
+        ({"station": "wlan1", "ap": None}, "wlan1 is not plugged in"),
+        ({"station": "wlan0", "ap": USB}, f"{USB} cannot be an access point"),
+        ({"station": "wlan0;reboot", "ap": None}, "an interface is a name"),
+        ({"station": "wlan0"}, "the arguments are"),
+    ]
+    for roles, error in cases:
+        with pytest.raises(HelperError, match=error):
+            await network.set_roles(roles)
+    await network.set_roles({"station": USB, "ap": "wlan0"})
+    nm.unplug()
+    await network.set_roles({"station": USB, "ap": None})  # it keeps its role unplugged
+    assert (await network.status({}))["station"] == USB
+
+
+def test_access_point_modes() -> None:
+    info = "Wiphy phy1\n\tSupported interface modes:\n\t\t * managed\n\t\t * AP\n\tBand 1:\n"
+    assert ap_modes(info)
+    assert not ap_modes(info.replace("* AP", "* monitor"))
+    assert not ap_modes("Wiphy phy1\n\tBand 1:\n\t\t * AP\n")
 
 
 async def test_the_access_point_changes_at_once(
     nm: FakeNetworkManager, paths: Paths, clock: Clock
 ) -> None:
     network = make(paths, clock)
-    await network.set_mode({"pin": "ap"})
+    await network.set_roles({"station": None, "ap": "wlan0"})
     await network.tick()
     await network.access_point({"ssid": "Rig West", "password": "dark-skies-1", "country": "CL"})
     assert nm.connections[AP_ID]["psk"] == DEFAULT_PASSWORD  # the reply goes out first
@@ -517,6 +863,18 @@ def test_the_api_publishes_and_joins(nm: FakeNetworkManager, paths: Paths, tmp_p
                 {"ssid": "Home", "signal": 64, "secured": True},
                 {"ssid": "Plaza", "signal": 20, "secured": False},
             ]
+            response = client.put(
+                "/api/system/network/roles", json={"station": "wlan0", "ap": "wlan0"}
+            )
+            assert response.status_code == 422
+            assert "cannot be both" in response.json()["detail"]
+            response = client.put(
+                "/api/system/network/roles", json={"station": None, "ap": "wlan0"}
+            )
+            assert response.status_code == 204, response.text
+            network = client.get("/api/state").json()["state"]["network"]
+            assert (network["station"], network["ap"]) == (None, "wlan0")
+            assert network["interfaces"]["wlan0"]["role"] == "ap"
 
 
 def test_the_first_run_names_the_box_and_checks_everything_first(

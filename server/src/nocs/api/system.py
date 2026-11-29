@@ -15,7 +15,7 @@ from nocs.api.schemas import (
     HostnameRequest,
     NetworkForgetRequest,
     NetworkJoinRequest,
-    NetworkModeRequest,
+    NetworkRolesRequest,
     NetworkSetupRequest,
     ShareRequest,
     ShutdownRequest,
@@ -118,10 +118,13 @@ def system_router(system: Callable[[], SystemService], tailscale: TailscaleServi
             await system().network("network.access_point", args)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    @router.put("/network/mode", status_code=status.HTTP_204_NO_CONTENT)
-    async def network_mode(request: NetworkModeRequest) -> Response:  # pyright: ignore[reportUnusedFunction]
+    @router.put("/network/roles", status_code=status.HTTP_204_NO_CONTENT)
+    async def network_roles(request: NetworkRolesRequest) -> Response:  # pyright: ignore[reportUnusedFunction]
+        """Which Wi-Fi interface is the station and which the access point; the others
+        are off. Applied in a moment: a phone on an access point that moves must follow
+        it."""
         with _system_errors():
-            await system().network("network.mode", {"pin": request.pin})
+            await system().network("network.roles", {"station": request.station, "ap": request.ap})
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     # -- SMB share (ADR 0039) ----------------------------------------------------

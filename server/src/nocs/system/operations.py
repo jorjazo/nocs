@@ -421,8 +421,8 @@ async def network_access_point(context: Context, args: Message) -> Message:
     return await _network(context).access_point(args)
 
 
-async def network_mode(context: Context, args: Message) -> Message:
-    return await _network(context).set_mode(args)
+async def network_roles(context: Context, args: Message) -> Message:
+    return await _network(context).set_roles(args)
 
 
 # -- updates (ADR 0025) --------------------------------------------------------
@@ -502,7 +502,7 @@ OPERATIONS: dict[str, Operation] = {
     "network.forget": network_forget,
     "network.scan": network_scan,
     "network.access_point": network_access_point,
-    "network.mode": network_mode,
+    "network.roles": network_roles,
     "update.status": update_status,
     "update.check": update_check,
     "update.install": update_install,

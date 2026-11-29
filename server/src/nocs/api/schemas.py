@@ -1070,16 +1070,33 @@ class LastJoin(StateModel):
     at: str | None = Field(description="UTC.")
 
 
+class WifiInterface(StateModel):
+    """A Wi-Fi interface of the box: the Pi's own or a USB adapter."""
+
+    present: bool = Field(description="Plugged in; an unplugged one keeps its role.")
+    usb: bool = Field(description="A USB adapter, not the computer's own Wi-Fi.")
+    ap_capable: bool = Field(description="Its radio can be an access point (False unplugged).")
+    role: Literal["station", "ap", "off"] = Field(
+        description="The role the owner gave it: at most one station and one access point."
+    )
+    mode: Literal["ap", "station", "none"] = Field(description="What it is doing now.")
+    ssid: str | None = Field(description="The network it joined, as a station.")
+
+
 class NetworkState(StateModel):
     """The appliance's network, managed by nocs-system (ADR 0028)."""
 
     wifi: bool = Field(description="The box has a Wi-Fi device.")
-    mode: Literal["ap", "station", "none"]
-    ssid: str | None = Field(description="The network joined, as a station.")
-    ethernet: bool = Field(description="A cable is connected.")
-    pin: Literal["auto", "ap", "station"] = Field(
-        description="auto: station when a known network is in range, else access point."
+    interfaces: dict[str, WifiInterface] = Field(
+        description="The Wi-Fi interfaces by name: those plugged in and those with a role."
     )
+    station: str | None = Field(
+        description="The interface that joins the known networks (all interfaces share "
+        "them). Without an access point interface, it opens an access point of its own when "
+        "it has no network."
+    )
+    ap: str | None = Field(description="The interface that is the access point.")
+    ethernet: bool = Field(description="A cable is connected.")
     country: str = Field(description='Regulatory country for the radio; "00" until set.')
     ap_ssid: str = Field(description="The access point's name, NOCS-xxxx by default.")
     set_up: bool = Field(
@@ -1997,10 +2014,14 @@ class NetworkSetupRequest(BaseModel):
     )
 
 
-class NetworkModeRequest(BaseModel):
+class NetworkRolesRequest(BaseModel):
+    """Which interface is the station and which the access point: never the same one,
+    not both none. The other interfaces are off."""
+
     model_config = ConfigDict(extra="forbid")
 
-    pin: Literal["auto", "ap", "station"]
+    station: str | None
+    ap: str | None
 
 
 class ShareRequest(BaseModel):
@@ -2811,7 +2832,15 @@ class PatchMessage(WireModel):
         )
 
 
-type ServerMessage = SnapshotMessage | PatchMessage
+class PingMessage(WireModel):
+    """Sent when nothing changed for a while: a client that hears nothing for longer
+    holds a dead connection (the box's address moved to another interface, the phone
+    slept) and connects again."""
+
+    type: Literal["ping"] = "ping"
+
+
+type ServerMessage = SnapshotMessage | PatchMessage | PingMessage
 
 
 # -- Slew pad WebSocket (/api/mount/pad, ADR 0015) -------------------------------

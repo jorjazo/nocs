@@ -116,6 +116,21 @@ def test_websocket_snapshot_then_patches(client: TestClient, store: StateStore) 
         }
 
 
+def test_websocket_pings_while_nothing_changes(
+    client: TestClient, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("nocs.api.app._KEEPALIVE", 0.05)
+    with client.websocket_connect("/api/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello"}))
+        version = ws.receive_json()["version"]
+        assert ws.receive_json() == {"type": "ping"}
+        in_app_loop(client, lambda: store.set(("demo", "value"), 1))
+        message = ws.receive_json()
+        while message["type"] == "ping":
+            message = ws.receive_json()
+        assert message["version"] == version + 1
+
+
 def test_websocket_resume_sends_only_missed_patches(client: TestClient, store: StateStore) -> None:
     def changes() -> None:
         store.set(("a",), 1)

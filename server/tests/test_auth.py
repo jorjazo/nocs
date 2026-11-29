@@ -268,7 +268,7 @@ def test_observers_do_not_see_where_the_box_is() -> None:
             assert snapshot["state"]["mount"]["site"] is None
 
             def changes() -> None:
-                store.set(("network", "ssid"), "Home")
+                store.set(("network", "interfaces", "wlan0", "ssid"), "Home")
                 store.set(("sites",), {"active": None, "saved": {"lab": {"name": "Lab", **SITE}}})
                 store.set(("mount", "ra"), 1.5)
 
@@ -276,7 +276,7 @@ def test_observers_do_not_see_where_the_box_is() -> None:
             patches = [ws.receive_json() for _ in range(3)]
             assert [p["version"] for p in patches] == [snapshot["version"] + n for n in (1, 2, 3)]
             assert [p["ops"] for p in patches] == [
-                [{"op": "set", "path": ["network", "ssid"], "value": None}],
+                [{"op": "set", "path": ["network", "interfaces", "wlan0", "ssid"], "value": None}],
                 [],
                 [{"op": "set", "path": ["mount", "ra"], "value": 1.5}],
             ]
@@ -296,7 +296,7 @@ def test_observers_do_not_see_where_the_box_is() -> None:
             assert message["type"] == "snapshot"
             assert message["epoch"] == store.epoch != snapshot["epoch"]
             owner = message["state"]
-            assert owner["network"]["ssid"] == "Home"
+            assert owner["network"]["interfaces"]["wlan0"]["ssid"] == "Home"
             assert owner["sites"]["saved"]["lab"]["latitude"] == SITE["latitude"]
         # Nor does an observer resume on the owner's.
         with client.websocket_connect("/api/ws") as ws:

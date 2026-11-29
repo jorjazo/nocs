@@ -12,6 +12,11 @@ export const CLOSE_REVOKED = 4401;
 
 const BACKOFF_MS = [500, 1000, 2000, 5000];
 
+// The server pings every 10 s while nothing changes: a longer silence is a connection
+// that died without closing (the box's address moved to another interface, a network
+// dropped), which the browser may keep calling open for minutes.
+export const SILENCE_MS = 25_000;
+
 type JsonObject = { [key: string]: Json };
 
 function isObject(value: Json | undefined): value is JsonObject {
@@ -51,6 +56,8 @@ class Live {
   #attempt = 0;
   #running = false;
   #role: string | null = null;
+  #heard = 0;
+  #watchdog: ReturnType<typeof setInterval> | null = null;
 
   // The state tree, typed as the server documents it.
   get app(): AppState {
@@ -65,6 +72,7 @@ class Live {
     if (role !== this.#role) this.#epoch = null;
     this.#role = role;
     this.#running = true;
+    this.#watchdog ??= setInterval(() => this.#checkSilence(), 5000);
     this.#connect();
   }
 
@@ -73,6 +81,8 @@ class Live {
     this.#running = false;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    if (this.#watchdog !== null) clearInterval(this.#watchdog);
+    this.#watchdog = null;
     const socket = this.#socket;
     this.#socket = null;
     socket?.close();
@@ -95,6 +105,7 @@ class Live {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
     this.#socket = socket;
+    this.#heard = Date.now();
     this.status = "connecting";
     let opened = false;
 
@@ -106,6 +117,7 @@ class Live {
       socket.send(JSON.stringify({ type: "hello", epoch: this.#epoch, since: this.version }));
     };
     socket.onmessage = (event: MessageEvent<string>) => {
+      this.#heard = Date.now();
       this.#handle(JSON.parse(event.data) as ServerMessage);
     };
     socket.onclose = (event: CloseEvent) => {
@@ -124,7 +136,19 @@ class Live {
     };
   }
 
+  // A socket silent for too long is dropped for a new one, which resumes from the
+  // version this client holds.
+  #checkSilence(): void {
+    const socket = this.#socket;
+    if (socket === null || this.status !== "open" || Date.now() - this.#heard < SILENCE_MS) return;
+    this.#socket = null;
+    socket.close();
+    this.status = "closed";
+    this.#connect();
+  }
+
   #handle(message: ServerMessage): void {
+    if (message.type === "ping") return;
     if (message.type === "snapshot") {
       this.state = message.state;
       this.#epoch = message.epoch;

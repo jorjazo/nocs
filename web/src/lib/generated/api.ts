@@ -2426,6 +2426,10 @@ export interface MountSite {
  */
 export interface NetworkState {
   /**
+   * The interface that is the access point.
+   */
+  ap: string | null;
+  /**
    * Devices on the access point now.
    */
   ap_clients: number;
@@ -2446,6 +2450,12 @@ export interface NetworkState {
    */
   ethernet: boolean;
   /**
+   * The Wi-Fi interfaces by name: those plugged in and those with a role.
+   */
+  interfaces: {
+    [k: string]: WifiInterface;
+  };
+  /**
    * The network being joined right now.
    */
   joining: string | null;
@@ -2454,23 +2464,50 @@ export interface NetworkState {
    */
   known: string[];
   last_join: LastJoin | null;
-  mode: "ap" | "station" | "none";
-  /**
-   * auto: station when a known network is in range, else access point.
-   */
-  pin: "auto" | "ap" | "station";
   /**
    * The owner has set the access point's country and password (the first run, which comes before anything else until then); the default password may stay.
    */
   set_up: boolean;
   /**
-   * The network joined, as a station.
+   * The interface that joins the known networks (all interfaces share them). Without an access point interface, it opens an access point of its own when it has no network.
    */
-  ssid: string | null;
+  station: string | null;
   /**
    * The box has a Wi-Fi device.
    */
   wifi: boolean;
+}
+/**
+ * A Wi-Fi interface of the box: the Pi's own or a USB adapter.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "WifiInterface".
+ */
+export interface WifiInterface {
+  /**
+   * Its radio can be an access point (False unplugged).
+   */
+  ap_capable: boolean;
+  /**
+   * What it is doing now.
+   */
+  mode: "ap" | "station" | "none";
+  /**
+   * Plugged in; an unplugged one keeps its role.
+   */
+  present: boolean;
+  /**
+   * The role the owner gave it: at most one station and one access point.
+   */
+  role: "station" | "ap" | "off";
+  /**
+   * The network it joined, as a station.
+   */
+  ssid: string | null;
+  /**
+   * A USB adapter, not the computer's own Wi-Fi.
+   */
+  usb: boolean;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -5795,11 +5832,15 @@ export interface NetworkJoinRequest {
   ssid: string;
 }
 /**
+ * Which interface is the station and which the access point: never the same one,
+ * not both none. The other interfaces are off.
+ *
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
- * via the `definition` "NetworkModeRequest".
+ * via the `definition` "NetworkRolesRequest".
  */
-export interface NetworkModeRequest {
-  pin: "auto" | "ap" | "station";
+export interface NetworkRolesRequest {
+  ap: string | null;
+  station: string | null;
 }
 /**
  * The first run on the appliance (ADR 0028): the access point's country and new
@@ -6002,6 +6043,17 @@ export interface PatchOp {
   value: {
     [k: string]: unknown;
   };
+}
+/**
+ * Sent when nothing changed for a while: a client that hears nothing for longer
+ * holds a dead connection (the box's address moved to another interface, the phone
+ * slept) and connects again.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "PingMessage".
+ */
+export interface PingMessage {
+  type: "ping";
 }
 /**
  * The Sun, the Moon or a planet in a frame, with what a visitor may ask about it.

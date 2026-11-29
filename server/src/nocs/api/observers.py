@@ -87,7 +87,7 @@ RULES: tuple[Rule, ...] = (
     Rule(("gps", "longitude"), _none),
     Rule(("gps", "elevation"), _none),
     Rule(("gps", "site"), _none),
-    Rule(("network", "ssid"), _none),
+    Rule(("network", "interfaces", "*", "ssid"), _none),
     Rule(("network", "known"), _empty),
     Rule(("network", "joining"), _none),
     Rule(("network", "last_join"), _none),
