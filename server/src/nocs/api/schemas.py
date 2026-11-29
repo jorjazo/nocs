@@ -327,17 +327,22 @@ class StorageDestination(StateModel):
     sd: bool = Field(description="On an SD card (slower, wears out sooner; still supported).")
     removable: bool = Field(description="On a USB drive.")
     ejectable: bool = Field(description="NOCS can eject it here (ADR 0027).")
+    formattable: bool = Field(description="NOCS can erase and format its disk here.")
+    disk: str | None = Field(description="The USB disk it is on, e.g. sda; None if not USB.")
     internal: bool
 
 
 class UnmountedDrive(StateModel):
     device: str = Field(description="e.g. /dev/sda1.")
-    label: str = Field(description="Its filesystem label, else its UUID.")
-    fs: str = Field(description="Filesystem type; empty if unknown.")
+    label: str = Field(description="Its filesystem label, else its UUID, else the disk's model.")
+    fs: str = Field(description="Filesystem type; empty if unknown or blank.")
     error: str | None = Field(
         description="Why NOCS could not mount it; None while it does not try (not here, or"
         " ejected and still plugged in)."
     )
+    disk: str = Field(description="The disk it is on, e.g. sda.")
+    size: int = Field(description="Bytes of that disk; 0 if unknown.")
+    formattable: bool = Field(description="NOCS can erase and format its disk here.")
 
 
 class StorageState(StateModel):
@@ -1994,6 +1999,19 @@ class ShareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     on: bool
+
+
+class FormatRequest(BaseModel):
+    """Erase the whole disk into one exFAT filesystem (files of any size; Windows, macOS
+    and Linux read and write it), mounted again. Its frames leave the catalog. Refused
+    (409) like an eject."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(
+        default="", max_length=64, description='Up to 11 characters; blank is "NOCS".'
+    )
+    force: bool = False
 
 
 class EjectRequest(BaseModel):

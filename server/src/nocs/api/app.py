@@ -52,6 +52,7 @@ from nocs.api.schemas import (
     Driver,
     EjectRequest,
     ExposeRequest,
+    FormatRequest,
     FrameGuiding,
     FrameRecord,
     FrameSaved,
@@ -954,6 +955,26 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
         """Unmount a USB drive and power it off, so it can be unplugged (ADR 0027)."""
         try:
             await storage().eject(destination_id, force=request is not None and request.force)
+        except DriveBusyError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except (EjectUnavailableError, HelperUnavailableError, OperationUnavailableError) as e:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+        except HelperError as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+        except StorageError as e:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/api/storage/drives/{disk}/format", status_code=status.HTTP_204_NO_CONTENT)
+    async def storage_format(  # pyright: ignore[reportUnusedFunction]
+        disk: str, request: FormatRequest | None = None
+    ) -> Response:
+        """Erase a USB drive (all of it) into one exFAT filesystem and mount it again."""
+        request = request or FormatRequest()
+        try:
+            await storage().format(disk, request.label, force=request.force)
         except DriveBusyError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
         except (EjectUnavailableError, HelperUnavailableError, OperationUnavailableError) as e:

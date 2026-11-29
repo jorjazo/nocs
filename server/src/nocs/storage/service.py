@@ -63,6 +63,7 @@ from nocs.storage.volumes import (
     Volumes,
     unmounted_usb,
 )
+from nocs.system.protocol import HelperError, validate_label
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +95,11 @@ class DriveBusyError(StorageError):
 
 
 class EjectUnavailableError(StorageError):
-    """NOCS cannot eject drives on this computer."""
+    """NOCS cannot eject or format drives on this computer."""
+
+
+FORMAT_TIMEOUT = 300.0
+"""Seconds nocs-system gets to erase and format a drive (a slow disk's discard)."""
 
 
 class SystemHelper(Protocol):
@@ -102,7 +107,9 @@ class SystemHelper(Protocol):
 
     def offers(self, op: str) -> bool: ...
 
-    async def perform(self, op: str, args: dict[str, object]) -> dict[str, object]: ...
+    async def perform(
+        self, op: str, args: dict[str, object], *, timeout: float = ...
+    ) -> dict[str, object]: ...
 
 
 class AutoLock(BaseModel):
@@ -214,6 +221,8 @@ class StorageService:
         """Drives (by device number) NOCS tried to mount since they were plugged in."""
         self._ejected: set[tuple[int, int]] = set()
         """Ejected and not unplugged yet: they stay unmounted."""
+        self._formatting: set[str] = set()
+        """Disks (``sda``) being formatted: not mounted meanwhile."""
         self._mount_errors: dict[tuple[int, int], str] = {}
         self._config_file = config_dir / "storage.json"
         self._unsaved_dir = data_dir / "unsaved"
@@ -310,6 +319,63 @@ class StorageService:
                 self._ejecting.discard(volume.id)
         await self.refresh()
 
+    async def format(self, disk: str, label: str, *, force: bool = False) -> None:
+        """Erase a USB drive into one exFAT filesystem, mounted again, and forget the
+        frames the catalog had on it; the same checks as ``eject``."""
+        try:
+            label = validate_label(label)
+        except HelperError as e:
+            raise ValueError(str(e)) from e
+        if self._helper is None or not self._helper.offers("storage.format"):
+            raise EjectUnavailableError("NOCS cannot format drives on this computer")
+        if disk in self._formatting:
+            raise DriveBusyError(f"{disk} is being formatted already")
+        candidates = await anyio.to_thread.run_sync(self._candidates)
+        mounted = [d for d in candidates if d.volume.usb and d.volume.disk == disk]
+        if any(d.internal or d.volume.system for d in mounted):
+            raise StorageError(f"{disk} holds the internal storage or the system: not formatted")
+        attached = [d for d in self._unmounted if d.disk == disk]
+        if not mounted and not attached:
+            raise StorageError(f"no USB drive {disk!r} is plugged in")
+        if not force and (kinds := self._busy()):
+            raise DriveBusyError(f"{', '.join(kinds)} running: stop it first, or force")
+        ids = {d.volume.id for d in mounted} | {d.uuid for d in attached if d.uuid}
+        with self._lock:
+            if writing := next((d for d in mounted if self._writing[d.volume.id]), None):
+                raise DriveBusyError(f"a frame is being saved to {writing.label}: try again")
+            self._ejecting |= ids
+            self._formatting.add(disk)
+        try:
+            log.info("formatting %s (%s) as %r", disk, ", ".join(sorted(ids)) or "blank", label)
+            result = await self._helper.perform(
+                "storage.format", {"disk": f"/dev/{disk}", "label": label}, timeout=FORMAT_TIMEOUT
+            )
+        finally:
+            with self._lock:
+                self._ejecting -= ids
+                self._formatting.discard(disk)
+        self._ejected -= {d.volume.mount.device for d in mounted} | {d.number for d in attached}
+        if self.catalog is not None and ids:
+            forgotten = await anyio.to_thread.run_sync(self.catalog.forget_volumes, ids)
+            log.info("forgot %d frames on %s", forgotten, disk)
+        await self._follow_format(ids, result.get("mount_point"))
+        await self.refresh()
+
+    async def _follow_format(self, old: set[str], mount_point: object) -> None:
+        """A choice of the drive formatted moves to its new filesystem; tonight's lock
+        on it goes (the next frame sets it again)."""
+        config = self._config
+        changes: dict[str, object] = {}
+        if config.auto_lock is not None and config.auto_lock.volume in old:
+            changes["auto_lock"] = None
+        if config.destination in old:
+            volumes = await anyio.to_thread.run_sync(Volumes, self._paths)
+            new = volumes.destination(Path(mount_point)) if isinstance(mount_point, str) else None
+            if new is not None:
+                changes |= {"destination": new.volume.id, "destination_label": new.label}
+        if changes:
+            self._update(**changes)
+
     async def _automount(self) -> bool:
         """Mount the USB drives plugged in since the last look; whether it tried any."""
         unmounted = {drive.number for drive in self._unmounted}
@@ -320,7 +386,11 @@ class StorageService:
             return False
         tried = False
         for drive in self._unmounted:
-            if drive.number in self._tried or drive.number in self._ejected:
+            if (
+                drive.number in self._tried
+                or drive.number in self._ejected
+                or drive.disk in self._formatting
+            ):
                 continue
             self._tried.add(drive.number)
             tried = True
@@ -722,6 +792,7 @@ class StorageService:
             m.device for m in volumes.mounts if volumes.volume(m).usb
         }
         ejectable = self._helper is not None and self._helper.offers("storage.eject")
+        formattable = self._helper is not None and self._helper.offers("storage.format")
         config = self._config
         current: str | None = None
         error: str | None = None
@@ -734,7 +805,14 @@ class StorageService:
             error = f"the frame catalog is unavailable: {self._catalog_error}"
         return {
             "destinations": [
-                d.info() | {"ejectable": ejectable and d.volume.usb and not d.internal}
+                d.info()
+                | {
+                    "ejectable": ejectable and d.volume.usb and not d.internal,
+                    "formattable": formattable
+                    and d.volume.usb
+                    and not d.internal
+                    and not d.volume.system,
+                }
                 for d in candidates
             ],
             "unmounted": [
@@ -743,6 +821,9 @@ class StorageService:
                     "label": drive.label,
                     "fs": drive.fs,
                     "error": self._mount_errors.get(drive.number),
+                    "disk": drive.disk,
+                    "size": drive.size,
+                    "formattable": formattable,
                 }
                 for drive in self._unmounted
             ],

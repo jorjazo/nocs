@@ -23,6 +23,7 @@ import type {
   DitherNowRequest,
   Driver,
   EjectRequest,
+  FormatRequest,
   EquatorialGoto,
   ExposeRequest,
   FilterNamesRequest,
@@ -201,6 +202,15 @@ export function ejectDrive(id: string, force = false): Promise<void> {
   return request("POST", `/api/storage/destinations/${encodeURIComponent(id)}/eject`, {
     force,
   } satisfies EjectRequest);
+}
+
+// Erases the whole USB disk (sda) into one exFAT filesystem, mounted again. Refused
+// (409) while a job runs, unless forced, and while a frame is being saved to it.
+export function formatDrive(disk: string, label: string, force = false): Promise<void> {
+  return request("POST", `/api/storage/drives/${encodeURIComponent(disk)}/format`, {
+    label,
+    force,
+  } satisfies FormatRequest);
 }
 
 // Refused (409) while a job runs, unless forced.

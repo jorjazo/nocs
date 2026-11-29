@@ -91,11 +91,13 @@ class Volume:
     """That disk is an SD/MMC card."""
     usb: bool = False
     """That disk is attached by USB: it can be unplugged."""
+    disk: str | None = None
+    """The disk's name, ``sda``; ``None`` if it is not a block device."""
 
 
 @dataclass(frozen=True, slots=True)
 class Attached:
-    """A filesystem on a USB drive that is plugged in but not mounted."""
+    """A filesystem on a USB drive that is plugged in but not mounted, or a blank one."""
 
     device: str
     """``/dev/sda1``."""
@@ -103,7 +105,12 @@ class Attached:
     """Its major and minor number."""
     label: str
     fs: str
+    """Empty for a blank drive."""
     uuid: str | None
+    disk: str = ""
+    """The disk it is on, ``sda``."""
+    size: int = 0
+    """Bytes of that disk."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +143,7 @@ class Destination:
             "sd": self.volume.sd,
             "removable": self.volume.usb,
             "internal": self.internal,
+            "disk": self.volume.disk if self.volume.usb else None,
         }
 
 
@@ -237,6 +245,7 @@ class Volumes:
             and disk[0] == self._system_disk[0],
             sd=disk is not None and disk[1],
             usb=disk is not None and "/usb" in disk[0],
+            disk=os.path.basename(disk[0]) if disk is not None else None,
         )
 
     def destination(self, directory: Path, *, internal: bool = False) -> Destination | None:
@@ -288,8 +297,13 @@ class Volumes:
         return None
 
 
+EXTENDED = frozenset({"0x5", "0xf", "0x85"})
+"""MBR partition types that only hold other partitions."""
+
+
 def unmounted_usb(paths: SystemPaths, mounts: list[Mount]) -> list[Attached]:
-    """Filesystems on USB drives that no mount uses, as udev identified them."""
+    """Filesystems on USB drives that no mount uses, as udev identified them, and USB
+    drives with no filesystem at all (a blank disk, or its only partition blank)."""
     mounted = {mount.device for mount in mounts}
     found: list[Attached] = []
     try:
@@ -301,36 +315,56 @@ def unmounted_usb(paths: SystemPaths, mounts: list[Mount]) -> list[Attached]:
             node = entry.resolve(strict=True)
             major, _, minor = (entry / "dev").read_text().strip().partition(":")
             number = (int(major), int(minor))
+            partition = (node / "partition").exists()
+            disk = node.parent if partition else node
             # A disk with partitions holds no filesystem itself: its partitions do.
-            partitioned = any(
-                (child / "partition").exists() for child in node.glob(f"{entry.name}*")
-            )
+            siblings = [c for c in disk.glob(f"{disk.name}*") if (c / "partition").exists()]
         except (OSError, ValueError):
             continue
-        if "/usb" not in str(node) or number in mounted or partitioned:
+        if "/usb" not in str(node) or number in mounted or (not partition and siblings):
             continue
         udev = _udev(paths.udev_data / f"b{number[0]}:{number[1]}")
-        if udev.get("ID_FS_USAGE") != "filesystem":
+        if udev is None:
+            continue  # not identified by udev yet
+        usage = udev.get("ID_FS_USAGE")
+        blank = (
+            not udev.get("ID_FS_TYPE")
+            and (not partition or len(siblings) == 1)
+            and udev.get("ID_PART_ENTRY_TYPE") not in EXTENDED
+        )
+        if usage not in ("filesystem", "crypto") and not blank:
             continue
         uuid = udev.get("ID_FS_UUID") or None
+        model = udev.get("ID_MODEL", "").replace("_", " ").strip()
         found.append(
             Attached(
                 device=f"/dev/{entry.name}",
                 number=number,
-                label=udev.get("ID_FS_LABEL") or uuid or entry.name,
+                label=udev.get("ID_FS_LABEL") or uuid or model or entry.name,
                 fs=udev.get("ID_FS_TYPE", ""),
                 uuid=uuid,
+                disk=disk.name,
+                size=_size(disk),
             )
         )
     return found
 
 
-def _udev(path: Path) -> dict[str, str]:
-    """The properties (``E:KEY=value`` lines) udev recorded for a device."""
+def _size(disk: Path) -> int:
+    """Bytes of a disk, from its size in 512-byte sectors."""
+    try:
+        return int((disk / "size").read_text()) * 512
+    except (OSError, ValueError):
+        return 0
+
+
+def _udev(path: Path) -> dict[str, str] | None:
+    """The properties (``E:KEY=value`` lines) udev recorded for a device; ``None``
+    before udev has."""
     try:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
-        return {}
+        return None
     properties: dict[str, str] = {}
     for line in lines:
         if line.startswith("E:"):

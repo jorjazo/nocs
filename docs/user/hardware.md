@@ -38,7 +38,8 @@ not, are welcome: send the diagnostics bundle (see [troubleshooting](troubleshoo
   down and when memory or the system disk runs low.
 - **Storage:** the microSD card works; a USB drive for the frames, even a USB 3 stick,
   is several times faster and keeps the system disk responsive. USB drives formatted
-  FAT, exFAT, NTFS, ext4, btrfs or XFS are mounted when plugged in.
+  FAT, exFAT, NTFS, ext4, btrfs or XFS are mounted when plugged in; Format… on Rig
+  makes any USB drive exFAT, the best fit (no 4 GB limit, any computer reads it).
 - **Wi-Fi:** the Pi's own. A USB hub with its own power helps when the camera, the
   guide camera, the focuser, the filter wheel and the mount all hang off the Pi.
 - **USB 3 next to the Pi** interferes with its Wi-Fi: USB 3 ports, cables and devices

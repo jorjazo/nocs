@@ -127,8 +127,12 @@ possible:
 - **Network:** access point mode (default on first boot), station mode (join
   an existing Wi-Fi network), automatic fallback to AP when the known network is
   lost, Ethernet. Via NetworkManager.
-- **Storage:** detection, mounting and ejection of USB drives; free-space
-  monitoring. Via udisks2.
+- **Storage:** detection, mounting, ejection and formatting of USB drives;
+  free-space monitoring. Formatting erases the whole drive into one exFAT
+  partition (MBR, GPT above 2 TiB): files of any size, read and written by
+  Windows, macOS and Linux. Its frames leave the catalog, and a choice of that
+  drive follows it to its new filesystem. nocs-system formats only a USB disk
+  whose filesystems are all unmounted or mounted by NOCS, never the disk of `/`.
 - **Time and location:** set system clock and site location from the client's
   clock and GPS on connect (the Pi has no network time in the field); gpsd
   support for USB GPS receivers.

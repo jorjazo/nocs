@@ -11,7 +11,7 @@ import logging
 import os
 import pwd
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -20,7 +20,7 @@ import anyio
 import anyio.to_thread
 
 from nocs.system.network import Network
-from nocs.system.protocol import HelperError, Message, validate_hostname
+from nocs.system.protocol import HelperError, Message, validate_hostname, validate_label
 from nocs.system.share import UNITS as SHARE_UNITS
 from nocs.system.share import Share
 from nocs.system.tailscale import Tailscale
@@ -55,10 +55,13 @@ class Context:
 type Operation = Callable[[Context, Message], Awaitable[Message]]
 
 
-async def run(*argv: str) -> str:
-    """Run a tool; its standard output, or ``HelperError("failed")`` with its message."""
+async def run(*argv: str, input: str | None = None) -> str:
+    """Run a tool (with ``input`` on its standard input); its standard output, or
+    ``HelperError("failed")`` with its message."""
     try:
-        result = await anyio.run_process(list(argv), check=False)
+        result = await anyio.run_process(
+            list(argv), input=input.encode() if input is not None else None, check=False
+        )
     except FileNotFoundError as e:
         raise HelperError("failed", f"{argv[0]} is not installed") from e
     if result.returncode != 0:
@@ -179,7 +182,7 @@ async def eject(context: Context, args: Message) -> Message:
     if not source:
         raise HelperError("invalid", f"nothing is mounted at {mount_point}")
     if context.share is not None:  # smbd would keep the drive busy
-        await _refresh_share(context.share, without=where)
+        await _refresh_share(context.share, without=(where,))
     await run("systemd-umount", str(where))
     powered_off = False
     disk = (await run("lsblk", "--noheadings", "--nodeps", "--output", "PKNAME", source)).strip()
@@ -194,7 +197,91 @@ async def eject(context: Context, args: Message) -> Message:
     return {"powered_off": powered_off}
 
 
-async def _refresh_share(share: Share, *, without: Path | None = None) -> None:
+MBR_LIMIT = 2 << 40
+"""Bytes an MBR partition table addresses (512-byte sectors): GPT above."""
+GPT_BASIC_DATA = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
+"""The GPT partition type Windows and macOS mount exFAT from."""
+MBR_EXFAT = "7"
+"""The MBR partition type of exFAT (and NTFS)."""
+_DISK = re.compile(r"/dev/(sd[a-z]+)")
+
+
+async def format_drive(context: Context, args: Message) -> Message:
+    """Erase a whole USB drive into one exFAT partition, then mount it as ``mount`` does.
+
+    exFAT holds files of any size and Windows, macOS and Linux read and write it. Only
+    a USB disk whose filesystems are all unmounted or mounted by NOCS is formatted: the
+    disk of ``/`` never is, wherever it is attached.
+    """
+    disk = args.get("disk")
+    label = args.get("label")
+    if (
+        not isinstance(disk, str)
+        or not isinstance(label, str)
+        or set(args) != {"disk", "label"}
+        or not _DISK.fullmatch(disk)
+    ):
+        raise HelperError("invalid", "the arguments are {disk: /dev/sd…, label: <text>}")
+    label = validate_label(label)
+    name = disk.removeprefix("/dev/")
+    if not await anyio.to_thread.run_sync(_is_usb, context.sys_class_block / name):
+        raise HelperError("invalid", f"{disk} is not a USB drive")
+    tree = await _lsblk_tree(disk)
+    if tree.get("type") != "disk":
+        raise HelperError("invalid", f"{disk} is not a whole disk")
+    size = tree.get("size")
+    if not isinstance(size, int) or size <= 0:
+        raise HelperError("failed", f"lsblk did not say how big {disk} is")
+    mounted = [Path(m) for m in _mountpoints(tree)]
+    for where in mounted:
+        if where.parent != context.media:
+            raise HelperError("invalid", f"{disk} is in use at {where}: NOCS did not mount it")
+    if context.share is not None and mounted:
+        await _refresh_share(context.share, without=mounted)
+    for where in mounted:
+        await run("systemd-umount", str(where))
+    log.info("formatting %s (%d bytes) as exFAT %r", disk, size, label)
+    table, kind = ("gpt", GPT_BASIC_DATA) if size > MBR_LIMIT else ("dos", MBR_EXFAT)
+    # One partition over the whole disk, with every old signature wiped (the disk's
+    # own and whatever the new partition's first sectors held).
+    await run(
+        "sfdisk",
+        "--quiet",
+        "--wipe=always",
+        "--wipe-partitions=always",
+        disk,
+        input=f"label: {table}\n,,{kind}\n",
+    )
+    await run("udevadm", "settle", "--timeout=30")
+    children = cast(list[object], (await _lsblk_tree(disk)).get("children") or [])
+    paths = [cast(dict[str, object], c).get("path") for c in children if isinstance(c, dict)]
+    partition = next((p for p in paths if isinstance(p, str)), None)
+    if partition is None:
+        raise HelperError("failed", f"{disk} has no partition after sfdisk")
+    await run("mkfs.exfat", "--volume-label", label, partition)
+    await run("udevadm", "settle", "--timeout=30")
+    return await mount(context, {"device": partition}) | {"device": partition}
+
+
+async def _lsblk_tree(disk: str) -> dict[str, object]:
+    """A disk and its partitions as lsblk sees them (sizes in bytes)."""
+    output = await run("lsblk", "--json", "--bytes", "--output", "PATH,TYPE,SIZE,MOUNTPOINTS", disk)
+    try:
+        return cast(dict[str, object], json.loads(output)["blockdevices"][0])
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+        raise HelperError("failed", f"lsblk said something NOCS cannot read: {e}") from e
+
+
+def _mountpoints(node: dict[str, object]) -> list[str]:
+    """Where a block device and those below it are mounted."""
+    found = [m for m in cast(list[object], node.get("mountpoints") or []) if isinstance(m, str)]
+    for child in cast(list[object], node.get("children") or []):
+        if isinstance(child, dict):
+            found += _mountpoints(cast(dict[str, object], child))
+    return found
+
+
+async def _refresh_share(share: Share, *, without: Collection[Path] = ()) -> None:
     """A drive mounted or about to be ejected changes what is shared; a failure there
     must not fail the mount or the eject."""
     try:
@@ -384,6 +471,7 @@ OPERATIONS: dict[str, Operation] = {
     "hostname.set": set_hostname,
     "storage.mount": mount,
     "storage.eject": eject,
+    "storage.format": format_drive,
     "time.set": set_time,
     "services.restart": restart_service,
     "network.status": network_status,

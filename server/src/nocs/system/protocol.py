@@ -24,6 +24,7 @@ GROUPS: dict[str, str] = {
     "hostname.set": "hostname",
     "storage.mount": "storage",
     "storage.eject": "storage",
+    "storage.format": "storage",
     "time.set": "time",
     "services.restart": "services",
     "network.status": "network",
@@ -71,6 +72,22 @@ def validate_hostname(name: str) -> str:
             " with a hyphen",
         )
     return name
+
+
+LABEL = "NOCS"
+"""A formatted drive's label when none is given."""
+LABEL_LENGTH = 11
+"""exFAT labels hold up to 11 UTF-16 code units."""
+
+
+def validate_label(label: str) -> str:
+    """An exFAT volume label: ``NOCS`` when blank, printable, at most 11 UTF-16 units."""
+    label = label.strip() or LABEL
+    if not label.isprintable():
+        raise HelperError("invalid", "a label has no control characters")
+    if len(label.encode("utf-16-le")) // 2 > LABEL_LENGTH:
+        raise HelperError("invalid", f"a label has at most {LABEL_LENGTH} characters")
+    return label
 
 
 def redact(args: Message) -> Message:

@@ -1,11 +1,14 @@
 <script lang="ts">
   // Rig's USB drives: the mounted ones with Eject where nocs-system can eject
   // them, and the ones plugged in but not mounted, with the reason (ADR 0027).
+  // Format erases a whole drive into exFAT, from a sheet that says what is lost.
   import Button from "../../components/Button.svelte";
   import Chip from "../../components/Chip.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
   import DeviceRow from "../../components/DeviceRow.svelte";
-  import { ApiError, ejectDrive } from "../../lib/api";
+  import Sheet from "../../components/Sheet.svelte";
+  import TextField from "../../components/TextField.svelte";
+  import { ApiError, ejectDrive, formatDrive } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
   import { formatBytes } from "../../lib/format";
@@ -44,6 +47,41 @@
       busy = null;
     }
   }
+
+  // exFAT labels hold 11 characters; a drive without a name of its own gets NOCS.
+  const LABEL_LENGTH = 11;
+  type Formatting = { disk: string; label: string; size: number };
+  let formatting = $state<Formatting | null>(null);
+  let name = $state("");
+  let formatError = $state("");
+  let formatRefused = $state(false);
+  let formatted = $state<string | null>(null);
+
+  function openFormat(disk: string, label: string, named: boolean, size: number): void {
+    formatting = { disk, label, size };
+    name = named && label.length <= LABEL_LENGTH ? label : "NOCS";
+    formatError = "";
+    formatRefused = false;
+    ejected = null;
+    formatted = null;
+  }
+
+  async function format(force = false): Promise<void> {
+    if (!formatting) return;
+    const { disk } = formatting;
+    busy = disk;
+    formatError = "";
+    try {
+      await formatDrive(disk, name, force);
+      formatted = name.trim() || "NOCS";
+      formatting = null;
+    } catch (e) {
+      formatError = errorText(e, t);
+      formatRefused = e instanceof ApiError && e.status === 409 && !force;
+    } finally {
+      busy = null;
+    }
+  }
 </script>
 
 {#if drives.length > 0 || unmounted.length > 0}
@@ -52,6 +90,12 @@
     {#each drives as drive (drive.id)}
       <DeviceRow icon="storage" title={drive.label} subtitle="{drive.fs} · {formatBytes(drive.free, locale)}">
         {#snippet trailing()}
+          {#if drive.formattable && drive.disk && auth.owner}
+            {@const disk = drive.disk}
+            <Button variant="text" busy={busy === disk} onclick={() => openFormat(disk, drive.label, drive.label !== drive.id, drive.total)}>
+              {t.drives.format}
+            </Button>
+          {/if}
           {#if drive.ejectable && auth.owner}
             {#if refused === drive.id}
               <ConfirmButton
@@ -70,14 +114,41 @@
       <DeviceRow
         icon="storage"
         title={drive.label}
-        subtitle={drive.error ? undefined : automount ? t.drives.unplug : drive.fs || undefined}
+        subtitle={drive.error ? (drive.fs ? undefined : t.drives.formatBlank) : automount ? t.drives.unplug : drive.fs || undefined}
         error={drive.error}>
-        {#snippet trailing()}<Chip>{t.drives.notMounted}</Chip>{/snippet}
+        {#snippet trailing()}
+          <!-- An ejected drive (no error) is powered off: it is not formatted. -->
+          {#if drive.formattable && drive.error && auth.owner}
+            <Button variant="text" busy={busy === drive.disk} onclick={() => openFormat(drive.disk, drive.label, false, drive.size)}>
+              {t.drives.format}
+            </Button>
+          {:else}
+            <Chip>{t.drives.notMounted}</Chip>
+          {/if}
+        {/snippet}
       </DeviceRow>
     {/each}
   </ul>
   {#if error}<p class="error">{error}</p>{/if}
   {#if ejected}<p class="muted" role="status">{t.drives.ejected(ejected)}</p>{/if}
+  {#if formatted}<p class="muted" role="status">{t.drives.formatted(formatted)}</p>{/if}
+{/if}
+
+{#if formatting}
+  <Sheet title={t.drives.formatTitle(formatting.label)} onclose={() => (formatting = null)}>
+    <div class="form">
+      <p>{t.drives.formatBody(formatBytes(formatting.size, locale))}</p>
+      <TextField label={t.drives.formatLabel} hint={t.drives.formatLabelHint} bind:value={name} maxlength={LABEL_LENGTH} />
+      {#if formatError}<p class="error">{formatError}</p>{/if}
+      <div>
+        <ConfirmButton
+          label={formatRefused ? t.drives.formatAnyway : t.drives.formatButton}
+          confirmLabel={t.drives.confirmFormat}
+          busy={busy === formatting.disk}
+          onconfirm={() => format(formatRefused)} />
+      </div>
+    </div>
+  </Sheet>
 {/if}
 
 <style>
@@ -88,6 +159,14 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .form p {
+    margin: 0;
   }
   .error {
     color: var(--error);

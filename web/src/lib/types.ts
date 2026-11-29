@@ -49,6 +49,7 @@ export type {
   DitherRequest,
   DeviceStatusName,
   EjectRequest,
+  FormatRequest,
   Driver,
   EndPlan,
   EquatorialGoto,

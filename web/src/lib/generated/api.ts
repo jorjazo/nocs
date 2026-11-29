@@ -3503,9 +3503,17 @@ export interface StorageState {
  */
 export interface StorageDestination {
   /**
+   * The USB disk it is on, e.g. sda; None if not USB.
+   */
+  disk: string | null;
+  /**
    * NOCS can eject it here (ADR 0027).
    */
   ejectable: boolean;
+  /**
+   * NOCS can erase and format its disk here.
+   */
+  formattable: boolean;
   /**
    * Bytes available to nocsd.
    */
@@ -3552,17 +3560,29 @@ export interface UnmountedDrive {
    */
   device: string;
   /**
+   * The disk it is on, e.g. sda.
+   */
+  disk: string;
+  /**
    * Why NOCS could not mount it; None while it does not try (not here, or ejected and still plugged in).
    */
   error: string | null;
   /**
-   * Filesystem type; empty if unknown.
+   * NOCS can erase and format its disk here.
+   */
+  formattable: boolean;
+  /**
+   * Filesystem type; empty if unknown or blank.
    */
   fs: string;
   /**
-   * Its filesystem label, else its UUID.
+   * Its filesystem label, else its UUID, else the disk's model.
    */
   label: string;
+  /**
+   * Bytes of that disk; 0 if unknown.
+   */
+  size: number;
 }
 /**
  * The box NOCS runs on (ADR 0027).
@@ -5427,6 +5447,21 @@ export interface FocuserMoveRequest {
    * Relative move: positive outward, negative inward.
    */
   steps?: number | null;
+}
+/**
+ * Erase the whole disk into one exFAT filesystem (files of any size; Windows, macOS
+ * and Linux read and write it), mounted again. Its frames leave the catalog. Refused
+ * (409) like an eject.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "FormatRequest".
+ */
+export interface FormatRequest {
+  force?: boolean;
+  /**
+   * Up to 11 characters; blank is "NOCS".
+   */
+  label?: string;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema

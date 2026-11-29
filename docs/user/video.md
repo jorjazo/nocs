@@ -13,7 +13,8 @@ PIPP, Siril…) does the rest.
   megabytes a second: a USB SSD keeps up where a microSD card or a slow stick drops
   frames. Each recording says how many frames it dropped, if any.
 - On a FAT drive (most sticks out of the box), a file cannot reach 4 GB: NOCS stops
-  a recording just before it. Formatting the drive as exFAT or ext4 lifts the limit.
+  a recording just before it. Formatting the drive as exFAT or ext4 lifts the limit:
+  **Format…** on Rig, under Storage, makes it exFAT (it erases the drive).
 
 ## A recording, step by step
 
