@@ -19,6 +19,7 @@ import logging
 import os
 import pwd
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -187,8 +188,8 @@ class Share:
         log.info("share %s", "on" if on else "off")
         return await self.status({})
 
-    async def refresh(self, args: Message, *, without: Path | None = None) -> Message:
-        """Share what is mounted now (less ``without``, a drive about to be ejected),
+    async def refresh(self, args: Message, *, without: Collection[Path] = ()) -> Message:
+        """Share what is mounted now (less ``without``, drives about to be unmounted),
         and tell smbd if the shares changed."""
         _no_args(args)
         async with self._lock:
@@ -205,9 +206,9 @@ class Share:
 
     # -- inside ------------------------------------------------------------------
 
-    async def _write(self, without: Path | None = None) -> bool:
+    async def _write(self, without: Collection[Path] = ()) -> bool:
         """Write smb.conf for the folders there are now; whether it changed."""
-        found = [f for f in await self._folders() if f.path.parent != without]
+        found = [f for f in await self._folders() if f.path.parent not in without]
         return await anyio.to_thread.run_sync(self._replace, found)
 
     def _replace(self, found: list[Folder]) -> bool:

@@ -25,7 +25,7 @@ from nocs.jobs import JobManager
 from nocs.services.system import OperationUnavailableError, SystemBusyError, SystemService
 from nocs.state import StateStore
 from nocs.system.client import HelperUnavailableError, call
-from nocs.system.operations import Context, eject, mount, update_hosts
+from nocs.system.operations import Context, eject, format_drive, mount, update_hosts
 from nocs.system.protocol import HelperError, redact
 from nocs.system.server import Config, Helper, load_config
 
@@ -345,6 +345,9 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "systemd-mount": "",
         "systemd-umount": "",
         "udisksctl": "",
+        "sfdisk": f'cat > "{answers}/sfdisk-input"',
+        "udevadm": "",
+        "mkfs.exfat": "",
     }
     for tool, body in scripts.items():
         script = bin_dir / tool
@@ -357,7 +360,14 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     block = tmp_path / "sys/class/block"
     block.mkdir(parents=True)
     (block / "sda1").symlink_to(devices / "platform/usb1/1-1/host0/block/sda/sda1")
+    (block / "sda").symlink_to(devices / "platform/usb1/1-1/host0/block/sda")
+    (devices / "platform/usb1/1-1/host0/block/sda/dev").write_text("8:0\n")
+    (devices / "platform/usb1/1-1/host0/block/sda/size").write_text("488878080\n")
+    udev = tmp_path / "run/udev/data"
+    udev.mkdir(parents=True)
+    (udev / "b8:0").write_text("E:ID_MODEL=SanDisk_3.2Gen1\nE:ID_SERIAL=1USB\n")
     (block / "sdb1").symlink_to(devices / "platform/pcie0/nvme0/nvme0n1p1")
+    (block / "sdb").symlink_to(devices / "platform/pcie0/nvme0")
     (tmp_path / "media").mkdir()
     return answers
 
@@ -371,8 +381,13 @@ def drive_context(tmp_path: Path) -> Context:
         hosts=tmp_path / "hosts",
         media=tmp_path / "media",
         sys_class_block=tmp_path / "sys/class/block",
+        udev_data=tmp_path / "run/udev/data",
         owner=pwd.getpwuid(os.getuid()).pw_name,
     )
+
+
+SANDISK = "1USB/250305576960"
+"""disk_identity of the fake sda."""
 
 
 def drive_calls(answers: Path) -> list[str]:
@@ -462,6 +477,80 @@ async def test_eject_only_what_nocs_mounted(tmp_path: Path, drives: Path, mount_
     point = mount_point.replace("MEDIA", str(tmp_path / "media"))
     with pytest.raises(HelperError, match="did not mount"):
         await eject(drive_context(tmp_path), {"mount_point": point})
+    assert drive_calls(drives) == []
+
+
+def disk(answers: Path, size: int, *children: dict[str, object]) -> None:
+    """lsblk's tree for /dev/sda: the disk and its partitions."""
+    lsblk(
+        answers,
+        "sda",
+        path="/dev/sda",
+        type="disk",
+        size=size,
+        mountpoints=[None],
+        children=list(children),
+    )
+
+
+async def test_format_erases_a_drive_into_exfat_and_mounts_it(tmp_path: Path, drives: Path) -> None:
+    old = tmp_path / "media/0EF4-48E5"
+    disk(drives, 250 * 10**9, {"path": "/dev/sda1", "type": "part", "mountpoints": [str(old)]})
+    lsblk(drives, "sda1", path="/dev/sda1", fstype="exfat", uuid="AB12-CD34", mountpoints=[None])
+    result = await format_drive(
+        drive_context(tmp_path), {"disk": "/dev/sda", "label": " Nights ", "identity": SANDISK}
+    )
+    where = tmp_path / "media/AB12-CD34"
+    assert result == {"mount_point": str(where), "device": "/dev/sda1"}
+    owner = pwd.getpwuid(os.getuid()).pw_name
+    assert drive_calls(drives) == [
+        f"systemd-umount {old}",
+        "sfdisk --quiet --wipe=always --wipe-partitions=always /dev/sda",
+        "udevadm trigger --action=change --settle /dev/sda",
+        "mkfs.exfat --volume-label Nights /dev/sda1",
+        "udevadm trigger --action=change --settle /dev/sda1",
+        f"systemd-mount --collect --options=noatime --owner={owner} /dev/sda1 {where}",
+    ]
+    assert (drives / "sfdisk-input").read_text() == "label: dos\n,,7\n"
+
+
+async def test_a_drive_over_2_tib_gets_gpt(tmp_path: Path, drives: Path) -> None:
+    disk(drives, 4 * 2**40, {"path": "/dev/sda1", "type": "part", "mountpoints": [None]})
+    lsblk(drives, "sda1", path="/dev/sda1", fstype="exfat", uuid="AB12-CD34", mountpoints=[None])
+    await format_drive(
+        drive_context(tmp_path), {"disk": "/dev/sda", "label": "", "identity": SANDISK}
+    )
+    assert (drives / "sfdisk-input").read_text() == (
+        "label: gpt\n,,EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n"
+    )
+    assert "mkfs.exfat --volume-label NOCS /dev/sda1" in drive_calls(drives)
+
+
+@pytest.mark.parametrize(
+    ("args", "mountpoint", "message"),
+    [
+        ({"disk": "/dev/sda1", "label": "", "identity": SANDISK}, None, "the arguments are"),
+        ({"disk": "/dev/mmcblk0", "label": "", "identity": SANDISK}, None, "the arguments"),
+        ({"disk": "/dev/sda", "label": ""}, None, "the arguments are"),
+        ({"disk": "/dev/sdb", "label": "", "identity": SANDISK}, None, "not a USB drive"),
+        ({"disk": "/dev/sda", "label": "twelve chars", "identity": SANDISK}, None, "at most 11"),
+        ({"disk": "/dev/sda", "label": "a\nb", "identity": SANDISK}, None, "control"),
+        ({"disk": "/dev/sda", "label": "", "identity": "1USB/16000000000"}, None, "look again"),
+        ({"disk": "/dev/sda", "label": "", "identity": SANDISK}, "/", "in use at /"),
+        (
+            {"disk": "/dev/sda", "label": "", "identity": SANDISK},
+            "/media/user/USB",
+            "NOCS did not mount it",
+        ),
+    ],
+)
+async def test_format_refuses(
+    tmp_path: Path, drives: Path, args: dict[str, object], mountpoint: str | None, message: str
+) -> None:
+    disk(drives, 10**9, {"path": "/dev/sda1", "type": "part", "mountpoints": [mountpoint]})
+    with pytest.raises(HelperError, match=message) as refused:
+        await format_drive(drive_context(tmp_path), args)
+    assert refused.value.code == "invalid"
     assert drive_calls(drives) == []
 
 

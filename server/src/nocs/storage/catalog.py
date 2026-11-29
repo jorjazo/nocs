@@ -14,7 +14,7 @@ import logging
 import math
 import sqlite3
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
@@ -522,6 +522,33 @@ class Catalog:
         frame_id = cursor.lastrowid
         assert frame_id is not None
         return frame_id
+
+    def forget_volumes(self, keys: Collection[str]) -> int:
+        """Remove the frames on these volumes (formatted: their files are gone), and the
+        nights left without frames; how many frames there were."""
+        if not keys:
+            return 0
+        marks = ", ".join("?" for _ in keys)
+        with self._lock:
+            db = self._db
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                volumes = f"SELECT id FROM volumes WHERE key IN ({marks})"
+                removed = db.execute(
+                    f"DELETE FROM frames WHERE volume_id IN ({volumes})", tuple(keys)
+                ).rowcount
+                db.execute(f"DELETE FROM volumes WHERE key IN ({marks})", tuple(keys))
+                db.execute("DELETE FROM nights WHERE id NOT IN (SELECT night_id FROM frames)")
+                db.execute(
+                    "UPDATE nights SET"
+                    " first_frame = (SELECT min(started) FROM frames WHERE night_id = nights.id),"
+                    " last_frame = (SELECT max(started) FROM frames WHERE night_id = nights.id)"
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        return removed
 
     def set_metrics(self, frame_id: int, stars: int | None, hfr: float | None) -> None:
         with self._lock:

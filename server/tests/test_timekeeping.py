@@ -129,7 +129,9 @@ class FakeHelper:
     def offers(self, op: str) -> bool:
         return op in self.ops
 
-    async def perform(self, op: str, args: dict[str, object]) -> dict[str, object]:
+    async def perform(
+        self, op: str, args: dict[str, object], *, timeout: float = 10.0
+    ) -> dict[str, object]:
         self.calls.append((op, args))
         return {}
 

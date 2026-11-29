@@ -327,17 +327,29 @@ class StorageDestination(StateModel):
     sd: bool = Field(description="On an SD card (slower, wears out sooner; still supported).")
     removable: bool = Field(description="On a USB drive.")
     ejectable: bool = Field(description="NOCS can eject it here (ADR 0027).")
+    formattable: bool = Field(description="NOCS can erase and format its disk here.")
+    disk: str | None = Field(description="The USB disk it is on, e.g. sda; None if not USB.")
     internal: bool
 
 
 class UnmountedDrive(StateModel):
     device: str = Field(description="e.g. /dev/sda1.")
-    label: str = Field(description="Its filesystem label, else its UUID.")
-    fs: str = Field(description="Filesystem type; empty if unknown.")
+    label: str = Field(description="Its filesystem label, else its UUID, else the disk's model.")
+    fs: str = Field(description="Filesystem type; empty if unknown or blank.")
     error: str | None = Field(
         description="Why NOCS could not mount it; None while it does not try (not here, or"
         " ejected and still plugged in)."
     )
+    disk: str = Field(description="The disk it is on, e.g. sda.")
+    formattable: bool = Field(description="NOCS can erase and format its disk here.")
+
+
+class UsbDisk(StateModel):
+    name: str = Field(description="e.g. sda.")
+    model: str = Field(description="As the disk reports it; may be empty.")
+    size: int = Field(description="Bytes.")
+    identity: str = Field(description="Sent back to format it: not another disk under its name.")
+    drives: list[str] = Field(description="Labels of the filesystems on it, all erased.")
 
 
 class StorageState(StateModel):
@@ -345,6 +357,7 @@ class StorageState(StateModel):
     unmounted: list[UnmountedDrive] = Field(
         description="USB drives plugged in but not mounted: unplug an ejected one."
     )
+    disks: list[UsbDisk] = Field(description="USB disks plugged in, with the drives on each.")
     choice: str = Field(description='"auto" (an external drive if any, else internal) or an id.')
     destination: str | None = Field(description="Where the next frame would go; None if nowhere.")
     error: str | None = Field(description="Why frames cannot be saved right now.")
@@ -1994,6 +2007,20 @@ class ShareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     on: bool
+
+
+class FormatRequest(BaseModel):
+    """Erase the whole disk into one exFAT filesystem (files of any size; Windows, macOS
+    and Linux read and write it), mounted again. Its frames leave the catalog. Refused
+    (409) like an eject."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(
+        default="", max_length=64, description='Up to 11 characters; blank is "NOCS".'
+    )
+    identity: str = Field(max_length=512, description="The disk's, from the state's disks.")
+    force: bool = False
 
 
 class EjectRequest(BaseModel):

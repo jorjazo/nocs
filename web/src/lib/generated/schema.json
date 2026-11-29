@@ -5761,6 +5761,32 @@
       "title": "ForecastState",
       "type": "object"
     },
+    "FormatRequest": {
+      "additionalProperties": false,
+      "description": "Erase the whole disk into one exFAT filesystem (files of any size; Windows, macOS\nand Linux read and write it), mounted again. Its frames leave the catalog. Refused\n(409) like an eject.",
+      "properties": {
+        "force": {
+          "default": false,
+          "type": "boolean"
+        },
+        "identity": {
+          "description": "The disk's, from the state's disks.",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "description": "Up to 11 characters; blank is \"NOCS\".",
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      "required": [
+        "identity"
+      ],
+      "title": "FormatRequest",
+      "type": "object"
+    },
     "FrameGuiding": {
       "additionalProperties": false,
       "description": "How guiding went during a frame (ADR 0024).",
@@ -12853,8 +12879,23 @@
     "StorageDestination": {
       "additionalProperties": false,
       "properties": {
+        "disk": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The USB disk it is on, e.g. sda; None if not USB."
+        },
         "ejectable": {
           "description": "NOCS can eject it here (ADR 0027).",
+          "type": "boolean"
+        },
+        "formattable": {
+          "description": "NOCS can erase and format its disk here.",
           "type": "boolean"
         },
         "free": {
@@ -12911,6 +12952,8 @@
         "sd",
         "removable",
         "ejectable",
+        "formattable",
+        "disk",
         "internal"
       ],
       "title": "StorageDestination",
@@ -12938,6 +12981,13 @@
           "description": "Internal, then mounted drives.",
           "items": {
             "$ref": "#/$defs/StorageDestination"
+          },
+          "type": "array"
+        },
+        "disks": {
+          "description": "USB disks plugged in, with the drives on each.",
+          "items": {
+            "$ref": "#/$defs/UsbDisk"
           },
           "type": "array"
         },
@@ -12978,6 +13028,7 @@
       "required": [
         "destinations",
         "unmounted",
+        "disks",
         "choice",
         "destination",
         "error",
@@ -13827,6 +13878,10 @@
           "description": "e.g. /dev/sda1.",
           "type": "string"
         },
+        "disk": {
+          "description": "The disk it is on, e.g. sda.",
+          "type": "string"
+        },
         "error": {
           "anyOf": [
             {
@@ -13838,12 +13893,16 @@
           ],
           "description": "Why NOCS could not mount it; None while it does not try (not here, or ejected and still plugged in)."
         },
+        "formattable": {
+          "description": "NOCS can erase and format its disk here.",
+          "type": "boolean"
+        },
         "fs": {
-          "description": "Filesystem type; empty if unknown.",
+          "description": "Filesystem type; empty if unknown or blank.",
           "type": "string"
         },
         "label": {
-          "description": "Its filesystem label, else its UUID.",
+          "description": "Its filesystem label, else its UUID, else the disk's model.",
           "type": "string"
         }
       },
@@ -13851,7 +13910,9 @@
         "device",
         "label",
         "fs",
-        "error"
+        "error",
+        "disk",
+        "formattable"
       ],
       "title": "UnmountedDrive",
       "type": "object"
@@ -14059,6 +14120,43 @@
         "reboot"
       ],
       "title": "UpgradablePackage",
+      "type": "object"
+    },
+    "UsbDisk": {
+      "additionalProperties": false,
+      "properties": {
+        "drives": {
+          "description": "Labels of the filesystems on it, all erased.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "identity": {
+          "description": "Sent back to format it: not another disk under its name.",
+          "type": "string"
+        },
+        "model": {
+          "description": "As the disk reports it; may be empty.",
+          "type": "string"
+        },
+        "name": {
+          "description": "e.g. sda.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Bytes.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "model",
+        "size",
+        "identity",
+        "drives"
+      ],
+      "title": "UsbDisk",
       "type": "object"
     },
     "ValueRange": {

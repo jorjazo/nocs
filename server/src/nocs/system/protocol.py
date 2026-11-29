@@ -24,6 +24,7 @@ GROUPS: dict[str, str] = {
     "hostname.set": "hostname",
     "storage.mount": "storage",
     "storage.eject": "storage",
+    "storage.format": "storage",
     "time.set": "time",
     "services.restart": "services",
     "network.status": "network",
@@ -71,6 +72,42 @@ def validate_hostname(name: str) -> str:
             " with a hyphen",
         )
     return name
+
+
+LABEL = "NOCS"
+"""A formatted drive's label when none is given."""
+LABEL_LENGTH = 11
+"""exFAT labels hold up to 11 UTF-16 code units."""
+
+
+def validate_label(label: str) -> str:
+    """An exFAT volume label: ``NOCS`` when blank, printable, at most 11 UTF-16 units."""
+    label = label.strip() or LABEL
+    if not label.isprintable():
+        raise HelperError("invalid", "a label has no control characters")
+    if len(label.encode("utf-16-le")) // 2 > LABEL_LENGTH:
+        raise HelperError("invalid", f"a label has at most {LABEL_LENGTH} characters")
+    return label
+
+
+def disk_identity(sys_class_block: Path, udev_data: Path, name: str) -> str | None:
+    """What tells one disk from another that gets the same name (``sda``) when plugged
+    in: udev's serial and the size, as nocsd and nocs-system both read them; ``None``
+    when the disk is not there."""
+    node = sys_class_block / name
+    try:
+        number = (node / "dev").read_text().strip()
+        sectors = int((node / "size").read_text())
+    except (OSError, ValueError):
+        return None
+    serial = ""
+    try:
+        for line in (udev_data / f"b{number}").read_text(errors="replace").splitlines():
+            if line.startswith("E:ID_SERIAL="):
+                serial = line.removeprefix("E:ID_SERIAL=")
+    except OSError:
+        pass
+    return f"{serial}/{sectors * 512}"
 
 
 def redact(args: Message) -> Message:

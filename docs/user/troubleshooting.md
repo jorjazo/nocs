@@ -105,7 +105,10 @@ shares with the main sensor on a Duo) in PHD2's debug log (`/var/lib/nocs/Docume
 and the INDI log.
 
 **A USB drive is "Not mounted".** Rig shows why: NOCS reads FAT, exFAT, NTFS, ext4,
-btrfs and XFS. An ejected drive stays unmounted until you unplug it.
+btrfs and XFS. An ejected drive stays unmounted until you unplug it. A blank drive,
+or one in another format (APFS, say), can be made usable with **Format…** next to
+it: that erases everything on it and makes it exFAT, which Windows, macOS and Linux
+read and write.
 
 ## Updates
 

@@ -62,6 +62,18 @@ def test_set_property_without_indi_is_503(client: TestClient) -> None:
     assert response.status_code == 503
 
 
+def test_formatting_a_drive_needs_nocs_system(client: TestClient) -> None:
+    response = client.post(
+        "/api/storage/drives/sda/format", json={"label": "NIGHTS", "identity": "x"}
+    )
+    assert response.status_code == 503
+    assert "cannot format" in response.json()["detail"]
+    response = client.post(
+        "/api/storage/drives/sda/format", json={"label": "A" * 12, "identity": "x"}
+    )
+    assert response.status_code == 422
+
+
 def test_center_needs_a_camera_and_a_target(client: TestClient) -> None:
     response = client.post("/api/solver/center", json={"ra": 0.5, "dec": -45})
     assert response.status_code == 503, response.text

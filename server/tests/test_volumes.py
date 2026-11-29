@@ -5,7 +5,15 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from nocs.storage.volumes import INTERNAL, Attached, SystemPaths, Volumes, unmounted_usb
+from nocs.storage.volumes import (
+    INTERNAL,
+    Attached,
+    SystemPaths,
+    UsbDisk,
+    Volumes,
+    unmounted_usb,
+    usb_disk,
+)
 
 
 class FakeSystem:
@@ -50,6 +58,10 @@ class FakeSystem:
         (self.paths.sys_block / number).symlink_to(node)
         (self.paths.sys_class_block / name).mkdir(parents=True)
         (self.paths.sys_class_block / name / "dev").write_text(number + "\n")
+        if not (self.paths.sys_class_block / disk).exists():
+            (node.parent / "dev").write_text(f"{device[0]}:{device[1] - 1}\n")
+            (node.parent / "size").write_text("1000000\n")
+            (self.paths.sys_class_block / disk).symlink_to(node.parent)
         if uuid is not None:
             (self.paths.by_uuid / uuid).symlink_to(f"../../{name}")
         if label is not None:
@@ -66,6 +78,7 @@ class FakeSystem:
         label: str | None = None,
         usage: str = "filesystem",
         bus: str = "usb1/1-1/1-1:1.0/host0/target0:0:0/0:0:0:0",
+        sectors: int = 2048,
     ) -> None:
         """A partition ``name`` of ``disk`` plugged in, as the kernel links it and udev
         identifies it; the disk carries an old filesystem signature of its own."""
@@ -76,6 +89,7 @@ class FakeSystem:
         number = f"{device[0]}:{device[1]}"
         (node / "dev").write_text(number + "\n")
         (disk_node / "dev").write_text(f"{device[0]}:{device[1] - 1}\n")
+        (disk_node / "size").write_text(f"{sectors}\n")
         self.paths.sys_class_block.mkdir(parents=True, exist_ok=True)
         (self.paths.sys_block / number).symlink_to(node)
         (self.paths.sys_class_block / name).symlink_to(node)
@@ -90,6 +104,27 @@ class FakeSystem:
         (self.paths.udev_data / f"b{number}").write_text("\n".join(udev) + "\n")
         disk_udev = self.paths.udev_data / f"b{device[0]}:{device[1] - 1}"
         disk_udev.write_text("E:ID_FS_USAGE=filesystem\nE:ID_FS_TYPE=vfat\n")
+
+    def disk(
+        self,
+        name: str,
+        device: tuple[int, int],
+        *,
+        udev: list[str] | None,
+        sectors: int = 0,
+        bus: str = "usb1/1-1/1-1:1.0/host0/target0:0:0/0:0:0:0",
+    ) -> None:
+        """A disk without partitions, with these udev properties (``None``: not yet)."""
+        node = self.root / "sys/devices/platform" / bus / "block" / name
+        node.mkdir(parents=True)
+        number = f"{device[0]}:{device[1]}"
+        (node / "dev").write_text(number + "\n")
+        (node / "size").write_text(f"{sectors}\n")
+        self.paths.sys_class_block.mkdir(parents=True, exist_ok=True)
+        (self.paths.sys_block / number).symlink_to(node)
+        (self.paths.sys_class_block / name).symlink_to(node)
+        if udev is not None:
+            (self.paths.udev_data / f"b{number}").write_text("".join(f"{u}\n" for u in udev))
 
     def mount(
         self,
@@ -226,7 +261,33 @@ def test_usb_drives_plugged_in_but_not_mounted(system: FakeSystem) -> None:
     system.mount((8, 49), "/media/nocs/in-use")
     system.plug("nvme0n1p1", (259, 1), "nvme0n1", fs="ext4", uuid="inside", bus="pcie0/nvme0")
     found = unmounted_usb(system.paths, Volumes(system.paths).mounts)
-    assert found == [Attached("/dev/sdb1", (8, 17), "NIGHTS", "exfat", "AB12-CD34")]
+    assert found == [Attached("/dev/sdb1", (8, 17), "NIGHTS", "exfat", "AB12-CD34", "sdb")]
+
+
+def test_blank_usb_drives_can_be_found_to_format(system: FakeSystem) -> None:
+    # A disk without partitions or a filesystem, as it comes out of the box or a wipe.
+    system.disk("sdb", (8, 16), udev=["E:ID_MODEL=Extreme_SSD"], sectors=1953525168)
+    # A disk whose only partition holds nothing, as a failed format leaves it.
+    system.plug("sdc1", (8, 33), "sdc", fs="", usage="")
+    # A blank partition next to a filesystem, and an extended one: neither.
+    system.plug("sdd2", (8, 50), "sdd", fs="", usage="")  # plug() writes the disk's data
+    system.plug("sdd1", (8, 49), "sdd", fs="exfat", uuid="D-1")  # at minor - 1: this last
+    system.plug("sde1", (8, 65), "sde", fs="", usage="")
+    (system.paths.udev_data / "b8:65").write_text("E:ID_PART_ENTRY_TYPE=0x5\n")
+    # udev has not looked at it yet; a card reader's empty slot.
+    system.disk("sdf", (8, 80), udev=None)
+    system.disk("sdg", (8, 96), udev=["E:ID_MODEL=Card_Reader"], sectors=0)
+    found = unmounted_usb(system.paths, Volumes(system.paths).mounts)
+    assert [(d.device, d.label, d.fs, d.disk) for d in found] == [
+        ("/dev/sdb", "Extreme SSD", "", "sdb"),
+        ("/dev/sdc1", "sdc1", "", "sdc"),
+        ("/dev/sdd1", "D-1", "exfat", "sdd"),
+    ]
+    disk = usb_disk(system.paths, "sdb")
+    assert disk == UsbDisk("sdb", "Extreme SSD", 1953525168 * 512, f"/{1953525168 * 512}")
+    (system.paths.udev_data / "b8:16").write_text("E:ID_SERIAL=SanDisk_Extreme_123\n")
+    assert usb_disk(system.paths, "sdb").identity == f"SanDisk_Extreme_123/{1953525168 * 512}"  # pyright: ignore[reportOptionalMemberAccess]
+    assert usb_disk(system.paths, "sdz") is None
 
 
 def test_mounted_usb_drives_are_removable(system: FakeSystem) -> None:

@@ -828,7 +828,11 @@ Appliance (phase 6):
 - Rig gains "Status" (health, restart, shut down, diagnostics) and "Network"
   (the box's name, where the box is, known networks, the mode; renaming the box,
   joining a network and the access point open as sheets), in the box's group; INDI and PHD2 restarts sit under Devices, with their
-  services' rows, and USB drives with Eject under Storage.
+  services' rows, and USB drives with Eject under Storage. Each USB drive has Format…
+  too, also one NOCS cannot mount (blank, or a filesystem it does not read): a sheet
+  says that everything on it is erased and its frames leave the catalog, takes a name
+  (11 characters, NOCS by default) and asks for a second tap; refused while a job
+  runs, it offers Format anyway.
 - Updates, a section of the box's group where nocs-system installs them (ADR 0025), are for a
   decision, not a dump of apt (rc2's field notes): NOCS first (installed version,
   the new one with a "New version" chip, or "Up to date"), then INDI and PHD2 as one
