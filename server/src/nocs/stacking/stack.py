@@ -58,10 +58,10 @@ LEAST_NOISE = 1.0
 """ADU: the noise floor of the rejection when a frame's own noise reads lower."""
 BRIGHT = 0.5
 """Pixels whose stacked mean is above this fraction of the range (peak over sky: the
-reference's, or the frame's if smaller) take every value: star cores, saturated ones above all, differ between frames
-by the brightness scale and the seeing, not by satellites. A saturated core's values
-have no spread until the scale changes, and were then rejected for good: the core
-fell below the coverage and showed as a hole of sky."""
+reference's, or the frame's if smaller) take every value: star cores, saturated ones
+above all, differ between frames by the brightness scale and the seeing, not by
+satellites. A saturated core's values have no spread until the scale changes, and were
+then rejected for good: the core fell below the coverage and showed as a hole of sky."""
 SCALE_LIMITS = (1 / 3, 3.0)
 """How far a frame's brightness may be scaled to match the reference's (haze, altitude)."""
 STRIP_ROWS = 32
