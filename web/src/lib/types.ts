@@ -208,6 +208,7 @@ export type {
   UnmountedDrive,
   UpdatesState,
   UpgradablePackage,
+  UsbDisk,
   WeatherState,
   WifiCountry,
   WifiNetwork,

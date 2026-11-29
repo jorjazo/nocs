@@ -164,7 +164,7 @@ from nocs.storage import (
 )
 from nocs.storage.environment import EnvironmentLog
 from nocs.storage.layout import clean
-from nocs.storage.service import DriveBusyError, EjectUnavailableError
+from nocs.storage.service import DriveBusyError, DriveChangedError, EjectUnavailableError
 from nocs.system.client import HelperUnavailableError
 from nocs.system.protocol import HelperError
 from nocs.targets import TargetCatalog, bundled_catalog, loaded_catalog
@@ -969,14 +969,15 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
 
     @app.post("/api/storage/drives/{disk}/format", status_code=status.HTTP_204_NO_CONTENT)
     async def storage_format(  # pyright: ignore[reportUnusedFunction]
-        disk: str, request: FormatRequest | None = None
+        disk: str, request: FormatRequest
     ) -> Response:
         """Erase a USB drive (all of it) into one exFAT filesystem and mount it again."""
-        request = request or FormatRequest()
         try:
-            await storage().format(disk, request.label, force=request.force)
+            await storage().format(disk, request.label, request.identity, force=request.force)
         except DriveBusyError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except DriveChangedError as e:  # forcing would not help: look again
+            raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, str(e)) from e
         except (EjectUnavailableError, HelperUnavailableError, OperationUnavailableError) as e:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e)) from e
         except ValueError as e:

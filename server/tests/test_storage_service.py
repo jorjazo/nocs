@@ -29,6 +29,7 @@ from nocs.storage import service as storage_service
 from nocs.storage.fits import ascii_text
 from nocs.storage.service import (
     DriveBusyError,
+    DriveChangedError,
     EjectUnavailableError,
     StorageService,
     SystemHelper,
@@ -411,7 +412,6 @@ async def test_a_plugged_in_drive_is_mounted_once(rig: Rig) -> None:
             "fs": "exfat",
             "error": None,
             "disk": "sdb",
-            "size": 0,
             "formattable": False,
         }
     ]
@@ -489,6 +489,8 @@ async def test_format_a_drive_and_forget_its_frames(rig: Rig) -> None:
     internal, usb = rig.state["destinations"]
     assert (internal["disk"], internal["formattable"]) == (None, False)
     assert (usb["disk"], usb["formattable"]) == ("sda", True)
+    [disk] = rig.state["disks"]
+    assert (disk["name"], disk["size"], disk["drives"]) == ("sda", 1000000 * 512, ["USB"])
     await service.choose("USB-UUID")
     service.save(rig.frame())
     service.save(rig.frame())
@@ -506,8 +508,13 @@ async def test_format_a_drive_and_forget_its_frames(rig: Rig) -> None:
         return {"mount_point": str(rig.usb), "device": "/dev/sda1"}
 
     helper.hook = formatting
-    await service.format("sda", " Nights ")
-    assert helper.calls == [("storage.format", {"disk": "/dev/sda", "label": "Nights"})]
+    await service.format("sda", " Nights ", disk["identity"])
+    assert helper.calls == [
+        (
+            "storage.format",
+            {"disk": "/dev/sda", "label": "Nights", "identity": disk["identity"]},
+        )
+    ]
     assert helper.timeouts == [storage_service.FORMAT_TIMEOUT]
     assert service.frames(FrameFilter()) == []
     assert service.catalog.nights() == []
@@ -524,9 +531,14 @@ async def test_a_blank_drive_can_be_formatted(rig: Rig) -> None:
     [blank] = rig.state["unmounted"]
     assert (blank["disk"], blank["fs"], blank["formattable"]) == ("sdb", "", True)
     assert blank["error"] == "NOCS cannot use a blank drive"
+    [_, disk] = rig.state["disks"]
+    assert (disk["name"], disk["drives"]) == ("sdb", ["sdb1"])
     helper.fail = None
-    await service.format("sdb", "")
-    assert helper.calls[-1] == ("storage.format", {"disk": "/dev/sdb", "label": "NOCS"})
+    await service.format("sdb", "", disk["identity"])
+    assert helper.calls[-1] == (
+        "storage.format",
+        {"disk": "/dev/sdb", "label": "NOCS", "identity": disk["identity"]},
+    )
     await service.close()
 
 
@@ -535,19 +547,48 @@ async def test_format_refuses_like_eject(rig: Rig) -> None:
     jobs = ["sequence"]
     service = rig.service(helper, busy=lambda: jobs)
     await service.refresh()
+    identity = rig.state["disks"][0]["identity"]
     with pytest.raises(DriveBusyError, match="sequence running"):
-        await service.format("sda", "")
+        await service.format("sda", "", identity)
     service._writing["USB-UUID"] += 1  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(DriveBusyError, match="being saved"):
-        await service.format("sda", "", force=True)
+        await service.format("sda", "", identity, force=True)
     service._writing["USB-UUID"] -= 1  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(ValueError, match="at most 11"):
-        await service.format("sda", "A" * 12, force=True)
+        await service.format("sda", "A" * 12, identity, force=True)
     with pytest.raises(StorageError, match="no USB drive"):
-        await service.format("sdz", "", force=True)
+        await service.format("sdz", "", identity, force=True)
     with pytest.raises(StorageError, match="no USB drive"):
-        await service.format("mmcblk0", "", force=True)
+        await service.format("mmcblk0", "", identity, force=True)
+    # Another drive under the same name since the client looked.
+    with pytest.raises(DriveChangedError, match="not the drive shown"):
+        await service.format("sda", "", "SanDisk/1000", force=True)
     assert helper.calls == []
+    await service.close()
+
+
+async def test_a_failed_format_forgets_only_what_it_erased(rig: Rig) -> None:
+    helper = FakeHelper(*ALL)
+    service = rig.service(helper)
+    await service.refresh()
+    service.save(rig.frame())
+    identity = rig.state["disks"][0]["identity"]
+    helper.fail = "sfdisk: bad"  # refused before it touched the drive: its frames stay
+    with pytest.raises(HelperError):
+        await service.format("sda", "", identity)
+    assert service.catalog is not None
+    assert len(service.frames(FrameFilter())) == 1
+
+    async def erased() -> dict[str, object]:
+        rig.system.unmount(rig.usb)
+        (rig.system.paths.by_uuid / "USB-UUID").unlink()
+        raise HelperError("failed", "mkfs.exfat: bad")
+
+    helper.fail = None
+    helper.hook = erased
+    with pytest.raises(HelperError, match="mkfs"):
+        await service.format("sda", "", identity)
+    assert service.frames(FrameFilter()) == []
     await service.close()
 
 
@@ -556,7 +597,7 @@ async def test_format_needs_the_helper(rig: Rig) -> None:
     await service.refresh()
     assert [d["formattable"] for d in rig.state["destinations"]] == [False, False]
     with pytest.raises(EjectUnavailableError, match="cannot format"):
-        await service.format("sda", "")
+        await service.format("sda", "", "x")
     await service.close()
 
 

@@ -230,6 +230,7 @@ export const es: Messages = {
     formatBody: (size: string) =>
       `Se borra todo lo que hay en esta unidad (${size}) y sus frames salen del catálogo. Queda como una sola unidad exFAT: Windows, macOS y Linux la leen y escriben, sin límite de tamaño de archivo.`,
     formatBlank: "Unidad en blanco",
+    formatHolds: (labels: string) => `Contiene: ${labels}.`,
     formatLabel: "Nombre",
     formatLabelHint: "Hasta 11 caracteres; vacío es NOCS",
     formatButton: "Borrar y formatear",

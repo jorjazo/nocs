@@ -46,6 +46,7 @@ const storage: StorageState = {
   choice: "auto",
   destination: "internal",
   destinations: [],
+  disks: [],
   error: null,
   target: null,
   template: "",

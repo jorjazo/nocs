@@ -5769,6 +5769,11 @@
           "default": false,
           "type": "boolean"
         },
+        "identity": {
+          "description": "The disk's, from the state's disks.",
+          "maxLength": 512,
+          "type": "string"
+        },
         "label": {
           "default": "",
           "description": "Up to 11 characters; blank is \"NOCS\".",
@@ -5776,6 +5781,9 @@
           "type": "string"
         }
       },
+      "required": [
+        "identity"
+      ],
       "title": "FormatRequest",
       "type": "object"
     },
@@ -12934,6 +12942,13 @@
           },
           "type": "array"
         },
+        "disks": {
+          "description": "USB disks plugged in, with the drives on each.",
+          "items": {
+            "$ref": "#/$defs/UsbDisk"
+          },
+          "type": "array"
+        },
         "error": {
           "anyOf": [
             {
@@ -12971,6 +12986,7 @@
       "required": [
         "destinations",
         "unmounted",
+        "disks",
         "choice",
         "destination",
         "error",
@@ -13846,10 +13862,6 @@
         "label": {
           "description": "Its filesystem label, else its UUID, else the disk's model.",
           "type": "string"
-        },
-        "size": {
-          "description": "Bytes of that disk; 0 if unknown.",
-          "type": "integer"
         }
       },
       "required": [
@@ -13858,7 +13870,6 @@
         "fs",
         "error",
         "disk",
-        "size",
         "formattable"
       ],
       "title": "UnmountedDrive",
@@ -14067,6 +14078,43 @@
         "reboot"
       ],
       "title": "UpgradablePackage",
+      "type": "object"
+    },
+    "UsbDisk": {
+      "additionalProperties": false,
+      "properties": {
+        "drives": {
+          "description": "Labels of the filesystems on it, all erased.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "identity": {
+          "description": "Sent back to format it: not another disk under its name.",
+          "type": "string"
+        },
+        "model": {
+          "description": "As the disk reports it; may be empty.",
+          "type": "string"
+        },
+        "name": {
+          "description": "e.g. sda.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Bytes.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "model",
+        "size",
+        "identity",
+        "drives"
+      ],
+      "title": "UsbDisk",
       "type": "object"
     },
     "ValueRange": {

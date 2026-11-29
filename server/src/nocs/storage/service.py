@@ -60,8 +60,10 @@ from nocs.storage.volumes import (
     Attached,
     Destination,
     SystemPaths,
+    UsbDisk,
     Volumes,
     unmounted_usb,
+    usb_disk,
 )
 from nocs.system.protocol import HelperError, validate_label
 
@@ -92,6 +94,10 @@ class FrameUnavailableError(Exception):
 
 class DriveBusyError(StorageError):
     """Ejecting the drive now would lose a frame, or interrupt running work."""
+
+
+class DriveChangedError(StorageError):
+    """The drive under that name is not the one the client showed."""
 
 
 class EjectUnavailableError(StorageError):
@@ -319,9 +325,11 @@ class StorageService:
                 self._ejecting.discard(volume.id)
         await self.refresh()
 
-    async def format(self, disk: str, label: str, *, force: bool = False) -> None:
+    async def format(self, disk: str, label: str, identity: str, *, force: bool = False) -> None:
         """Erase a USB drive into one exFAT filesystem, mounted again, and forget the
-        frames the catalog had on it; the same checks as ``eject``."""
+        frames the catalog had on it; the same checks as ``eject``. ``identity`` is the
+        disk's as the state showed it: another drive plugged in under its name is not
+        formatted."""
         try:
             label = validate_label(label)
         except HelperError as e:
@@ -330,13 +338,24 @@ class StorageService:
             raise EjectUnavailableError("NOCS cannot format drives on this computer")
         if disk in self._formatting:
             raise DriveBusyError(f"{disk} is being formatted already")
-        candidates = await anyio.to_thread.run_sync(self._candidates)
-        mounted = [d for d in candidates if d.volume.usb and d.volume.disk == disk]
+        self._formatting.add(disk)
+        try:
+            await self._format(self._helper, disk, label, identity, force)
+        finally:
+            self._formatting.discard(disk)
+        await self.refresh()
+
+    async def _format(
+        self, helper: SystemHelper, disk: str, label: str, identity: str, force: bool
+    ) -> None:
+        now = await anyio.to_thread.run_sync(self._disk_now, disk)
+        if now is None:
+            raise StorageError(f"no USB drive {disk!r} is plugged in")
+        found, mounted, attached = now
+        if found.identity != identity:
+            raise DriveChangedError(f"{disk} is not the drive shown: look again")
         if any(d.internal or d.volume.system for d in mounted):
             raise StorageError(f"{disk} holds the internal storage or the system: not formatted")
-        attached = [d for d in self._unmounted if d.disk == disk]
-        if not mounted and not attached:
-            raise StorageError(f"no USB drive {disk!r} is plugged in")
         if not force and (kinds := self._busy()):
             raise DriveBusyError(f"{', '.join(kinds)} running: stop it first, or force")
         ids = {d.volume.id for d in mounted} | {d.uuid for d in attached if d.uuid}
@@ -344,22 +363,47 @@ class StorageService:
             if writing := next((d for d in mounted if self._writing[d.volume.id]), None):
                 raise DriveBusyError(f"a frame is being saved to {writing.label}: try again")
             self._ejecting |= ids
-            self._formatting.add(disk)
+        result: dict[str, object] = {}
+        failure: Exception | None = None
         try:
             log.info("formatting %s (%s) as %r", disk, ", ".join(sorted(ids)) or "blank", label)
-            result = await self._helper.perform(
-                "storage.format", {"disk": f"/dev/{disk}", "label": label}, timeout=FORMAT_TIMEOUT
+            result = await helper.perform(
+                "storage.format",
+                {"disk": f"/dev/{disk}", "label": label, "identity": identity},
+                timeout=FORMAT_TIMEOUT,
             )
+        except Exception as e:  # it may have erased the drive before it failed
+            failure = e
         finally:
             with self._lock:
                 self._ejecting -= ids
-                self._formatting.discard(disk)
         self._ejected -= {d.volume.mount.device for d in mounted} | {d.number for d in attached}
-        if self.catalog is not None and ids:
-            forgotten = await anyio.to_thread.run_sync(self.catalog.forget_volumes, ids)
+        gone = await anyio.to_thread.run_sync(self._gone, ids)
+        if self.catalog is not None and gone:
+            forgotten = await anyio.to_thread.run_sync(self.catalog.forget_volumes, gone)
             log.info("forgot %d frames on %s", forgotten, disk)
-        await self._follow_format(ids, result.get("mount_point"))
-        await self.refresh()
+        if failure is not None:
+            raise failure
+        await self._follow_format(gone, result.get("mount_point"))
+
+    def _disk_now(self, disk: str) -> tuple[UsbDisk, list[Destination], list[Attached]] | None:
+        """A USB disk as it is now (not as the last poll saw it), and what is on it."""
+        paths = self._paths or SystemPaths()
+        found = usb_disk(paths, disk)
+        if found is None:
+            return None
+        volumes = Volumes(self._paths)
+        mounted = [d for d in self._candidates(volumes) if d.volume.usb and d.volume.disk == disk]
+        attached = [d for d in unmounted_usb(paths, volumes.mounts) if d.disk == disk]
+        return found, mounted, attached
+
+    def _gone(self, ids: set[str]) -> set[str]:
+        """Of these volume ids, those no filesystem plugged in has any more."""
+        paths = self._paths or SystemPaths()
+        volumes = Volumes(self._paths)
+        present = {volumes.volume(m).id for m in volumes.mounts}
+        present |= {d.uuid for d in unmounted_usb(paths, volumes.mounts) if d.uuid}
+        return ids - present
 
     async def _follow_format(self, old: set[str], mount_point: object) -> None:
         """A choice of the drive formatted moves to its new filesystem; tonight's lock
@@ -822,17 +866,41 @@ class StorageService:
                     "fs": drive.fs,
                     "error": self._mount_errors.get(drive.number),
                     "disk": drive.disk,
-                    "size": drive.size,
                     "formattable": formattable,
                 }
                 for drive in self._unmounted
             ],
+            "disks": self._disks(candidates),
             "choice": config.destination,
             "destination": current,
             "error": error,
             "target": config.target,
             "template": config.template,
         }
+
+    def _disks(self, candidates: list[Destination]) -> list[Json]:
+        """The USB disks plugged in, each with the drives on it: what formatting erases."""
+        on: dict[str, list[Json]] = {}
+        for d in candidates:
+            if d.volume.usb and d.volume.disk and not d.internal:
+                on.setdefault(d.volume.disk, []).append(d.label)
+        for drive in self._unmounted:
+            on.setdefault(drive.disk, []).append(drive.label)
+        paths = self._paths or SystemPaths()
+        disks: list[Json] = []
+        for name in sorted(on):
+            disk = usb_disk(paths, name)
+            if disk is not None:
+                disks.append(
+                    {
+                        "name": disk.name,
+                        "model": disk.model,
+                        "size": disk.size,
+                        "identity": disk.identity,
+                        "drives": on[name],
+                    }
+                )
+        return disks
 
     def _load(self) -> StorageConfig:
         try:

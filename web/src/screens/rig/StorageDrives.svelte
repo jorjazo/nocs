@@ -14,6 +14,7 @@
   import { formatBytes } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
+  import type { UsbDisk } from "../../lib/types";
 
   const t = $derived(i18n.t);
   const locale = $derived(i18n.locale);
@@ -50,18 +51,22 @@
 
   // exFAT labels hold 11 characters; a drive without a name of its own gets NOCS.
   const LABEL_LENGTH = 11;
-  type Formatting = { disk: string; label: string; size: number };
-  let formatting = $state<Formatting | null>(null);
+  // The disk as it was when the sheet opened: its identity tells nocsd if another
+  // drive took its name meanwhile.
+  let formatting = $state<{ disk: UsbDisk; title: string } | null>(null);
   let name = $state("");
   let formatError = $state("");
   let formatRefused = $state(false);
   let formatted = $state<string | null>(null);
 
-  function openFormat(disk: string, label: string, named: boolean, size: number): void {
-    formatting = { disk, label, size };
+  function openFormat(diskName: string, label: string, named: boolean): void {
+    const disk = (storage?.disks ?? []).find((d) => d.name === diskName);
+    if (!disk) return;
+    formatting = { disk, title: disk.model || label };
     name = named && label.length <= LABEL_LENGTH ? label : "NOCS";
     formatError = "";
     formatRefused = false;
+    error = "";
     ejected = null;
     formatted = null;
   }
@@ -69,14 +74,16 @@
   async function format(force = false): Promise<void> {
     if (!formatting) return;
     const { disk } = formatting;
-    busy = disk;
+    busy = disk.name;
     formatError = "";
     try {
       await formatDrive(disk, name, force);
       formatted = name.trim() || "NOCS";
       formatting = null;
     } catch (e) {
-      formatError = errorText(e, t);
+      // The sheet may have been closed meanwhile: then the section shows it.
+      if (formatting) formatError = errorText(e, t);
+      else error = errorText(e, t);
       formatRefused = e instanceof ApiError && e.status === 409 && !force;
     } finally {
       busy = null;
@@ -92,7 +99,7 @@
         {#snippet trailing()}
           {#if drive.formattable && drive.disk && auth.owner}
             {@const disk = drive.disk}
-            <Button variant="text" busy={busy === disk} onclick={() => openFormat(disk, drive.label, drive.label !== drive.id, drive.total)}>
+            <Button variant="text" busy={busy === disk} onclick={() => openFormat(disk, drive.label, drive.label !== drive.id)}>
               {t.drives.format}
             </Button>
           {/if}
@@ -119,7 +126,7 @@
         {#snippet trailing()}
           <!-- An ejected drive (no error) is powered off: it is not formatted. -->
           {#if drive.formattable && drive.error && auth.owner}
-            <Button variant="text" busy={busy === drive.disk} onclick={() => openFormat(drive.disk, drive.label, false, drive.size)}>
+            <Button variant="text" busy={busy === drive.disk} onclick={() => openFormat(drive.disk, drive.label, false)}>
               {t.drives.format}
             </Button>
           {:else}
@@ -135,16 +142,19 @@
 {/if}
 
 {#if formatting}
-  <Sheet title={t.drives.formatTitle(formatting.label)} onclose={() => (formatting = null)}>
+  <Sheet title={t.drives.formatTitle(formatting.title)} onclose={() => (formatting = null)}>
     <div class="form">
-      <p>{t.drives.formatBody(formatBytes(formatting.size, locale))}</p>
+      <p>{t.drives.formatBody(formatBytes(formatting.disk.size, locale))}</p>
+      {#if formatting.disk.drives.length > 0}
+        <p class="muted">{t.drives.formatHolds(formatting.disk.drives.join(", "))}</p>
+      {/if}
       <TextField label={t.drives.formatLabel} hint={t.drives.formatLabelHint} bind:value={name} maxlength={LABEL_LENGTH} />
       {#if formatError}<p class="error">{formatError}</p>{/if}
       <div>
         <ConfirmButton
           label={formatRefused ? t.drives.formatAnyway : t.drives.formatButton}
           confirmLabel={t.drives.confirmFormat}
-          busy={busy === formatting.disk}
+          busy={busy === formatting.disk.name}
           onconfirm={() => format(formatRefused)} />
       </div>
     </div>

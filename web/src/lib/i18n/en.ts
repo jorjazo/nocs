@@ -252,6 +252,7 @@ export const en = {
     formatBody: (size: string) =>
       `Everything on this drive (${size}) is erased, and its frames leave the catalog. It becomes one exFAT drive: Windows, macOS and Linux read and write it, with no limit on file size.`,
     formatBlank: "Blank drive",
+    formatHolds: (labels: string) => `On it: ${labels}.`,
     formatLabel: "Name",
     formatLabelHint: "Up to 11 characters; blank is NOCS",
     formatButton: "Erase and format",

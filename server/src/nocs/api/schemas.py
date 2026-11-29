@@ -341,8 +341,15 @@ class UnmountedDrive(StateModel):
         " ejected and still plugged in)."
     )
     disk: str = Field(description="The disk it is on, e.g. sda.")
-    size: int = Field(description="Bytes of that disk; 0 if unknown.")
     formattable: bool = Field(description="NOCS can erase and format its disk here.")
+
+
+class UsbDisk(StateModel):
+    name: str = Field(description="e.g. sda.")
+    model: str = Field(description="As the disk reports it; may be empty.")
+    size: int = Field(description="Bytes.")
+    identity: str = Field(description="Sent back to format it: not another disk under its name.")
+    drives: list[str] = Field(description="Labels of the filesystems on it, all erased.")
 
 
 class StorageState(StateModel):
@@ -350,6 +357,7 @@ class StorageState(StateModel):
     unmounted: list[UnmountedDrive] = Field(
         description="USB drives plugged in but not mounted: unplug an ejected one."
     )
+    disks: list[UsbDisk] = Field(description="USB disks plugged in, with the drives on each.")
     choice: str = Field(description='"auto" (an external drive if any, else internal) or an id.')
     destination: str | None = Field(description="Where the next frame would go; None if nowhere.")
     error: str | None = Field(description="Why frames cannot be saved right now.")
@@ -2011,6 +2019,7 @@ class FormatRequest(BaseModel):
     label: str = Field(
         default="", max_length=64, description='Up to 11 characters; blank is "NOCS".'
     )
+    identity: str = Field(max_length=512, description="The disk's, from the state's disks.")
     force: bool = False
 
 

@@ -90,6 +90,26 @@ def validate_label(label: str) -> str:
     return label
 
 
+def disk_identity(sys_class_block: Path, udev_data: Path, name: str) -> str | None:
+    """What tells one disk from another that gets the same name (``sda``) when plugged
+    in: udev's serial and the size, as nocsd and nocs-system both read them; ``None``
+    when the disk is not there."""
+    node = sys_class_block / name
+    try:
+        number = (node / "dev").read_text().strip()
+        sectors = int((node / "size").read_text())
+    except (OSError, ValueError):
+        return None
+    serial = ""
+    try:
+        for line in (udev_data / f"b{number}").read_text(errors="replace").splitlines():
+            if line.startswith("E:ID_SERIAL="):
+                serial = line.removeprefix("E:ID_SERIAL=")
+    except OSError:
+        pass
+    return f"{serial}/{sectors * 512}"
+
+
 def redact(args: Message) -> Message:
     """``args`` with every secret replaced by ``***``, nested objects included."""
     return {

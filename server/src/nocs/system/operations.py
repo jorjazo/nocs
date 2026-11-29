@@ -20,7 +20,13 @@ import anyio
 import anyio.to_thread
 
 from nocs.system.network import Network
-from nocs.system.protocol import HelperError, Message, validate_hostname, validate_label
+from nocs.system.protocol import (
+    HelperError,
+    Message,
+    disk_identity,
+    validate_hostname,
+    validate_label,
+)
 from nocs.system.share import UNITS as SHARE_UNITS
 from nocs.system.share import Share
 from nocs.system.tailscale import Tailscale
@@ -40,6 +46,8 @@ class Context:
     media: Path = Path("/media/nocs")
     """Where drives are mounted, one directory per filesystem UUID."""
     sys_class_block: Path = Path("/sys/class/block")
+    udev_data: Path = Path("/run/udev/data")
+    """udev's database: what identifies a disk (its serial)."""
     owner: str = "nocs"
     """The user served, who must be able to write to the drives mounted for it."""
     network: Network | None = None
@@ -211,21 +219,31 @@ async def format_drive(context: Context, args: Message) -> Message:
 
     exFAT holds files of any size and Windows, macOS and Linux read and write it. Only
     a USB disk whose filesystems are all unmounted or mounted by NOCS is formatted: the
-    disk of ``/`` never is, wherever it is attached.
+    disk of ``/`` never is, wherever it is attached. ``identity`` (``disk_identity``)
+    must still be the disk's: another drive plugged in under the same name is not.
     """
     disk = args.get("disk")
     label = args.get("label")
+    identity = args.get("identity")
     if (
         not isinstance(disk, str)
         or not isinstance(label, str)
-        or set(args) != {"disk", "label"}
+        or not isinstance(identity, str)
+        or set(args) != {"disk", "label", "identity"}
         or not _DISK.fullmatch(disk)
     ):
-        raise HelperError("invalid", "the arguments are {disk: /dev/sd…, label: <text>}")
+        raise HelperError(
+            "invalid", "the arguments are {disk: /dev/sd…, label: <text>, identity: <text>}"
+        )
     label = validate_label(label)
     name = disk.removeprefix("/dev/")
     if not await anyio.to_thread.run_sync(_is_usb, context.sys_class_block / name):
         raise HelperError("invalid", f"{disk} is not a USB drive")
+    found = await anyio.to_thread.run_sync(
+        disk_identity, context.sys_class_block, context.udev_data, name
+    )
+    if found != identity:
+        raise HelperError("invalid", f"{disk} is not the drive NOCS showed: look again")
     tree = await _lsblk_tree(disk)
     if tree.get("type") != "disk":
         raise HelperError("invalid", f"{disk} is not a whole disk")
@@ -252,15 +270,20 @@ async def format_drive(context: Context, args: Message) -> Message:
         disk,
         input=f"label: {table}\n,,{kind}\n",
     )
-    await run("udevadm", "settle", "--timeout=30")
+    # udev learns of the new table, then of the new filesystem, only from its own
+    # events: asked for one and waited for, lsblk (which reads udev) sees each.
+    await _udev_change(disk)
     children = cast(list[object], (await _lsblk_tree(disk)).get("children") or [])
     paths = [cast(dict[str, object], c).get("path") for c in children if isinstance(c, dict)]
-    partition = next((p for p in paths if isinstance(p, str)), None)
-    if partition is None:
-        raise HelperError("failed", f"{disk} has no partition after sfdisk")
+    if len(paths) != 1 or not isinstance(partition := paths[0], str):
+        raise HelperError("failed", f"{disk} does not have the one new partition after sfdisk")
     await run("mkfs.exfat", "--volume-label", label, partition)
-    await run("udevadm", "settle", "--timeout=30")
+    await _udev_change(partition)
     return await mount(context, {"device": partition}) | {"device": partition}
+
+
+async def _udev_change(device: str) -> None:
+    await run("udevadm", "trigger", "--action=change", "--settle", device)
 
 
 async def _lsblk_tree(disk: str) -> dict[str, object]:

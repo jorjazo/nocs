@@ -24,6 +24,7 @@ import type {
   Driver,
   EjectRequest,
   FormatRequest,
+  UsbDisk,
   EquatorialGoto,
   ExposeRequest,
   FilterNamesRequest,
@@ -204,11 +205,13 @@ export function ejectDrive(id: string, force = false): Promise<void> {
   } satisfies EjectRequest);
 }
 
-// Erases the whole USB disk (sda) into one exFAT filesystem, mounted again. Refused
-// (409) while a job runs, unless forced, and while a frame is being saved to it.
-export function formatDrive(disk: string, label: string, force = false): Promise<void> {
-  return request("POST", `/api/storage/drives/${encodeURIComponent(disk)}/format`, {
+// Erases the whole USB disk into one exFAT filesystem, mounted again. Refused (409)
+// while a job runs, unless forced, and while a frame is being saved to it; 412 when
+// another drive is plugged in under its name (identity is the one the state showed).
+export function formatDrive(disk: UsbDisk, label: string, force = false): Promise<void> {
+  return request("POST", `/api/storage/drives/${encodeURIComponent(disk.name)}/format`, {
     label,
+    identity: disk.identity,
     force,
   } satisfies FormatRequest);
 }

@@ -132,7 +132,9 @@ possible:
   partition (MBR, GPT above 2 TiB): files of any size, read and written by
   Windows, macOS and Linux. Its frames leave the catalog, and a choice of that
   drive follows it to its new filesystem. nocs-system formats only a USB disk
-  whose filesystems are all unmounted or mounted by NOCS, never the disk of `/`.
+  whose filesystems are all unmounted or mounted by NOCS, never the disk of `/`, and
+  only while it is still the disk the client showed (udev's serial and the size):
+  another drive plugged in under the same name is refused.
 - **Time and location:** set system clock and site location from the client's
   clock and GPS on connect (the Pi has no network time in the field); gpsd
   support for USB GPS receivers.

@@ -3481,6 +3481,10 @@ export interface StorageState {
    */
   destinations: StorageDestination[];
   /**
+   * USB disks plugged in, with the drives on each.
+   */
+  disks: UsbDisk[];
+  /**
    * Why frames cannot be saved right now.
    */
   error: string | null;
@@ -3552,6 +3556,32 @@ export interface StorageDestination {
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "UsbDisk".
+ */
+export interface UsbDisk {
+  /**
+   * Labels of the filesystems on it, all erased.
+   */
+  drives: string[];
+  /**
+   * Sent back to format it: not another disk under its name.
+   */
+  identity: string;
+  /**
+   * As the disk reports it; may be empty.
+   */
+  model: string;
+  /**
+   * e.g. sda.
+   */
+  name: string;
+  /**
+   * Bytes.
+   */
+  size: number;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "UnmountedDrive".
  */
 export interface UnmountedDrive {
@@ -3579,10 +3609,6 @@ export interface UnmountedDrive {
    * Its filesystem label, else its UUID, else the disk's model.
    */
   label: string;
-  /**
-   * Bytes of that disk; 0 if unknown.
-   */
-  size: number;
 }
 /**
  * The box NOCS runs on (ADR 0027).
@@ -5458,6 +5484,10 @@ export interface FocuserMoveRequest {
  */
 export interface FormatRequest {
   force?: boolean;
+  /**
+   * The disk's, from the state's disks.
+   */
+  identity: string;
   /**
    * Up to 11 characters; blank is "NOCS".
    */

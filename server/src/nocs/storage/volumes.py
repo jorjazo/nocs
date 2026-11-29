@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from nocs.state import Json
+from nocs.system.protocol import disk_identity
 
 INTERNAL = "internal"
 """Id of the configured internal destination."""
@@ -109,8 +110,37 @@ class Attached:
     uuid: str | None
     disk: str = ""
     """The disk it is on, ``sda``."""
-    size: int = 0
-    """Bytes of that disk."""
+
+
+@dataclass(frozen=True, slots=True)
+class UsbDisk:
+    """A USB disk, all of which formatting erases."""
+
+    name: str
+    """``sda``."""
+    model: str
+    size: int
+    """Bytes."""
+    identity: str
+    """``nocs.system.protocol.disk_identity``: formatting checks it is still this disk."""
+
+
+def usb_disk(paths: SystemPaths, name: str) -> UsbDisk | None:
+    """A USB disk by name, if it is plugged in (not a partition, nor another bus's)."""
+    node = paths.sys_class_block / name
+    try:
+        resolved = node.resolve(strict=True)
+        number = (node / "dev").read_text().strip()
+    except OSError:
+        return None
+    if "/usb" not in str(resolved) or (resolved / "partition").exists():
+        return None
+    identity = disk_identity(paths.sys_class_block, paths.udev_data, name)
+    if identity is None:
+        return None
+    udev = _udev(paths.udev_data / f"b{number}") or {}
+    model = udev.get("ID_MODEL", "").replace("_", " ").strip()
+    return UsbDisk(name=name, model=model, size=_size(node), identity=identity)
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +361,7 @@ def unmounted_usb(paths: SystemPaths, mounts: list[Mount]) -> list[Attached]:
             not udev.get("ID_FS_TYPE")
             and (not partition or len(siblings) == 1)
             and udev.get("ID_PART_ENTRY_TYPE") not in EXTENDED
+            and _size(disk) > 0  # an empty card reader's slot has no medium
         )
         if usage not in ("filesystem", "crypto") and not blank:
             continue
@@ -344,7 +375,6 @@ def unmounted_usb(paths: SystemPaths, mounts: list[Mount]) -> list[Attached]:
                 fs=udev.get("ID_FS_TYPE", ""),
                 uuid=uuid,
                 disk=disk.name,
-                size=_size(disk),
             )
         )
     return found
