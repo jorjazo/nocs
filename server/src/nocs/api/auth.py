@@ -63,7 +63,7 @@ _OBSERVER_PREFIXES = {
     ("GET", "/api/previews/"),
     ("GET", "/api/sky/"),
     ("GET", "/api/targets/"),
-    ("GET", "/api/visit/"),  # the Visitors view's downloads
+    ("GET", "/api/visit/"),  # the Visitors view's downloads and video
 }
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _SCOPE_KEY = "nocs.identity"

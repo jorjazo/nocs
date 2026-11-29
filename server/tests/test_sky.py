@@ -21,7 +21,7 @@ from owner import pair_owner
 from nocs.api import create_app
 from nocs.api.schemas import SkyMatch, SkyPointing
 from nocs.config import Settings
-from nocs.devices import Location
+from nocs.devices import Coordinates, Location
 from nocs.mount.coords import jnow_to_j2000
 from nocs.sequence.sky import Place, altitude
 from nocs.sites import HorizonPoint, Site, SiteFile, SiteStore
@@ -391,7 +391,13 @@ def test_pointing_at_the_moon(client: TestClient) -> None:
     moon = position(Body.MOON, DIAGUITAS, now)
     at = jnow_to_j2000(moon.jnow.ra, moon.jnow.dec, now)
     response = client.get("/api/sky/pointing", params={"ra": at.ra, "dec": at.dec, "radius": 0.2})
-    assert response.json()["body"] == "moon"
+    body = SkyPointing.model_validate(response.json()).body
+    assert body is not None
+    assert body.name == "moon"
+    assert 1700 < body.diameter < 2100  # about half a degree
+    assert 350_000 < body.distance < 410_000
+    assert body.illuminated is not None
+    assert 0 <= body.illuminated <= 1
     assert (
         client.get("/api/sky/pointing", params={"ra": 1, "dec": 0, "radius": 11}).status_code == 422
     )
@@ -481,3 +487,55 @@ def test_planets_at_many_instants_at_once() -> None:
         alone = planet(sky(DIAGUITAS, [t]), "jupiter")
         assert together.alt[i] == pytest.approx(alone.alt[0], abs=1e-6)
         assert together.az[i] == pytest.approx(alone.az[0], abs=1e-6)
+
+
+def test_pointing_at_a_planet(client: TestClient) -> None:
+    now = datetime.now(UTC)
+    jupiter = position(Body.JUPITER, DIAGUITAS, now)
+    at = jnow_to_j2000(jupiter.jnow.ra, jupiter.jnow.dec, now)
+    response = client.get("/api/sky/pointing", params={"ra": at.ra, "dec": at.dec, "radius": 0.1})
+    body = SkyPointing.model_validate(response.json()).body
+    assert body is not None
+    assert body.name == "jupiter"
+    assert 29 < body.diameter < 51  # arcseconds, from conjunction to opposition
+    assert body.distance > 5e8
+    assert body.illuminated is None
+
+
+def test_a_planet_in_a_wide_fields_corner_is_not_what_it_is_of(client: TestClient) -> None:
+    now = datetime.now(UTC)
+    jupiter = position(Body.JUPITER, DIAGUITAS, now)
+    at = jnow_to_j2000(jupiter.jnow.ra, jupiter.jnow.dec, now)
+    # A catalog object some degrees away, at the centre of a field that reaches Jupiter.
+    catalog = bundled_catalog()
+    centre = next(
+        t for t in catalog.near(at.ra, at.dec, 8) if separation(Coordinates(t.ra, t.dec), at) > 3
+    )
+    radius = separation(Coordinates(centre.ra, centre.dec), at) + 0.5
+    params = {"ra": centre.ra, "dec": centre.dec, "radius": radius}
+    pointing = SkyPointing.model_validate(client.get("/api/sky/pointing", params=params).json())
+    assert pointing.body is None or pointing.body.name in ("sun", "moon")
+    assert pointing.objects
+
+
+def test_pointing_at_the_body_the_mount_follows(client: TestClient) -> None:
+    # A disc centred by its brightness leaves the mount's coordinates off it: its
+    # tracking rate says what it follows.
+    now = datetime.now(UTC)
+    sun = position(Body.SUN, DIAGUITAS, now)
+    at = jnow_to_j2000(sun.jnow.ra, sun.jnow.dec + 1.5, now)
+    where = {"ra": at.ra, "dec": at.dec, "radius": 0.5}
+    away = SkyPointing.model_validate(client.get("/api/sky/pointing", params=where).json())
+    assert away.body is None or away.body.name != "sun"
+    response = client.get("/api/sky/pointing", params={**where, "follows": "sun"})
+    body = SkyPointing.model_validate(response.json()).body
+    assert body is not None
+    assert body.name == "sun"
+    assert 1.4e8 < body.distance < 1.53e8
+    # A solar rate left on after a go to far from the Sun names nothing.
+    far = jnow_to_j2000(
+        sun.jnow.ra, sun.jnow.dec + 30 if sun.jnow.dec < 0 else sun.jnow.dec - 30, now
+    )
+    params = {"ra": far.ra, "dec": far.dec, "radius": 0.5, "follows": "sun"}
+    elsewhere = SkyPointing.model_validate(client.get("/api/sky/pointing", params=params).json())
+    assert elsewhere.body is None or elsewhere.body.name != "sun"

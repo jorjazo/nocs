@@ -14,7 +14,8 @@
   import { formatDec, formatRa } from "../../lib/mount.svelte";
   import { objectName } from "../../lib/targets";
   import { AroundMount } from "../../lib/pointed.svelte";
-  import { frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
+  import { followedBody, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
+  import { bodyName } from "../../lib/visits";
   import type { Almanac, TargetVisibility } from "../../lib/types";
 
   let {
@@ -34,7 +35,7 @@
   const at = $derived<Sky | null>(mount ? { ra: mount.ra_j2000, dec: mount.dec_j2000 } : null);
 
   const watch = new AroundMount();
-  $effect(() => watch.look(at, radius, now, !!mount?.slewing));
+  $effect(() => watch.look(at, radius, now, !!mount?.slewing, followedBody(mount)));
   const around = $derived(watch.around);
 
   const pointed = $derived(at ? pointedAt(at, radius, planned, around) : null);
@@ -43,7 +44,7 @@
       case "planned":
         return plannedName(pointed.target, locale);
       case "body":
-        return pointed.body === "sun" ? t.tonight.pointing.sun : t.tonight.pointing.moon;
+        return bodyName(pointed.body.name, t);
       case "catalog":
         return objectName(pointed.object, locale);
       default:
@@ -52,9 +53,13 @@
   });
 
   // The altitude through the night: the Sun's and the Moon's come with the almanac;
-  // anything else is asked for once per object (or per tenth of a degree of sky).
+  // anything else is asked for once per object (or per tenth of a degree of sky: a
+  // planet's place tonight).
+  const almanacBody = $derived(
+    pointed?.kind === "body" && (pointed.body.name === "sun" || pointed.body.name === "moon") ? pointed.body.name : null,
+  );
   const visibilityKey = $derived.by(() => {
-    if (!pointed || !at || pointed.kind === "body") return null;
+    if (!pointed || !at || almanacBody) return null;
     if (pointed.kind === "planned") return `${pointed.target.ra},${pointed.target.dec}`;
     if (pointed.kind === "catalog") return pointed.object.id;
     return `${at.ra.toFixed(2)},${at.dec.toFixed(1)}`;
@@ -77,8 +82,8 @@
   });
   const curve = $derived.by(() => {
     if (!almanac) return null;
-    if (pointed?.kind === "body") {
-      const altitude = pointed.body === "moon" ? almanac.moon.altitude : almanac.sun_altitude;
+    if (almanacBody) {
+      const altitude = almanacBody === "moon" ? almanac.moon.altitude : almanac.sun_altitude;
       return { altitude, horizon: almanac.times.map(() => 0) };
     }
     return seen ? { altitude: seen.altitude, horizon: seen.horizon } : null;
@@ -142,7 +147,7 @@
         sunAltitude={almanac.sun_altitude}
         altitude={curve.altitude}
         horizon={curve.horizon}
-        moon={pointed?.kind === "body" ? null : almanac.moon.altitude}
+        moon={almanacBody ? null : almanac.moon.altitude}
         minAltitude={MIN_ALTITUDE}
         {now} />
       <p class="caption muted">{t.tonight.pointing.legend}</p>

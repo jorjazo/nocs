@@ -14,6 +14,7 @@ from nocs.api.auth import identity
 from nocs.api.schemas import (
     Almanac,
     MoonNight,
+    PointedBody,
     SkyMatch,
     SkyPointing,
     SkyVisibility,
@@ -36,13 +37,17 @@ from nocs.sky import (
     visibility,
 )
 from nocs.sky.bodies import Body, position, separation
-from nocs.sky.ephemeris import sky
+from nocs.sky.ephemeris import illumination, sky
 from nocs.targets import bundled_catalog, loaded_catalog
 from nocs.targets.catalog import separation as catalog_separation
 from nocs.targets.text import fold
 
 MAX_TARGETS = 50
 MAX_POINTED = 5
+FOLLOWED_REACH = 5.0
+"""Degrees beyond the frame a body the mount follows at its rate may be: the finder
+centres a disc by its brightness without a sync, leaving the coordinates a degree or
+two off; a rate set by hand and left after a go to elsewhere names nothing."""
 SEARCHED = 200
 """Catalog matches looked at for the ones above the horizon."""
 
@@ -119,20 +124,36 @@ def sky_router(
         ra: Annotated[float, Query(ge=0, lt=24, description="J2000, hours.")],
         dec: Annotated[float, Query(ge=-90, le=90, description="J2000, degrees.")],
         radius: Annotated[float, Query(gt=0, le=10, description="Degrees.")],
+        follows: Annotated[
+            Literal["sun", "moon"] | None,
+            Query(
+                description="The body the mount tracks at its rate (solar, lunar): in the "
+                "frame when within some degrees of it, which a disc centred by its "
+                "brightness leaves the coordinates off."
+            ),
+        ] = None,
     ) -> SkyPointing:
-        """What a frame around a point shows: the Sun or the Moon, and catalog objects (the
-        Tonight screen's "Pointing" card: what the mount points at)."""
+        """What a frame around a point shows: the Sun, the Moon or a planet, and catalog
+        objects (Tonight's "Pointing" card and the Visitors view: what the mount points
+        at)."""
         where, now = site(), clock().now()
 
         def find() -> SkyPointing:
             catalog = loaded_catalog() or bundled_catalog()
             near = catalog.near(ra, dec, radius)
             near.sort(key=lambda t: catalog_separation(ra, dec, t.ra, t.dec))
-            body = None if where is None else _body_at(where, now, ra, dec, radius)
-            return SkyPointing(
-                body=None if body is None else body.value,
-                objects=[catalog_object(t) for t in near[:MAX_POINTED]],
-            )
+            followed = None if follows is None else Body(follows)
+            found = None if where is None else _body_at(where, now, ra, dec, radius, followed)
+            body = None
+            if found is not None:
+                body, away = found
+                # A planet in a corner of a wide field is not what it is of: the
+                # catalog object nearer the centre is.
+                if body.name not in ("sun", "moon") and near:
+                    nearest = near[0]
+                    if catalog_separation(ra, dec, nearest.ra, nearest.dec) < away:
+                        body = None
+            return SkyPointing(body=body, objects=[catalog_object(t) for t in near[:MAX_POINTED]])
 
         return await anyio.to_thread.run_sync(find)
 
@@ -305,14 +326,29 @@ def _search_up(query: str, limit: int, site: Location, now: datetime) -> list[Sk
 
 
 def _body_at(
-    where: Site, now: datetime, ra: float, dec: float, radius: float
-) -> Literal[Body.SUN, Body.MOON] | None:
-    """The Sun or the Moon when its disc reaches within ``radius`` of a J2000 point."""
+    where: Site, now: datetime, ra: float, dec: float, radius: float, follows: Body | None
+) -> tuple[PointedBody, float] | None:
+    """The first body whose disc reaches within ``radius`` of a J2000 point (the Sun,
+    the Moon, then the planets), or ``follows`` within ``FOLLOWED_REACH`` more, with its
+    distance from the point (degrees)."""
     location = Location(where.latitude, where.longitude, where.elevation)
     point = Coordinates(ra, dec)
-    for body in (Body.SUN, Body.MOON):
+    for body in (follows,) if follows is not None else tuple(Body):
         seen = position(body, location, now)
         j2000 = jnow_to_j2000(seen.jnow.ra, seen.jnow.dec, now)
-        if separation(j2000, point) <= radius + seen.semidiameter:
-            return body
+        away = separation(j2000, point)
+        reach = radius + seen.semidiameter + (FOLLOWED_REACH if follows is not None else 0)
+        if away > reach:
+            continue
+        lit = None
+        if body is Body.MOON:
+            chart = sky(location, [now.timestamp()])
+            lit = round(float(illumination(chart.sun.geocentric, chart.moon.geocentric)[0][0]), 3)
+        facts = PointedBody(
+            name=body.value,
+            diameter=round(seen.semidiameter * 7200, 1),
+            distance=round(seen.distance),
+            illuminated=lit,
+        )
+        return facts, away
     return None

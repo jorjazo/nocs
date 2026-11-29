@@ -31,7 +31,9 @@ import logging
 import os
 import re
 import struct
+import time
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -67,6 +69,8 @@ exposure, up to as much again)."""
 PREVIEW_BYTES = 8_000_000
 """Bytes of raw frames a second the preview takes at most (each BLOB costs the Pi's CPU)."""
 PREVIEW_FPS = (1.0, 10.0)
+FRAMES_TIMED = 64
+"""Previews whose time is kept, to pace those who ask for a slower stream."""
 STATS_PERIOD = 0.5
 """Seconds between updates of the frame's numbers and of a recording's progress."""
 CROP_WAIT = 5.0
@@ -213,6 +217,8 @@ class VideoService:
         self._arrived = asyncio.Event()
         self._jpeg: bytes | None = None
         self._seq = 0
+        self._came: deque[tuple[int, float]] = deque(maxlen=FRAMES_TIMED)
+        """When the latest previews were made (their number, monotonic seconds)."""
         self._new_frame = asyncio.Event()
         self._rendered: Rendered | None = None
         self._frame_time: datetime | None = None
@@ -402,10 +408,22 @@ class VideoService:
             return
         await self._camera().stop_recording()
 
-    async def next_frame(self, after: int) -> tuple[int, bytes] | None:
+    async def next_frame(self, after: int, pace: float = 0.0) -> tuple[int, bytes] | None:
         """The newest preview once there is one newer than ``after``; waits for it
-        (cancel the wait to give up)."""
-        while self._seq <= after or self._jpeg is None:
+        (cancel the wait to give up). With ``pace``, not sooner than that many seconds
+        after preview ``after`` was made: a slower stream for whoever asks so (visitors),
+        from the same previews."""
+        came = next((at for seq, at in self._came if seq == after), None)
+        due = came + pace if pace > 0 and came is not None else None
+        if due is not None and (wait := due - time.monotonic()) > 0:
+            await anyio.sleep(wait)
+        # A preview made before it is due would start the next wait early: one made
+        # since then, even if that takes up to a frame longer.
+        while (
+            self._seq <= after
+            or self._jpeg is None
+            or (due is not None and self._came[-1][1] < due)
+        ):
             await self._new_frame.wait()
         return self._seq, self._jpeg
 
@@ -578,12 +596,17 @@ class VideoService:
                     log.warning("video frames cannot be shown: %s", e)
                 continue
             failures = 0
-            self._rendered = rendered
-            self._frame_time = self._now()
-            self._jpeg = rendered.jpeg
-            self._seq += 1
-            event, self._new_frame = self._new_frame, asyncio.Event()
-            event.set()
+            self._show(rendered)
+
+    def _show(self, rendered: Rendered) -> None:
+        """A new preview: to those waiting for one."""
+        self._rendered = rendered
+        self._frame_time = self._now()
+        self._jpeg = rendered.jpeg
+        self._seq += 1
+        self._came.append((self._seq, time.monotonic()))
+        event, self._new_frame = self._new_frame, asyncio.Event()
+        event.set()
 
     async def _stats(self) -> None:
         """Publish the frame rate; raises when the camera goes or stops streaming."""

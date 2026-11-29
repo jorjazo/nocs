@@ -1,6 +1,6 @@
 # Starlette's TestClient is typed against `httpx2`; see test_api.py.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
-"""The Visitors view's downloads: what a visitor gets, and in which words."""
+"""The Visitors view's downloads and video: what a visitor gets, and in which words."""
 
 import errno
 from collections.abc import Callable
@@ -25,10 +25,28 @@ class Pictures:
         return self.answer()
 
 
-def client(answer: Callable[[], Picture]) -> TestClient:
+class Video:
+    """The video service's previews: ``frames`` by number."""
+
+    def __init__(self, frames: dict[int, bytes]) -> None:
+        self.frames = frames
+        self.paces: list[float] = []
+
+    async def next_frame(self, after: int, pace: float = 0.0) -> tuple[int, bytes] | None:
+        self.paces.append(pace)
+        newer = [seq for seq in self.frames if seq > after]
+        return (max(newer), self.frames[max(newer)]) if newer else None
+
+
+def client(
+    answer: Callable[[], Picture] = lambda: Picture(Path("x"), "x"), video: Video | None = None
+) -> TestClient:
     app = FastAPI()
     pictures = Pictures(answer)
-    app.include_router(visit_router(lambda: pictures))  # pyright: ignore[reportArgumentType]
+    frames = video or Video({})
+    app.include_router(
+        visit_router(lambda: pictures, lambda: frames)  # pyright: ignore[reportArgumentType]
+    )
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -68,3 +86,13 @@ def test_what_went_wrong_says_no_path(error: Exception, code: int, detail: str) 
     response = client(raises(error)).get("/api/visit/frame.jpg")
     assert response.status_code == code
     assert response.json()["detail"] == detail
+
+
+def test_visitors_get_the_video_at_their_pace() -> None:
+    video = Video({7: b"seven", 8: b"eight"})
+    response = client(video=video).get("/api/visit/video", params={"after": 7})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["x-frame"] == "8"
+    assert response.content == b"eight"
+    assert video.paces == [pytest.approx(1 / 3)]

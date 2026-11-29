@@ -687,9 +687,16 @@ export function getTonight(): Promise<Almanac> {
   return request("GET", "/api/sky/tonight");
 }
 
-// What a frame around a J2000 point shows: the Sun or the Moon, catalog objects.
-export function getSkyPointing(ra: number, dec: number, radius: number): Promise<SkyPointing> {
+// What a frame around a J2000 point shows: the Sun, the Moon or a planet, catalog
+// objects. `follows`: the body the mount tracks at its rate, there whatever the point.
+export function getSkyPointing(
+  ra: number,
+  dec: number,
+  radius: number,
+  follows: "sun" | "moon" | null = null,
+): Promise<SkyPointing> {
   const params = new URLSearchParams({ ra: String(ra), dec: String(dec), radius: String(radius) });
+  if (follows) params.set("follows", follows);
   return request("GET", `/api/sky/pointing?${params}`);
 }
 
@@ -867,10 +874,11 @@ export function recordingUrl(id: string): string {
 export async function nextVideoFrame(
   after: number,
   signal: AbortSignal,
+  path = "/api/video/frame",
 ): Promise<{ seq: number; image: Blob } | null> {
   let response: Response;
   try {
-    response = await fetch(`/api/video/frame?after=${after}`, { signal, cache: "no-store" });
+    response = await fetch(`${path}?after=${after}`, { signal, cache: "no-store" });
   } catch (e) {
     if (signal.aborted) return null;
     throw new ApiError(0, e instanceof Error ? e.message : String(e));

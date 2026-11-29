@@ -554,9 +554,12 @@ Tonight and Plan:
   night, Pointing, Weather, Actuators, Location and time (the owner's only), Host.
 - Pointing: the mount's altitude and azimuth and J2000 coordinates, what is there
   (one of tonight's objects, the plan's targets, the first in priority, when it is in
-  the main camera's frame, else the Sun or the Moon,
-  else the nearest catalog object, else nothing), its altitude through the night,
-  and the guiding RMS (total, RA and Dec). Parked and no mount say so.
+  the main camera's frame, else the Sun, the Moon or a planet, else the nearest
+  catalog object, else nothing; a planet in a wide field gives way to a catalog object
+  nearer the centre), its altitude through the night, and the guiding RMS (total, RA
+  and Dec). Parked and no mount say so. A mount tracking at the solar or lunar rate
+  within 5° of the Sun or the Moon is on it: the finder centres a disc by its
+  brightness without a sync, leaving the coordinates a degree or two off.
 - Actuators, read only: the camera's cooler (sensor against target, power, ramp; a
   chip when it stays more than 1 °C off once the ramp had time), dew heaters (fixed
   or automatic), 12 V outputs, the input (a chip under 12.0 V, red under 11.5 V).
@@ -705,19 +708,29 @@ Visitors:
 - Explore's base, without the tools over the image: the image fills the screen (a
   tap enlarges it), with the stack or the last capture, each visitor's choice (kept in
   the browser, as Explore's); before the first image, "Waiting for the first image".
+- While Video holds the camera, the image is its stream instead, linear as the owner
+  sees it, at three frames a second at most for each visitor (`/api/visit/video`:
+  the box's own Wi-Fi carries the owner's controls too). Chips over the image say
+  Live, Recording, the telescope moving; once the video stops its last image stays,
+  "Video stopped", until a newer capture comes. No stack or capture choice meanwhile.
 - The panel: what the image is of, as Tonight's Pointing names it (one of tonight's
-  objects, the Sun or the Moon, else the nearest catalog object) with what it is
-  (type, constellation, magnitude, size); how it was taken (the stack: frames, total
-  time, each exposure, gain, filter; the capture: exposure, gain, filter, when); the
-  temperature and humidity outside (the sensor's, else the forecast's hour, said
-  so); night mode, off until the visitor turns it on.
+  objects, the Sun, the Moon or a planet, else the nearest catalog object) with what
+  it is (type, constellation, magnitude, size; for the Sun, the Moon and the planets
+  their apparent size, distance, how long their light takes, and the Moon's lit
+  share); under the Sun, a warning never to look at it without protection; how it
+  was taken (the stack: frames, total time, each exposure, gain, filter; the capture:
+  exposure, gain, filter, when; the video: each frame in ms, gain, size, frames a
+  second, filter); the temperature and humidity outside (the sensor's, else the
+  forecast's hour, said so); night mode, off until the visitor turns it on.
 - The dock: Download the stack, or this capture: a full-size JPEG
   (`/api/visit/stack.jpg`, `/api/visit/frame.jpg`), stretched as on screen, rendered
   once per image (or stack and look) however many download it. The button says
   "Making the picture…" meanwhile (a few seconds for 26 MP), and why it could not be
   (not ready yet, watching turned off, the box out of reach), without paths. A
   frame replaced as it is asked for gives the newer one. No FITS, and no share button
-  (sharing waits for HTTPS on the box): the gallery shares it.
+  (sharing waits for HTTPS on the box): the gallery shares it. In video, "Save this
+  image" keeps the image on screen as the page has it (no request to the box), named
+  `NOCS_<object>_<UTC time>.jpg`.
 
 Session report (stage 5.15):
 

@@ -52,6 +52,8 @@ class BodyPosition:
     az: float
     semidiameter: float
     """Degrees."""
+    distance: float
+    """Km from the site."""
 
 
 def position(body: Body, site: Location, when: datetime) -> BodyPosition:
@@ -70,6 +72,7 @@ def position(body: Body, site: Location, when: datetime) -> BodyPosition:
         alt,
         az,
         float(seen.semidiameter[0]),
+        float(seen.distance[0]),
     )
 
 
