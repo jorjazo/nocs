@@ -119,7 +119,7 @@
       if (!ssid.trim()) return t.boxSetup.ssidMissing;
       if (!openNetwork) return passwordProblem(wifiPassword);
     }
-    if (step === "name" && hostName(nameShown) === null) return t.system.nameInvalid;
+    if (step === "name" && hostName(nameShown) === null) return t.network.nameInvalid;
     if (step === "site") {
       const problem = siteProblem(siteChoice);
       if (problem === "name") return t.sites.needName;

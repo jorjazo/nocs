@@ -20,7 +20,7 @@ ones, or put the devices that do not need USB 3 on the USB 2 ports.
 - On another network, some phones do not resolve `.local` names. Find the box's
   address in your router, or plug in a network cable and try again.
 - With two boxes on one network, the second one may answer as `nocs-2.local`. Give
-  each its own name (Rig → The box → Status → Rename).
+  each its own name (Rig → The box → Network → Rename…).
 
 **The box drops off the home Wi-Fi for a minute.** The box noticed that its Wi-Fi had
 stopped passing traffic while still connected, and joined the network again. Once in a

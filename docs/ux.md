@@ -812,9 +812,9 @@ Appliance (phase 6):
   home network, and open `http://<name>.local`, pairing again after a new name) are
   on screen; they stay there after applying. A later step is one more entry in
   `lib/boxsetup.ts` and its own section of the screen.
-- Rig gains "Status" (health, name, restart, shut down, diagnostics) and "Network"
-  (where the box is, known networks, the mode; joining one and the access point open
-  as sheets), in the box's group; INDI and PHD2 restarts sit under Devices, with their
+- Rig gains "Status" (health, restart, shut down, diagnostics) and "Network"
+  (the box's name, where the box is, known networks, the mode; renaming the box,
+  joining a network and the access point open as sheets), in the box's group; INDI and PHD2 restarts sit under Devices, with their
   services' rows, and USB drives with Eject under Storage.
 - Updates, a section of the box's group where nocs-system installs them (ADR 0025), are for a
   decision, not a dump of apt (rc2's field notes): NOCS first (installed version,
