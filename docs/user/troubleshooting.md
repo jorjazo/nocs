@@ -47,6 +47,15 @@ one Rig → Tailscale shows, or its `100.x` address), not `nocs.local`, from a d
 signed in to the same Tailscale account that put the box on the tailnet. A tagged
 box (Tailscale's ACL tags) has no owner: pair with the passphrase.
 
+**HTTPS does not turn on.** The message says what Tailscale answered. The first
+certificate needs the internet and takes up to two minutes; Let's Encrypt also limits
+how many a name gets in a week. After renaming the box, turn HTTPS on again: the
+certificate is for its name.
+
+**There is no Share button, or "From this device".** Browsers allow them only over
+HTTPS: turn it on in Rig → Tailscale and open the box by the `https://` address. Some
+browsers cannot share pictures at all.
+
 **I forgot the box's Wi-Fi password.** Reach the box another way (your home Wi-Fi, if
 it knows it, or a network cable) and set a new one on Rig → Network → Access point.
 Otherwise, write the image again.

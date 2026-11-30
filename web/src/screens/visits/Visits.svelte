@@ -19,6 +19,7 @@
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
   import { AroundMount } from "../../lib/pointed.svelte";
+  import { ImageShare } from "../../lib/share.svelte";
   import { stackView, type StackView } from "../../lib/stackview.svelte";
   import { objectName, objectSummary } from "../../lib/targets";
   import { followedBody, forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
@@ -188,6 +189,9 @@
   // Fetched here (not a plain link) so that the visitor sees it being made, and why it
   // could not be: a 26 MP picture takes the box a few seconds.
   let downloading = $state(false);
+  // The same picture for the phone's share sheet, where the browser has one (HTTPS).
+  const sharing = new ImageShare();
+  $effect(() => () => sharing.forget());
   let failed = $state("");
 
   // A video image is the one on screen, which the page has: nothing to ask the box.
@@ -200,33 +204,48 @@
     link.remove();
   }
 
-  async function download(): Promise<void> {
-    if (kind === "video") {
-      // A URL of its own: the viewer's goes as soon as the next image comes.
-      if (!frames.blob) return;
-      const url = URL.createObjectURL(frames.blob);
-      save(url, videoFileName(object?.name ?? null, new Date()));
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      return;
-    }
-    downloading = true;
+  // The picture on screen as a file; null once `failed` says why there is none.
+  async function picture(): Promise<File | null> {
+    const type = "image/jpeg";
     failed = "";
+    if (kind === "video") {
+      return frames.blob && new File([frames.blob], videoFileName(object?.name ?? null, new Date()), { type });
+    }
     const asked = kind;
     try {
       const response = await fetch(`/api/visit/${asked}.jpg`, { credentials: "same-origin" });
       if (!response.ok) {
         failed = response.status === 404 ? v.notReady : response.status === 401 ? v.closed : v.failed;
-        return;
+        return null;
       }
       const blob = await response.blob();
       const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1];
-      const url = URL.createObjectURL(blob);
-      save(url, named ?? `NOCS_${asked}.jpg`);
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      return new File([blob], named ?? `NOCS_${asked}.jpg`, { type });
     } catch {
       failed = v.unreachable;
+      return null;
+    }
+  }
+
+  async function download(): Promise<void> {
+    downloading = true;
+    try {
+      const file = await picture();
+      if (!file) return;
+      // A URL of its own: the viewer's goes as soon as the next image comes.
+      const url = URL.createObjectURL(file);
+      save(url, file.name);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } finally {
       downloading = false;
+    }
+  }
+
+  async function share(): Promise<void> {
+    try {
+      await sharing.share(picture);
+    } catch {
+      failed = t.sharing.failed;
     }
   }
 
@@ -348,6 +367,12 @@
         <Icon name="download" size={20} />
         {downloading ? v.making : showVideo ? v.downloadVideo : showStack ? v.downloadStack : v.downloadFrame}
       </Button>
+      {#if sharing.supported}
+        <Button wide busy={sharing.state === "getting"} onclick={() => void share()}>
+          <Icon name="share" size={20} />
+          {sharing.state === "getting" ? v.making : sharing.state === "ready" ? t.sharing.ready : t.sharing.share}
+        </Button>
+      {/if}
       <p class="caption muted">{showVideo ? v.downloadVideoHint : v.downloadHint}</p>
     {/if}
   {/snippet}

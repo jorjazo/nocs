@@ -488,6 +488,10 @@ async def tailscale_logout(context: Context, args: Message) -> Message:
     return await _tailscale(context).logout(args)
 
 
+async def tailscale_https(context: Context, args: Message) -> Message:
+    return await _tailscale(context).https(args)
+
+
 OPERATIONS: dict[str, Operation] = {
     "power.reboot": reboot,
     "power.poweroff": power_off,
@@ -512,4 +516,5 @@ OPERATIONS: dict[str, Operation] = {
     "share.refresh": share_refresh,
     "tailscale.login": tailscale_login,
     "tailscale.logout": tailscale_logout,
+    "tailscale.https": tailscale_https,
 }

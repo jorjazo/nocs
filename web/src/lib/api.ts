@@ -69,6 +69,7 @@ import type {
   SessionReport,
   SessionSummary,
   ShareRequest,
+  TailscaleHttpsRequest,
   TailscaleLogin,
   TailscalePairRequest,
   ShutdownRequest,
@@ -315,6 +316,11 @@ export function tailscaleLogin(): Promise<TailscaleLogin> {
 
 export function tailscaleLogout(): Promise<void> {
   return request("POST", "/api/system/tailscale/logout");
+}
+
+// HTTPS on the tailnet: switching it on waits for a certificate, up to two minutes.
+export function setTailscaleHttps(on: boolean): Promise<void> {
+  return request("PUT", "/api/system/tailscale/https", { on } satisfies TailscaleHttpsRequest);
 }
 
 // Updates from apt (ADR 0025): accepted at once (202). Installing restarts nocsd at

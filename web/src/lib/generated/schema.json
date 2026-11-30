@@ -13234,6 +13234,43 @@
       "title": "SystemState",
       "type": "object"
     },
+    "TailscaleHttps": {
+      "additionalProperties": false,
+      "description": "HTTPS on the tailnet (``tailscale serve``), with a certificate for the box's name.",
+      "properties": {
+        "available": {
+          "description": "The tailnet gives certificates: an admin switches that on in Tailscale's admin console.",
+          "type": "boolean"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "target": {
+          "description": "What tailscale serve passes requests to; on a PC, the owner runs it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "on",
+        "available",
+        "target"
+      ],
+      "title": "TailscaleHttps",
+      "type": "object"
+    },
+    "TailscaleHttpsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "title": "TailscaleHttpsRequest",
+      "type": "object"
+    },
     "TailscaleLogin": {
       "description": "Joining a tailnet: the link is a secret (whoever opens it first gets the box), so\nonly the owner who asks gets it, never the state.",
       "properties": {
@@ -13292,6 +13329,17 @@
       "additionalProperties": false,
       "description": "The box on a tailnet, as Tailscale says; the owner's devices on it may pair\nwithout the passphrase.",
       "properties": {
+        "https": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TailscaleHttps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None off the tailnet, without MagicDNS or where nocsd does not listen for it."
+        },
         "ips": {
           "description": "The box's addresses on the tailnet.",
           "items": {
@@ -13353,7 +13401,8 @@
         "name",
         "tailnet",
         "user",
-        "ips"
+        "ips",
+        "https"
       ],
       "title": "TailscaleState",
       "type": "object"

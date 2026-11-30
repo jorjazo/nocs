@@ -7,6 +7,10 @@ so they are nocs-system operations (group ``tailscale``), on the appliance.
 
 The box joins with ``--accept-dns=false``: it needs no tailnet names itself, and a
 tailnet that overrides DNS would leave it resolving nothing at a site with no internet.
+
+HTTPS is ``tailscale serve``: tailscaled answers on the tailnet's port 443 with a
+certificate for the box's MagicDNS name, which it gets and renews from Let's Encrypt, and
+passes the requests to nocsd's Unix socket. Switching it on and off is an operation too.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import ipaddress
 import json
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, cast
 
 import anyio
@@ -31,6 +36,13 @@ LOGIN_TIMEOUT = 600
 """Seconds ``tailscale login`` waits for the owner to sign in, in the background."""
 LINK_WAIT = 20.0
 """Seconds the login operation waits for the sign-in link (from Tailscale's servers)."""
+CERT_TIMEOUT = 120.0
+"""Seconds the first certificate may take: Let's Encrypt checks the name over DNS."""
+SERVE_TIMEOUT = 20.0
+"""Seconds ``tailscale serve`` gets: it waits for a person when the tailnet refuses it."""
+HTTPS_SOCKET = Path("/run/nocsd/https.sock")
+"""nocsd's socket for HTTPS (``NOCS_TAILSCALE_SOCKET`` in its unit). nocs-system serves
+this path only, never one it is told: tailscaled reaches any socket of the box as root."""
 
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
@@ -62,6 +74,14 @@ class Status:
     """The user who owns the box's node; ``None`` for a tagged node, which has none."""
     login: str | None = None
     """That user's login name, e.g. ``someone@github``."""
+    cert_domains: tuple[str, ...] = ()
+    """The names the tailnet lets the box have certificates for: none until an admin
+    switches HTTPS certificates on."""
+
+    @property
+    def certifiable(self) -> bool:
+        """Whether the box may have a certificate for its name."""
+        return self.name is not None and self.name in self.cert_domains
 
     def names_box(self, host: str | None) -> bool:
         """Whether ``host`` (a request's, without its port) is the box's MagicDNS name or
@@ -121,6 +141,13 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _texts(value: object) -> tuple[str, ...]:
+    """The strings of a JSON array; none if it is something else."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(v for v in cast(list[object], value) if isinstance(v, str))
+
+
 def _id(value: object) -> int | None:
     """A user ID: Tailscale's are positive integers."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value else None
@@ -140,18 +167,24 @@ def parse_status(data: object) -> Status | None:
     user_id = None if _field(me, "Tags") else _id(_field(me, "UserID"))
     profile = _field(_field(data, "User"), str(user_id)) if user_id is not None else None
     dns = _text(_field(me, "DNSName"))
-    ips = _field(me, "TailscaleIPs")
     return Status(
         state,
         auth_url=url,
         name=dns.rstrip(".") or None if dns is not None else None,
-        ips=tuple(ip for ip in cast(list[object], ips) if isinstance(ip, str))
-        if isinstance(ips, list)
-        else (),
+        ips=_texts(_field(me, "TailscaleIPs")),
         tailnet=_text(_field(_field(data, "CurrentTailnet"), "Name")),
         user_id=user_id,
         login=_text(_field(profile, "LoginName")),
+        cert_domains=_texts(_field(data, "CertDomains")),
     )
+
+
+def parse_serve(data: object, name: str, target: str) -> bool:
+    """Whether ``tailscale serve status --json`` says that tailscaled answers HTTPS on
+    port 443 for ``name`` and passes it to ``target``."""
+    port = _field(_field(data, "TCP"), "443")
+    handlers = _field(_field(_field(data, "Web"), f"{name}:443"), "Handlers")
+    return _field(port, "HTTPS") is True and _field(_field(handlers, "/"), "Proxy") == target
 
 
 def parse_whois(data: object) -> Peer | None:
@@ -190,6 +223,11 @@ async def status(cli: str = CLI) -> Status | None:
     return parse_status(await _json("status", "--json", "--peers=false", cli=cli))
 
 
+async def serves(name: str, target: str, cli: str = CLI) -> bool:
+    """Whether tailscaled answers HTTPS for ``name`` and passes it to ``target``."""
+    return parse_serve(await _json("serve", "status", "--json", cli=cli), name, target)
+
+
 async def whois(address: str, cli: str = CLI) -> Peer | None:
     """Who the node at ``address`` is; ``None`` if it is not on the box's tailnet."""
     if not is_tailnet_address(address):
@@ -197,16 +235,21 @@ async def whois(address: str, cli: str = CLI) -> Peer | None:
     return parse_whois(await _json("whois", "--json", address, cli=cli))
 
 
+_HTTPS_TARGET = f"unix:{HTTPS_SOCKET}"
+
+
 class Tailscale:
     """nocs-system's side: join a tailnet (``tailscale.login``) and leave it
-    (``tailscale.logout``). ``tailscale login`` runs in the background until the owner
-    signs in with the link it gets, or gives up after ``LOGIN_TIMEOUT``."""
+    (``tailscale.logout``), and switch HTTPS there on or off (``tailscale.https``).
+    ``tailscale login`` runs in the background until the owner signs in with the link it
+    gets, or gives up after ``LOGIN_TIMEOUT``."""
 
     def __init__(self, cli: str = CLI, link_wait: float = LINK_WAIT) -> None:
         self._cli = cli
         self._link_wait = link_wait
         self._tasks: anyio.abc.TaskGroup | None = None
         self._login: anyio.CancelScope | None = None
+        self._https = anyio.Lock()
 
     async def run(self) -> None:
         async with anyio.create_task_group() as tasks:
@@ -254,6 +297,52 @@ class Tailscale:
             raise HelperError("failed", f"tailscale logout: {detail or result.returncode}")
         log.info("left the tailnet")
         return {}
+
+    async def https(self, args: Message) -> Message:
+        """Answer HTTPS on the tailnet with a certificate for the box's name, or stop."""
+        on = args.get("on")
+        if not isinstance(on, bool) or set(args) != {"on"}:
+            raise HelperError("invalid", "the arguments are {on: <boolean>}")
+        async with self._https:
+            current = await status(self._cli)
+            if current is None or current.state != "running" or current.name is None:
+                raise HelperError("failed", "the box is not on a tailnet with MagicDNS")
+            if on:
+                await self._https_on(current)
+            elif await serves(current.name, _HTTPS_TARGET, self._cli):
+                await self._tool("serve", "--yes", "--https=443", "off")
+                log.info("HTTPS is off")
+        return {}
+
+    async def _https_on(self, box: Status) -> None:
+        name = box.name
+        if name is None or not box.certifiable:
+            raise HelperError(
+                "failed", "HTTPS certificates are off in the tailnet: see Tailscale's admin console"
+            )
+        # The certificate first, so that HTTPS is on only once it works (and the box's
+        # plain HTTP may lead there). It is kept, and renewed, by tailscaled; here it is
+        # only asked for: "-" because the tool would replace any file it is given.
+        await self._tool(
+            "cert", "--cert-file=-", "--key-file=-", name, timeout=CERT_TIMEOUT, quiet=True
+        )
+        await self._tool("serve", "--bg", "--yes", "--https=443", _HTTPS_TARGET)
+        log.info("HTTPS is on for %s", name)
+
+    async def _tool(self, *args: str, timeout: float = SERVE_TIMEOUT, quiet: bool = False) -> None:
+        """Run ``tailscale`` with ``args``; ``HelperError("failed")`` with what it says
+        (its standard error only if ``quiet``: the other one holds a private key)."""
+        with anyio.move_on_after(timeout):
+            try:
+                result = await anyio.run_process([self._cli, *args], check=False)
+            except FileNotFoundError as e:
+                raise HelperError("failed", "Tailscale is not installed") from e
+            if result.returncode == 0:
+                return
+            said = result.stderr if quiet else result.stderr + result.stdout
+            detail = said.decode(errors="replace").strip()
+            raise HelperError("failed", f"tailscale {args[0]}: {detail or result.returncode}")
+        raise HelperError("failed", f"tailscale {args[0]} did not end in {timeout:.0f} s")
 
     async def _sign_in(self, *, task_status: anyio.abc.TaskStatus[None]) -> None:
         argv = [self._cli, "login", "--accept-dns=false", f"--timeout={LOGIN_TIMEOUT}s"]

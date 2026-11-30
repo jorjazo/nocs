@@ -19,6 +19,7 @@ from nocs.api.schemas import (
     NetworkSetupRequest,
     ShareRequest,
     ShutdownRequest,
+    TailscaleHttpsRequest,
     TailscaleLogin,
     WifiNetwork,
 )
@@ -150,6 +151,14 @@ def system_router(system: Callable[[], SystemService], tailscale: TailscaleServi
         """Take the box off its tailnet."""
         with _system_errors():
             await tailscale.logout()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @router.put("/tailscale/https", status_code=status.HTTP_204_NO_CONTENT)
+    async def tailscale_https(request: TailscaleHttpsRequest) -> Response:  # pyright: ignore[reportUnusedFunction]
+        """Answer HTTPS on the tailnet, or stop. The first time waits for a certificate
+        (up to two minutes), and publishes the box's name in the public certificate logs."""
+        with _system_errors():
+            await tailscale.set_https(request.on)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @router.get("/diagnostics")

@@ -11,6 +11,7 @@
   import ScreenHeader from "../components/ScreenHeader.svelte";
   import Section from "../components/Section.svelte";
   import SegmentedControl from "../components/SegmentedControl.svelte";
+  import Toggle from "../components/Toggle.svelte";
   import { connectProfile, disconnectEquipment, getProfile } from "../lib/api";
   import { auth } from "../lib/auth.svelte";
   import { connectionTone, ROLES, roles } from "../lib/equipment";
@@ -19,6 +20,7 @@
   import { live } from "../lib/live.svelte";
   import { LOCALES, prefs } from "../lib/prefs.svelte";
   import { href, router } from "../lib/router.svelte";
+  import { canKeepAwake } from "../lib/secure";
   import AccessSection from "./rig/AccessSection.svelte";
   import DevicesSection from "./rig/DevicesSection.svelte";
   import NetworkSection from "./rig/NetworkSection.svelte";
@@ -183,6 +185,9 @@
           value={prefs.locale}
           onchange={(value) => prefs.setLocale(value)} />
       </div>
+      {#if canKeepAwake()}
+        <Toggle label={t.prefs.awake} hint={t.prefs.awakeHint} checked={prefs.awake} onchange={(on) => prefs.setAwake(on)} />
+      {/if}
     </Section>
     <a class="advanced" href={href({ screen: "dev" })}>
       <span class="text">

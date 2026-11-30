@@ -3728,6 +3728,10 @@ export interface SystemHealth {
  */
 export interface TailscaleState {
   /**
+   * None off the tailnet, without MagicDNS or where nocsd does not listen for it.
+   */
+  https: TailscaleHttps | null;
+  /**
    * The box's addresses on the tailnet.
    */
   ips: string[];
@@ -3748,6 +3752,23 @@ export interface TailscaleState {
    * The login of the user who owns the box's node: their devices may pair without the passphrase. None for a tagged node.
    */
   user: string | null;
+}
+/**
+ * HTTPS on the tailnet (``tailscale serve``), with a certificate for the box's name.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TailscaleHttps".
+ */
+export interface TailscaleHttps {
+  /**
+   * The tailnet gives certificates: an admin switches that on in Tailscale's admin console.
+   */
+  available: boolean;
+  on: boolean;
+  /**
+   * What tailscale serve passes requests to; on a PC, the owner runs it.
+   */
+  target: string;
 }
 /**
  * Updates of the appliance from apt, installed only when the owner asks (ADR 0025).
@@ -6845,6 +6866,13 @@ export interface StateSnapshot {
     [k: string]: unknown;
   };
   version: number;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TailscaleHttpsRequest".
+ */
+export interface TailscaleHttpsRequest {
+  on: boolean;
 }
 /**
  * Joining a tailnet: the link is a secret (whoever opens it first gets the box), so

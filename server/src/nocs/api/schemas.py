@@ -1165,6 +1165,19 @@ class ShareState(StateModel):
     clients: int = Field(description="Computers connected now.")
 
 
+class TailscaleHttps(StateModel):
+    """HTTPS on the tailnet (``tailscale serve``), with a certificate for the box's name."""
+
+    on: bool
+    available: bool = Field(
+        description="The tailnet gives certificates: an admin switches that on in Tailscale's "
+        "admin console."
+    )
+    target: str = Field(
+        description="What tailscale serve passes requests to; on a PC, the owner runs it."
+    )
+
+
 class TailscaleState(StateModel):
     """The box on a tailnet, as Tailscale says; the owner's devices on it may pair
     without the passphrase."""
@@ -1183,6 +1196,9 @@ class TailscaleState(StateModel):
         "without the passphrase. None for a tagged node."
     )
     ips: list[str] = Field(description="The box's addresses on the tailnet.")
+    https: TailscaleHttps | None = Field(
+        description="None off the tailnet, without MagicDNS or where nocsd does not listen for it."
+    )
 
 
 class GpsState(StateModel):
@@ -2756,6 +2772,12 @@ class TailscaleLogin(WireModel):
     auth_url: str | None = Field(
         description="Where to sign in; None when Tailscale needs none (an admin's approval)."
     )
+
+
+class TailscaleHttpsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool
 
 
 class TailscaleOwner(WireModel):

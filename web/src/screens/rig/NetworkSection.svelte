@@ -9,6 +9,7 @@
   import Button from "../../components/Button.svelte";
   import Chip from "../../components/Chip.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
+  import CopyButton from "../../components/CopyButton.svelte";
   import DeviceRow from "../../components/DeviceRow.svelte";
   import CountrySelect from "../../components/CountrySelect.svelte";
   import Section from "../../components/Section.svelte";
@@ -185,6 +186,7 @@
       <span class="label muted">{t.network.name}</span>
       <div class="line">
         <span class="mono">{hostname}.local</span>
+        <CopyButton text="http://{hostname}.local" />
         {#if canRename}<Button variant="text" onclick={openRename}>{t.network.renameOpen}</Button>{/if}
       </div>
     </div>

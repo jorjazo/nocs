@@ -12,9 +12,11 @@
   import { i18n } from "./lib/i18n";
   import { pageWidth } from "./lib/layout";
   import { live } from "./lib/live.svelte";
+  import { prefs } from "./lib/prefs.svelte";
   import { router } from "./lib/router.svelte";
   import { isWorkView, workingView } from "./lib/sequence";
   import { boxSetup } from "./lib/setup.svelte";
+  import { keepAwake } from "./lib/wakelock";
   import AuthScreen from "./screens/AuthScreen.svelte";
   import BoxSetup from "./screens/BoxSetup.svelte";
   import Dev from "./screens/dev/Dev.svelte";
@@ -90,6 +92,8 @@
     document.addEventListener("visibilitychange", wake);
     return () => document.removeEventListener("visibilitychange", wake);
   });
+
+  $effect(() => (prefs.awake ? keepAwake() : undefined));
 
   const offline = $derived(live.synced && live.status !== "open");
   // On the appliance, setting the access point goes before anything else (ADR 0028);

@@ -2,7 +2,7 @@
   // A site's position (ADR 0038, 0042): latitude, longitude and elevation typed by
   // hand (decimal degrees or degrees, minutes and seconds), pasted (a Google Maps link
   // or a pair of coordinates, `lib/position`), or filled from the connected mount's own
-  // site or a USB GPS's fix, and then edited at will. A source that has nothing to give says why, or is left out
+  // site a USB GPS's fix or where this device is (over HTTPS), and then edited at will. A source that has nothing to give says why, or is left out
   // (`available`, for the box's first run, where neither is usually connected).
   import { untrack } from "svelte";
   import Button from "./Button.svelte";
@@ -13,7 +13,8 @@
   import { i18n } from "../lib/i18n";
   import { live } from "../lib/live.svelte";
   import { parseAngle, readPasted, type LatLon } from "../lib/position";
-  import { gpsSource, mountSource, type Source, type SourceProblem } from "../lib/sites";
+  import { canLocate } from "../lib/secure";
+  import { deviceSource, gpsSource, mountSource, type Source, type SourceProblem } from "../lib/sites";
 
   let {
     latitude = $bindable(),
@@ -60,6 +61,36 @@
     [latitude, longitude] = [position.latitude, position.longitude];
     if (position.elevation !== null) elevation = position.elevation;
     fills += 1;
+  }
+
+  // This device's own position, asked for at each press: it may not be at the rig.
+  type Place = { kind: "none" | "busy" } | { kind: "error"; code: number } | { kind: "found"; coords: GeolocationCoordinates };
+  let place = $state.raw<Place>({ kind: "none" });
+
+  function locate(): void {
+    place = { kind: "busy" };
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        place = { kind: "found", coords };
+        fill(deviceSource(coords, saved, editing));
+      },
+      ({ code }) => (place = { kind: "error", code }),
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
+    );
+  }
+
+  function describePlace(): string {
+    switch (place.kind) {
+      case "none":
+        return t.sites.deviceHint;
+      case "busy":
+        return t.sites.deviceLocating;
+      case "found":
+        return describe(t.sites.device, deviceSource(place.coords, saved, editing));
+      case "error":
+        // GeolocationPositionError: 1 permission denied, 2 unavailable, 3 timeout.
+        return place.code === 1 ? t.sites.deviceDenied : t.sites.deviceFailed;
+    }
   }
 
   // What was pasted, read as it changes; a short link waits for the box to expand it,
@@ -140,7 +171,7 @@
   }
 </script>
 
-{#if shown.length > 0}
+{#if shown.length > 0 || canLocate()}
   <div class="sources">
     {#each shown as { key, label, name, source } (key)}
       <div class="source">
@@ -148,6 +179,12 @@
         <span class="caption muted" id="{id}-{key}">{describe(name, source)}</span>
       </div>
     {/each}
+    {#if canLocate()}
+      <div class="source">
+        <Button busy={place.kind === "busy"} describedby="{id}-device" onclick={locate}>{t.sites.fromDevice}</Button>
+        <span class="caption muted" id="{id}-device" aria-live="polite">{describePlace()}</span>
+      </div>
+    {/if}
   </div>
 {/if}
 <TextField

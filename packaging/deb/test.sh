@@ -58,6 +58,13 @@ done
 [[ $(stat -c %U /var/lib/nocs /var/lib/nocs/config) == $'nocs\nnocs' ]] || fail "/var/lib/nocs is not nocs's"
 id -nG nocs | grep -qw dialout || fail "nocs is not in dialout"
 curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/ | grep -q '<div id="app">' || fail "no web app"
+# nocsd listens for Tailscale's HTTPS where only root (and it) gets in, and believes
+# only what Tailscale says there.
+[[ $(stat -c '%U %a' /run/nocsd) == 'nocs 700' ]] || fail "/run/nocsd is not only nocs's"
+https() { curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/nocsd/https.sock "$@" http://localhost/api/health; }
+[[ $(https) == 400 ]] || fail "nocsd does not listen for Tailscale's HTTPS"
+[[ $(https -H 'X-Forwarded-For: 100.64.0.7' -H 'X-Forwarded-Host: nocs.example.ts.net' \
+    -H 'X-Forwarded-Proto: https') == 200 ]] || fail "nocsd does not answer Tailscale's HTTPS"
 # nocs-system answers nocs, nocsd reaches it, and on a PC it performs nothing.
 runuser -u nocs -- /opt/nocs/venv/bin/nocs-system call hello | grep -q '"operations": \["services.restart"\]' \
     || fail "nocs-system does not answer nocs, or performs more than restarting services on a PC"
@@ -108,6 +115,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y /debs/appliance/*.deb >/dev/nu
     || fail "nocs-appliance does not install"
 [[ $(systemctl is-active nocs-firewall) == active ]] || fail "the firewall is not up"
 [[ $(nft list chain inet nocs input) == *'policy drop'* ]] || fail "no firewall rules"
+[[ $(nft list chain inet nocs input) == *'iifname "tailscale0" tcp dport 443 accept'* ]] \
+    || fail "HTTPS is not open to the tailnet"
 [[ $(systemctl is-enabled systemd-networkd.service) == disabled ]] || fail "systemd-networkd is still enabled"
 health() { curl -fsS -H 'Host: localhost' http://127.0.0.1/api/health; }
 for _ in $(seq 60); do health 2>/dev/null | grep -q '"indi_connected":true' && break; sleep 1; done

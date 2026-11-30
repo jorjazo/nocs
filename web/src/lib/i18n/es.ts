@@ -235,6 +235,8 @@ export const es: Messages = {
   },
   prefs: {
     title: "Esta pantalla",
+    awake: "Dejar la pantalla encendida",
+    awakeHint: "Mientras la app está a la vista. Gasta más batería del teléfono.",
   },
   drives: {
     title: "Discos USB",
@@ -402,6 +404,33 @@ export const es: Messages = {
     pending: "Hay un inicio de sesión en Tailscale pendiente.",
     leave: "Salir de la tailnet",
     confirmLeave: "Toca otra vez para salir",
+    https: {
+      title: "HTTPS",
+      on: "Activo, con un certificado para el nombre de la caja. Un navegador que la abre así puede compartir imágenes, dejar la pantalla encendida, copiar textos y dar su ubicación.",
+      off: "Con un certificado para el nombre de la caja, el navegador del teléfono puede compartir imágenes, dejar la pantalla encendida, copiar textos y dar su ubicación. Solo tu tailnet llega a ella, como antes.",
+      public: (name) =>
+        `El nombre ${name} queda publicado para siempre en los registros públicos de certificados web. Cámbiale el nombre a la caja antes si dice algo que no publicarías.`,
+      unavailable: "Tu tailnet aún no entrega certificados. En la consola de administración de Tailscale, en DNS, activa MagicDNS y HTTPS Certificates.",
+      console: "Abrir la consola de Tailscale",
+      command: "Ejecuta esto en el computador para activarlo:",
+      open: "Abrir esta página con HTTPS",
+      turnOn: "Activar HTTPS",
+      confirmOn: "Toca otra vez para publicar el nombre",
+      turnOff: "Desactivar HTTPS",
+      confirmOff: "Toca otra vez para desactivarlo",
+      wait: "Obteniendo el certificado: hasta dos minutos la primera vez.",
+    },
+  },
+  sharing: {
+    share: "Compartir",
+    ready: "Lista: toca para compartir",
+    failed: "No se pudo compartir la imagen.",
+  },
+  copy: {
+    copy: "Copiar",
+    label: (text) => `Copiar ${text}`,
+    copied: "Copiado",
+    failed: "No se copió",
   },
   share: {
     title: "Compartir archivos",
@@ -1753,6 +1782,12 @@ export const es: Messages = {
     elevation: "Altitud",
     fromMount: "Desde la montura",
     fromGps: "Desde el GPS",
+    fromDevice: "Desde este dispositivo",
+    device: "Este dispositivo",
+    deviceHint: "Donde está ahora este teléfono o computador: solo si está junto a la montura.",
+    deviceLocating: "Buscando dónde está este dispositivo…",
+    deviceDenied: "El navegador no puede usar la ubicación: permítela en sus ajustes para esta página.",
+    deviceFailed: "Este dispositivo no pudo decir dónde está: inténtalo a cielo abierto.",
     mount: "Montura",
     gps: "GPS",
     sourcePosition: (source: string, latitude: string, longitude: string, elevation: string | null) =>
