@@ -1,5 +1,5 @@
 // Per-device preferences: theme, language, whether the framing chart may fetch
-// survey images from the internet, and which of Rig's and Tonight's sections are
+// survey images from the internet, whether the screen stays on, and which of Rig's and Tonight's sections are
 // open. They are about this screen, not the rig, so they live in the browser
 // rather than on the server.
 
@@ -56,6 +56,8 @@ class Prefs {
   survey: boolean = $state(read("nocs.survey", ["on"] as const) === "on");
   // The user's own solved frames under the chart: on unless turned off (they come from nocsd).
   ownFrames: boolean = $state(read("nocs.ownFrames", ["off"] as const) !== "off");
+  // Keep the screen on while the app is in view (where the browser can, over HTTPS).
+  awake: boolean = $state(read("nocs.awake", ["on"] as const) === "on");
   #sections: OpenSections = $state(parseOpen(readRaw("nocs.rigSections")));
   #tonight: OpenSections = $state(parseOpen(readRaw("nocs.tonightSections")));
 
@@ -82,6 +84,11 @@ class Prefs {
   setSurvey(on: boolean): void {
     this.survey = on;
     write("nocs.survey", on ? "on" : "off");
+  }
+
+  setAwake(on: boolean): void {
+    this.awake = on;
+    write("nocs.awake", on ? "on" : "off");
   }
 
   setOwnFrames(on: boolean): void {

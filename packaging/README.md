@@ -87,7 +87,7 @@ updating ([ADR 0025](../docs/adr/0025-packaging-and-updates.md)).
 |---|---|
 | NetworkManager runs the network (nocs-system runs the access point and the fallback, [ADR 0028](../docs/adr/0028-networking.md)); systemd-networkd disabled on install | `/usr/lib/netplan/01-nocs-network-manager.yaml` |
 | Wi-Fi power saving off (in `/etc`: Ubuntu's own file there turns it on) | `/etc/NetworkManager/conf.d/nocs.conf` |
-| A firewall that keeps indiserver and PHD2 to the box, and lets Tailscale's UDP 41641 in | `nocs-firewall.service`, `/usr/share/nocs-appliance/firewall.nft` |
+| A firewall that keeps indiserver and PHD2 to the box, and lets in Tailscale's UDP 41641 and, from the tailnet, HTTPS (443) | `nocs-firewall.service`, `/usr/share/nocs-appliance/firewall.nft` |
 | nocsd on port 80 | a drop-in for `nocsd.service` |
 | Every operation of nocs-system | `/etc/nocs/system.conf.d/appliance.conf` |
 | unattended-upgrades only downloads, needrestart only lists | `/etc/apt/apt.conf.d/52nocs-unattended-upgrades`, `/etc/needrestart/conf.d/nocs.conf` |

@@ -354,8 +354,8 @@ parks the mount. Observatory devices will plug into this later.
   when that node belongs to the user who owns the box's node (neither node tagged)
   and the request names the box by its MagicDNS name or tailnet address, which a page
   rebound to the box's address cannot (the short name is refused: a hostile network's
-  DNS may own it). A connection from the box itself is not one, and nocsd ignores
-  `X-Forwarded-For`. Only once a passphrase is set; other users of the tailnet pair
+  DNS may own it). A connection from the box itself is not one, and on its port
+  nocsd ignores `X-Forwarded-For`. Only once a passphrase is set; other users of the tailnet pair
   with the passphrase. The device is an ordinary paired device,
   listed and revoked like the rest.
 - Optional **observer** role, off by default: read-only access without pairing
@@ -364,9 +364,14 @@ parks the mount. Observatory devices will plug into this later.
   taken, the weather) and may download its full-size JPEG, never a FITS. Their state has no site coordinates, Wi-Fi names or tailnet
   (ADR 0047), and the JPEG no location.
 - Commands and WebSockets are refused from other origins (CSRF).
-- Until HTTPS (phase 6) the web app runs without geolocation, offline
-  installation and wake lock, which browsers keep for secure contexts. Details
-  in [ADR 0014](adr/0014-authentication-and-pairing.md).
+- Browsers keep geolocation, the wake lock, sharing files and the clipboard for secure
+  contexts: the web app offers them only where it was opened over HTTPS, which today is
+  through Tailscale (§11). On the box's own network it does without them, and without
+  offline installation, until there is HTTPS on the LAN.
+- Over HTTPS the device's cookie is `__Host-nocs_device` (`Secure`), apart from plain
+  HTTP's `nocs_device` with the same token: browsers refuse a plain cookie where a
+  `Secure` one of its name exists, so one name for both would leave plain HTTP unable
+  to pair once HTTPS is off again.
 - Authentication exists from the first release because remote access is a
   long-term goal; local-only operation must still be frictionless.
 
@@ -397,8 +402,19 @@ parks the mount. Observatory devices will plug into this later.
   never in the state, since whoever opens it first gets the box; the box needs the
   internet then) or leaves it. nocsd reads `tailscale status` itself (no privileges needed), so
   a PC where the owner ran `tailscale up` gets the same pairing. The firewall opens
-  Tailscale's UDP port 41641 for direct connections. nocsd serves plain HTTP on the
-  tailnet too (no `tailscale serve`).
+  Tailscale's UDP port 41641 for direct connections, and TCP 443 on `tailscale0` only.
+- **HTTPS on the tailnet** (off until the owner turns it on from Rig, since the box's
+  name then goes for good into the public certificate logs): nocs-system gets the
+  certificate first (`tailscale cert`, up to two minutes; other operations do not wait
+  for it) and then runs `tailscale serve`, with which tailscaled answers port 443 of the
+  tailnet, renews the certificate and passes each request to nocsd's Unix socket
+  (`/run/nocsd/https.sock`). Only root gets into the socket's directory, so on that
+  socket, and nowhere else, nocsd believes `X-Forwarded-For`, `-Host` and `-Proto`:
+  pairing without the passphrase works as over plain HTTP. nocs-system serves that path
+  only, whatever it is asked. While HTTPS is on (and the tailnet still gives certificates), pages asked for over plain HTTP by the
+  box's MagicDNS name redirect to it (temporarily; not the API, nor the other names).
+  On a PC the owner runs the `tailscale serve` command Rig shows. The certificate is
+  for the name: a renamed box has HTTPS off until it is turned on again.
 - Several NOCS boxes may share a network (two rigs at home): the host name and
   its mDNS name are configurable (a nocs-system operation), so each box is
   reachable as e.g. `nocs-west.local`. A pairing belongs to the name the client

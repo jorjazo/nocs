@@ -42,6 +42,9 @@ from nocs.state import StateStore
 
 CLIENTS = ("clients",)
 COOKIE = "nocs_device"
+SECURE_COOKIE = "__Host-nocs_device"
+"""The same over HTTPS. Not one name for both: browsers refuse a plain-HTTP cookie where
+a Secure one of that name exists, so once HTTPS is off again, pairing would not last."""
 COOKIE_MAX_AGE = timedelta(days=400)
 """Browsers cap cookie lifetimes at 400 days; ``GET /api/auth`` renews it."""
 
@@ -129,10 +132,11 @@ class AuthMiddleware:
         await self._app(scope, receive, send)
 
     def _identify(self, connection: HTTPConnection) -> Identity:
-        token = connection.cookies.get(COOKIE)
-        device = self._auth.device_for(token) if token else None
-        if device is not None:
-            return Identity(role="owner", device=device, token=token)
+        for name in (SECURE_COOKIE, COOKIE):
+            token = connection.cookies.get(name)
+            device = self._auth.device_for(token) if token else None
+            if device is not None:
+                return Identity(role="owner", device=device, token=token)
         return Identity(role="observer") if self._auth.observer else ANONYMOUS
 
 
@@ -142,7 +146,10 @@ def _same_origin(connection: HTTPConnection) -> bool:
     if origin is None:
         return True
     host = connection.headers.get("host")
-    return host is not None and urlsplit(origin).netloc.lower() == host.lower()
+    source = urlsplit(origin)
+    if connection.url.scheme in ("https", "wss") and source.scheme != "https":
+        return False
+    return host is not None and source.netloc.lower() == host.lower()
 
 
 async def _deny(scope: Scope, receive: Receive, send: Send, code: int, detail: str) -> None:
@@ -292,7 +299,10 @@ def auth_router(auth: AuthStore, sockets: Sockets, tailscale: TailscaleService) 
         response = Response(status_code=status.HTTP_204_NO_CONTENT)
         who = identity(request)
         if who.device is not None and who.device.id == device_id:
-            response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+            for name in (COOKIE, SECURE_COOKIE) if _secure(request) else (COOKIE,):
+                response.delete_cookie(
+                    name, path="/", secure=_secure(request), httponly=True, samesite="strict"
+                )
         return response
 
     @router.put("/passphrase", status_code=status.HTTP_204_NO_CONTENT)
@@ -321,13 +331,17 @@ def _paired(device: Device, who: Identity) -> PairedDevice:
     )
 
 
+def _secure(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
 def _set_cookie(request: Request, response: Response, token: str) -> None:
     response.set_cookie(
-        COOKIE,
+        SECURE_COOKIE if _secure(request) else COOKIE,
         token,
         max_age=int(COOKIE_MAX_AGE.total_seconds()),
         path="/",
-        secure=request.url.scheme == "https",
+        secure=_secure(request),
         httponly=True,
         samesite="strict",
     )

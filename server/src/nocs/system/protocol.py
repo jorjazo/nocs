@@ -42,8 +42,12 @@ GROUPS: dict[str, str] = {
     "share.refresh": "share",
     "tailscale.login": "tailscale",
     "tailscale.logout": "tailscale",
+    "tailscale.https": "tailscale",
 }
 """Every operation nocs-system knows, with the group that enables it."""
+
+CONCURRENT = frozenset({"tailscale.https"})
+"""Operations that do not hold up the others: a certificate takes up to a minute or two."""
 
 SECRETS = frozenset({"password"})
 """Arguments never written to a log: the journal reaches the diagnostics bundle."""

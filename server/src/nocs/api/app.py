@@ -26,7 +26,6 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from nocs import __version__
@@ -36,6 +35,7 @@ from nocs.api.auth import REVOKED, AuthMiddleware, Sockets, auth_router, identit
 from nocs.api.calibration import calibration_router
 from nocs.api.finder import finder_router
 from nocs.api.guiding import guiding_router
+from nocs.api.https import HttpsMiddleware
 from nocs.api.mount import mount_router
 from nocs.api.observers import observer_patch, observer_state
 from nocs.api.plan import plan_router
@@ -86,6 +86,7 @@ from nocs.api.system import system_router
 from nocs.api.targets import targets_router
 from nocs.api.video import video_router
 from nocs.api.visit import visit_router
+from nocs.api.web import WebFiles
 from nocs.auth import AuthStore
 from nocs.calibration.flats import FlatsService
 from nocs.calibration.groups import GroupMasterService
@@ -200,7 +201,9 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     # Created in the lifespan: they publish to the store and spawn tasks on its loop.
     services = _Services()
     tailscale = TailscaleService(
-        store, lambda op, args, timeout: system().perform(op, args, timeout=timeout)
+        store,
+        lambda op, args, timeout: system().perform(op, args, timeout=timeout),
+        https_socket=settings.tailscale_socket,
     )
 
     def equipment() -> EquipmentService:
@@ -686,6 +689,11 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
 
     app = FastAPI(title="NOCS", version=__version__, lifespan=lifespan)
     app.add_middleware(AuthMiddleware, auth=auth)
+    app.add_middleware(
+        HttpsMiddleware,
+        socket=settings.tailscale_socket,
+        https_name=lambda: tailscale.https_name,
+    )
     app.include_router(auth_router(auth, sockets, tailscale))
     app.include_router(mount_router(mount, clock, sockets, guiding))
     app.include_router(power_router(power))
@@ -1137,7 +1145,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             await _stream_state(websocket, store, since, revoked, owner=owner)
 
     if settings.web_dir is not None and settings.web_dir.is_dir():
-        app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
+        app.mount("/", WebFiles(directory=settings.web_dir, html=True), name="web")
 
     return app
 

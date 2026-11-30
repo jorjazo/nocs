@@ -57,6 +57,7 @@ export const ICONS = {
   plus: ["M12 5v14M5 12h14"],
   minus: ["M5 12h14"],
   download: ["M12 4v11", "M7 10.5l5 5 5-5", "M5 20h14"],
+  share: [circle(6, 12, 2.4), circle(17.5, 5.5, 2.4), circle(17.5, 18.5, 2.4), "M8.1 10.8l7.3-4.1M8.1 13.2l7.3 4.1"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],
   search: [circle(10.5, 10.5, 6), "M15 15l5 5"],
   up: ["M6 15l6-6 6 6"],

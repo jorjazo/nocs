@@ -161,8 +161,8 @@ Icons: 24 px, 1.8 px stroke, round caps and joins, drawn in-house.
   dialog, which would flash white in Night mode.
 - Spanish tab names: Esta noche · En vivo · Plan · Sesión · Equipo.
 - First run asks for this device's name instead of a rig name, and leaves the
-  phone's time and location to the mount stage (no API yet; geolocation needs a
-  secure context, ADR 0014). The hotspot name waits for nocs-system.
+  phone's time and location to the mount stage (the location needs HTTPS: the site's
+  editor offers it). The hotspot name waits for nocs-system.
 
 Rig (2026-11-14):
 
@@ -243,7 +243,9 @@ it was, and still hold where Explore kept the same piece (viewer, shutter, sheet
   it); the caption then says where it went until the image changes, and the camera's
   `saved` keeps Save off for a frame saved already. Solve solves the frame on screen and only tells where
   it points (the status bar); syncing is part of Go and centre. Download is the JPEG on
-  screen (`NOCS_<camera>_<time>.jpg`); sharing waits for HTTPS on the box.
+  screen (`NOCS_<camera>_<time>.jpg`); beside it, **Share** opens the phone's share sheet
+  with that JPEG, where the browser has one (over HTTPS only). A picture that took too
+  long to get for the tap to count waits a few seconds as "Ready: tap to share".
 
 Live view (stage 2.7):
 
@@ -350,7 +352,8 @@ Focuser, filter wheel and profile editor (stage 2.8):
   latitude, longitude and elevation, filled with "From the mount" from the
   connected mount's own site or "From the GPS" from a USB GPS's fix, each disabled
   with its reason when it has nothing to give and naming the saved site within
-  500 m when there is one (ADR 0042), or from "Paste a location"; delete) or adds one (`#/rig/site/new`), made
+  500 m when there is one (ADR 0042), over HTTPS "From this device" (where the phone
+  is, asked for at each press, with a reminder that it must be next to the mount), or from "Paste a location"; delete) or adds one (`#/rig/site/new`), made
   active as it is saved unless the owner turns that off. A GPS with a 3D fix offers, under the list, the saved site
   within 500 m when it is not the active one, or else to save its position as a
   new site. The server refuses another active site while a job holds the mount.
@@ -727,8 +730,11 @@ Visitors:
   once per image (or stack and look) however many download it. The button says
   "Making the picture…" meanwhile (a few seconds for 26 MP), and why it could not be
   (not ready yet, watching turned off, the box out of reach), without paths. A
-  frame replaced as it is asked for gives the newer one. No FITS, and no share button
-  (sharing waits for HTTPS on the box): the gallery shares it. In video, "Save this
+  frame replaced as it is asked for gives the newer one. No FITS. Under it,
+  **Share** hands the same picture to the phone's share sheet where the browser has one
+  (over HTTPS only; else the gallery shares it): browsers open the sheet only shortly
+  after a tap, so a picture that took longer to make waits a few seconds as "Ready: tap
+  to share", unless the view goes on to something else. In video, "Save this
   image" keeps the image on screen as the page has it (no request to the box), named
   `NOCS_<object>_<UTC time>.jpg`.
 
@@ -860,7 +866,19 @@ Appliance (phase 6):
   comes only in the answer to the owner who asked (the state says only that a sign-in
   waits: whoever opens the link first gets the box), so another device or a reload
   shows "Show the sign-in link" instead; "Leave the tailnet" with a second tap. On a PC it only shows
-  where the box is.
+  where the box is. While the box is on a tailnet, **HTTPS** there. Off: what it is for, a
+  warning that the box's name is published for good, and "Turn HTTPS on" with a second
+  tap ("Tap again to publish the name"), which waits for the certificate; where the
+  tailnet gives none, what to enable and a link to Tailscale's admin console; on a PC,
+  the command to run. On: the address is `https://…`, a link to open this page that way
+  (unless it is), and "Turn HTTPS off", after which a page that came over HTTPS goes to
+  the plain address.
+- Over HTTPS (or at `localhost`, for browsers as good) the app also offers: Share (Explore, Visitors), "From this device" in a
+  site's position, a Copy button next to addresses (Tailscale, Network, File sharing),
+  and "Keep the screen on" in Settings → This screen (off at first, kept per browser;
+  the screen stays on while the app is in view). Elsewhere they are left out, not
+  disabled. A manifest and icons let a phone add NOCS to its home screen, without the
+  browser's bars; it does not work offline.
 - Pairing on a tailnet: when Tailscale says the device is the owner's, the pairing
   screen says so under the device's name and offers "Pair with Tailscale" as the
   primary button, with the passphrase below it ("Or with the passphrase") as the
@@ -869,6 +887,6 @@ Appliance (phase 6):
   switch ("Share frames with computers", saying it is read-only and open to anyone on
   the network); while on, a chip with the computers connected, how to open it from
   Windows (`\\<name>.local\Internal`), a Mac and Linux (`smb://<name>.local`) as
-  selectable text (no clipboard over plain HTTP), the `nocs` / `nocs` login for
+  selectable text (with a Copy button over HTTPS), the `nocs` / `nocs` login for
   Windows 11, the shared folders (Internal, then each USB drive by label) and a note
   that copying can slow saving on the microSD. On but not running shows a warning.

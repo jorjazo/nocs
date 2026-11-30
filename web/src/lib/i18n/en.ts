@@ -257,6 +257,8 @@ export const en = {
   },
   prefs: {
     title: "This screen",
+    awake: "Keep the screen on",
+    awakeHint: "While the app is in view. It uses more of the phone's battery.",
   },
   drives: {
     title: "USB drives",
@@ -424,6 +426,33 @@ export const en = {
     pending: "A sign-in to Tailscale is waiting.",
     leave: "Leave the tailnet",
     confirmLeave: "Tap again to leave",
+    https: {
+      title: "HTTPS",
+      on: "On, with a certificate for the box's name. A browser that opens it that way can share pictures, keep the screen on, copy text and give its location.",
+      off: "With a certificate for the box's name, the phone's browser can share pictures, keep the screen on, copy text and give its location. Only your tailnet reaches it, as before.",
+      public: (name: string) =>
+        `The name ${name} is published for good in the public logs of web certificates. Rename the box first if it says something you would not.`,
+      unavailable: "Your tailnet gives no certificates yet. In Tailscale's admin console, under DNS, enable MagicDNS and HTTPS Certificates.",
+      console: "Open Tailscale's admin console",
+      command: "Run this on the computer to turn it on:",
+      open: "Open this page over HTTPS",
+      turnOn: "Turn HTTPS on",
+      confirmOn: "Tap again to publish the name",
+      turnOff: "Turn HTTPS off",
+      confirmOff: "Tap again to turn it off",
+      wait: "Getting the certificate: up to two minutes the first time.",
+    },
+  },
+  sharing: {
+    share: "Share",
+    ready: "Ready: tap to share",
+    failed: "The picture could not be shared.",
+  },
+  copy: {
+    copy: "Copy",
+    label: (text: string) => `Copy ${text}`,
+    copied: "Copied",
+    failed: "Not copied",
   },
   share: {
     title: "File sharing",
@@ -1779,6 +1808,12 @@ export const en = {
     elevation: "Elevation",
     fromMount: "From the mount",
     fromGps: "From the GPS",
+    fromDevice: "From this device",
+    device: "This device",
+    deviceHint: "Where this phone or computer is now: only if it is next to the mount.",
+    deviceLocating: "Finding where this device is…",
+    deviceDenied: "The browser may not know the location: allow it in its settings for this page.",
+    deviceFailed: "This device could not tell where it is: try again under the open sky.",
     mount: "Mount",
     gps: "GPS",
     sourcePosition: (source: string, latitude: string, longitude: string, elevation: string | null) =>

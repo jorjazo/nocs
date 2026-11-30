@@ -1,12 +1,14 @@
 <script lang="ts">
   // Rig → Tailscale, where Tailscale runs on the box: the tailnet it is on, and on the
-  // appliance (nocs-system's tailscale group) joining and leaving it. The owner's
-  // devices on that tailnet pair without the passphrase. Observers do not get it.
+  // appliance (nocs-system's tailscale group) joining and leaving it, and HTTPS there.
+  // The owner's devices on that tailnet pair without the passphrase. Observers do not
+  // get it.
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
+  import CopyButton from "../../components/CopyButton.svelte";
   import Section from "../../components/Section.svelte";
-  import { tailscaleLogin, tailscaleLogout } from "../../lib/api";
+  import { ApiError, setTailscaleHttps, tailscaleLogin, tailscaleLogout } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
   import { i18n } from "../../lib/i18n";
@@ -22,7 +24,12 @@
     return t.tailscale.states[tailscale.state];
   });
 
-  let busy = $state<"login" | "logout" | null>(null);
+  const https = $derived(tailscale?.https ?? null);
+  const address = $derived(`${https?.on ? "https" : "http"}://${tailscale?.name ?? ""}`);
+  // This page came over HTTPS by that name: it goes when HTTPS does.
+  const viaHttps = $derived(location.protocol === "https:" && location.hostname === tailscale?.name);
+
+  let busy = $state<"login" | "logout" | "https" | null>(null);
   let error = $state("");
   // The sign-in link, from asking to join: the state only says that a sign-in waits.
   let link = $state<string | null>(null);
@@ -35,7 +42,19 @@
     link = (await tailscaleLogin()).auth_url;
   }
 
-  async function act(which: "login" | "logout", run: () => Promise<void>): Promise<void> {
+  async function setHttps(on: boolean): Promise<void> {
+    const back = on || !viaHttps ? null : `http://${location.hostname}/${location.hash}`;
+    try {
+      await setTailscaleHttps(on);
+    } catch (e) {
+      // Switching it off may cut this very answer.
+      if (!(back && e instanceof ApiError && e.network)) throw e;
+    }
+    // Once the box no longer leads its plain address here.
+    if (back) setTimeout(() => location.replace(back), 1500);
+  }
+
+  async function act(which: "login" | "logout" | "https", run: () => Promise<void>): Promise<void> {
     busy = which;
     error = "";
     try {
@@ -56,7 +75,7 @@
       <dl class="facts">
         {#if tailscale.name}
           <dt>{t.tailscale.address}</dt>
-          <dd><code>http://{tailscale.name}</code></dd>
+          <dd><code>{address}</code><CopyButton text={address} /></dd>
         {/if}
         {#if tailscale.tailnet}
           <dt>{t.tailscale.tailnet}</dt>
@@ -67,6 +86,40 @@
         <p class="caption muted">{t.tailscale.pairing(tailscale.user)}</p>
       {:else}
         <Banner icon="alert" tone="warning">{t.tailscale.tagged}</Banner>
+      {/if}
+      {#if https}
+        <h4 class="label muted subsection">{t.tailscale.https.title}</h4>
+        {#if https.on}
+          <p>{t.tailscale.https.on}</p>
+          {#if !https.available}
+            <Banner icon="alert" tone="warning">{t.tailscale.https.unavailable}</Banner>
+          {:else if !viaHttps}
+            <a class="link" href="{address}/{location.hash}">{t.tailscale.https.open}</a>
+          {/if}
+        {:else if !https.available}
+          <p class="muted">{t.tailscale.https.unavailable}</p>
+          <a class="link" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer">
+            {t.tailscale.https.console}
+          </a>
+        {:else}
+          <p>{t.tailscale.https.off}</p>
+          <Banner icon="alert" tone="warning">{t.tailscale.https.public(tailscale.name ?? "")}</Banner>
+          {#if !can("tailscale.https")}
+            <p class="muted">{t.tailscale.https.command}</p>
+            <p class="command"><code>sudo tailscale serve --bg {https.target}</code><CopyButton text="sudo tailscale serve --bg {https.target}" /></p>
+          {/if}
+        {/if}
+        {#if can("tailscale.https") && (https.on || https.available)}
+          <div class="buttons">
+            <ConfirmButton
+              label={https.on ? t.tailscale.https.turnOff : t.tailscale.https.turnOn}
+              confirmLabel={https.on ? t.tailscale.https.confirmOff : t.tailscale.https.confirmOn}
+              busy={busy === "https"}
+              disabled={busy !== null}
+              onconfirm={() => act("https", () => setHttps(!https.on))} />
+          </div>
+          {#if busy === "https" && !https.on}<p class="caption muted" role="status">{t.tailscale.https.wait}</p>{/if}
+        {/if}
       {/if}
     {:else if tailscale.state === "needs_approval"}
       <p class="muted">{t.tailscale.approval}</p>
@@ -90,6 +143,7 @@
           label={t.tailscale.leave}
           confirmLabel={t.tailscale.confirmLeave}
           busy={busy === "logout"}
+          disabled={busy !== null}
           onconfirm={() => act("logout", tailscaleLogout)} />
       {/if}
     </div>
@@ -109,7 +163,24 @@
   .facts dt {
     color: var(--muted);
   }
+  .subsection {
+    margin: var(--space-3) 0 0;
+  }
+  .command {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
+  }
+  .command code {
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
   .facts dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;
   }

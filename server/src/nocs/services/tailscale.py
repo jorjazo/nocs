@@ -1,7 +1,7 @@
 """Tailscale: the box on a tailnet, and pairing the owner's devices without the passphrase.
 
 State under ``("tailscale",)``: ``None`` where Tailscale is not installed or tailscaled
-is not running, else ``{state, signing_in, name, tailnet, user, ips}``, read every few
+is not running, else ``{state, signing_in, name, tailnet, user, ips, https}``, read every few
 seconds (more often while a sign-in is pending). The sign-in link is not in it: whoever
 opens it first puts the box on their own tailnet, and the state reaches the diagnostics
 bundle. Only the owner who asks to join gets it.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import anyio
@@ -41,15 +42,27 @@ FRESH = 30.0
 LOGIN_TIMEOUT = tailscale.LINK_WAIT + 2 * tailscale.TIMEOUT
 """Seconds nocs-system gets for ``tailscale.login``: it waits for the link itself."""
 
+HTTPS_TIMEOUT = tailscale.CERT_TIMEOUT + 2 * tailscale.SERVE_TIMEOUT + 4 * tailscale.TIMEOUT
+"""Seconds nocs-system gets for ``tailscale.https``: it waits for a certificate."""
+
 type Perform = Callable[[str, Message, float], Awaitable[Message]]
 
 
 class TailscaleService:
-    def __init__(self, store: StateStore, perform: Perform, cli: str = tailscale.CLI) -> None:
+    def __init__(
+        self,
+        store: StateStore,
+        perform: Perform,
+        cli: str = tailscale.CLI,
+        https_socket: Path | None = None,
+    ) -> None:
         self._store = store
         self._perform = perform
         """nocs-system's operations (``SystemService.perform``)."""
         self._cli = cli
+        self._target = f"unix:{https_socket}" if https_socket is not None else None
+        """What ``tailscale serve`` is to pass HTTPS requests to, where nocsd listens."""
+        self._https = False
         self._status: Status | None = None
         self._read_at = -FRESH
         self._published: Json = None
@@ -69,9 +82,17 @@ class TailscaleService:
                 await self._changed.wait()
 
     async def read(self) -> Status | None:
-        self._status = await tailscale.status(self._cli)
+        box = await tailscale.status(self._cli)
+        https = False
+        if box is not None and box.name is not None and self._target is not None:
+            serving = await tailscale.serve_status(self._cli)
+            if serving is not None:
+                https = tailscale.parse_serve(serving, box.name, self._target)
+            elif self._status is not None and self._status.name == box.name:
+                https = self._https  # no answer this time
+        self._status, self._https = box, https
         self._read_at = anyio.current_time()
-        state = _state(self._status)
+        state = _state(box, https, self._target)
         if state != self._published:
             self._published = state
             self._store.set(ROOT, state)
@@ -91,6 +112,20 @@ class TailscaleService:
         await self.read()
         self._wake()
 
+    async def set_https(self, on: bool) -> None:
+        """Answer HTTPS on the tailnet, or stop."""
+        try:
+            await self._perform("tailscale.https", {"on": on}, HTTPS_TIMEOUT)
+        finally:
+            await self.read()
+
+    @property
+    def https_name(self) -> str | None:
+        """The box's name on the tailnet, while it answers there over HTTPS (and the
+        tailnet still gives it certificates: without one, nobody can be sent there)."""
+        box = self._status
+        return box.name if self._https and box is not None and box.certifiable else None
+
     def _wake(self) -> None:
         """Read again sooner: a sign-in may be pending now."""
         if self._changed is not None:
@@ -108,7 +143,7 @@ class TailscaleService:
             return None
         if box.is_box(address):  # a process on the box itself
             return None
-        if not box.names_box(_hostname(host)):
+        if not box.names_box(hostname(host)):
             return None
         peer = await tailscale.whois(address, self._cli)
         if peer is None or peer.user_id != box.user_id:
@@ -116,7 +151,7 @@ class TailscaleService:
         return peer
 
 
-def _hostname(host: str | None) -> str | None:
+def hostname(host: str | None) -> str | None:
     """A Host header without its port (and an IPv6 address without its brackets)."""
     if not host:
         return None
@@ -126,7 +161,7 @@ def _hostname(host: str | None) -> str | None:
         return None
 
 
-def _state(status: Status | None) -> Json:
+def _state(status: Status | None, https: bool, target: str | None) -> Json:
     if status is None:
         return None
     return {
@@ -136,4 +171,7 @@ def _state(status: Status | None) -> Json:
         "tailnet": status.tailnet,
         "user": status.login,
         "ips": list[Json](status.ips),
+        "https": {"on": https, "available": status.certifiable, "target": target}
+        if status.state == "running" and status.name is not None and target is not None
+        else None,
     }

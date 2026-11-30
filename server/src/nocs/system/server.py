@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import contextlib
 import functools
 import json
 import logging
@@ -40,6 +41,7 @@ from nocs.system import client
 from nocs.system.network import Network
 from nocs.system.operations import OPERATIONS, Context
 from nocs.system.protocol import (
+    CONCURRENT,
     GROUPS,
     HELLO,
     MAX_LINE,
@@ -111,7 +113,7 @@ class Helper:
     def __init__(self, config: Config) -> None:
         self._config = config
         self._lock = anyio.Lock()
-        """One operation at a time, whoever asks."""
+        """One operation at a time, whoever asks, but for the ``CONCURRENT`` ones."""
 
     def operations(self) -> list[str]:
         return [op for op, group in GROUPS.items() if group in self._config.enabled]
@@ -153,7 +155,7 @@ class Helper:
                 raise HelperError("unknown", f"no operation {op!r}")
             if group not in self._config.enabled:
                 raise HelperError("disabled", f"{op} is switched off (group {group!r} in {CONFIG})")
-            async with self._lock:
+            async with contextlib.nullcontext() if op in CONCURRENT else self._lock:
                 log.info("%s %s", op, json.dumps(redact(args)))  # pyright: ignore[reportUnknownArgumentType]
                 result = await OPERATIONS[op](self._config.context, args)  # pyright: ignore[reportUnknownArgumentType]
         except HelperError as e:

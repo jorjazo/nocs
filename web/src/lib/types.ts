@@ -171,6 +171,7 @@ export type {
   SetPropertyRequest,
   ShareRequest,
   ShareState,
+  TailscaleHttpsRequest,
   TailscaleLogin,
   TailscaleOwner,
   TailscalePairRequest,

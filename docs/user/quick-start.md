@@ -101,7 +101,8 @@ On **Rig**:
    Tonight's sky and polar alignment need it, but only roughly: a few kilometres
    off changes nothing. **From the mount** fills it in from the site the connected
    mount already has (one set with its hand controller or its own app, say), and
-   **From the GPS** from a USB GPS's fix; you can still edit the values before
+   **From the GPS** from a USB GPS's fix, and **From this device**, if you opened the
+   app over HTTPS (step 5), from the phone next to the mount; you can still edit the values before
    saving. Or paste a location: a Google Maps link (one shared from the phone too,
    if the box has the internet; for a place by its name, drop a pin and share
    that), or coordinates in decimal degrees or degrees, minutes and seconds
@@ -162,6 +163,16 @@ and sign in to your Tailscale account. From then on, your phone or laptop with
 Tailscale reaches the box at the address Rig shows (`http://nocs.<your tailnet>.ts.net`)
 wherever both are online, and pairs with **Pair with Tailscale**, without the
 passphrase. Other people on your tailnet still need the passphrase.
+
+**HTTPS.** On Rig → Tailscale, **Turn HTTPS on** gives the box a certificate and the
+address `https://nocs.<your tailnet>.ts.net`. Opened that way, the app can also share
+pictures, keep the phone's screen on (Rig → This screen), copy addresses with a tap and
+take the phone's position for a new site. Your tailnet must allow it: in
+[Tailscale's admin console](https://login.tailscale.com/admin/dns), enable MagicDNS and
+HTTPS Certificates. The box's name and your tailnet's are then published for good in the
+public logs of web certificates, so choose the box's name first. Only your tailnet can
+open the box, as before, and it needs the internet: at a site without it, keep using the
+box's Wi-Fi and `http://nocs.local`.
 
 ## 6. At the end
 

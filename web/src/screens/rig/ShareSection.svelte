@@ -4,6 +4,7 @@
   // the folders shared and the computers connected.
   import Banner from "../../components/Banner.svelte";
   import Chip from "../../components/Chip.svelte";
+  import CopyButton from "../../components/CopyButton.svelte";
   import DeviceRow from "../../components/DeviceRow.svelte";
   import Toggle from "../../components/Toggle.svelte";
   import { setShare } from "../../lib/api";
@@ -55,11 +56,11 @@
       <h5 class="label muted subsection">{t.share.open}</h5>
       <dl class="how">
         <dt>{t.share.windows}</dt>
-        <dd><code>\\{hostname}.local\{first}</code></dd>
+        <dd><code>\\{hostname}.local\{first}</code><CopyButton text={`\\\\${hostname}.local\\${first}`} /></dd>
         <dt>{t.share.mac}</dt>
-        <dd><code>smb://{hostname}.local</code></dd>
+        <dd><code>smb://{hostname}.local</code><CopyButton text={`smb://${hostname}.local`} /></dd>
         <dt>{t.share.linux}</dt>
-        <dd><code>smb://{hostname}.local</code></dd>
+        <dd><code>smb://{hostname}.local</code><CopyButton text={`smb://${hostname}.local`} /></dd>
       </dl>
       <p class="caption muted">{t.share.login}</p>
 
@@ -106,6 +107,10 @@
     color: var(--muted);
   }
   .how dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
     margin: 0 0 var(--space-2);
   }
   .how code {

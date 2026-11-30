@@ -80,6 +80,7 @@ command -v tailscale >/dev/null || fail "no Tailscale"
 [[ $(systemctl is-enabled tailscaled) == enabled ]] || fail "tailscaled is not enabled"
 runuser -u nocs -- /opt/nocs/venv/bin/nocs-system call hello | grep -q '"tailscale.login"' \
     || fail "nocs-system does not offer joining a tailnet"
+[[ -S /run/nocsd/https.sock ]] || fail "nocsd does not listen for Tailscale's HTTPS"
 [[ ! -e /snap ]] && ! command -v snap >/dev/null || fail "snapd is still there"
 # cloud-init's first boot (masked here) is still to come: cloud-init stays on until then.
 [[ $(systemctl is-enabled nocs-cloud-init-off.service) == enabled ]] \

@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     """gpsd, for a USB GPS's position (ADR 0029); without it, the GPS is simply absent."""
     system_socket: Path = Path("/run/nocs-system/socket")
     """nocs-system's socket (ADR 0027); without it, NOCS cannot reboot the box or rename it."""
+    tailscale_socket: Path | None = None
+    """Where nocsd also listens, for Tailscale to bring it requests over HTTPS
+    (``tailscale serve``); in a directory of nocsd's own, so that only root connects.
+    Without it, NOCS offers no HTTPS."""
     config_dir: Path = Field(default_factory=_default_config_dir)
     data_dir: Path = Field(default_factory=_default_data_dir)
     """The server's own data: frame catalog, previews, frames on their way."""

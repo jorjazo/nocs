@@ -29,6 +29,7 @@
   import { formatDecimal, formatPlain, formatSeconds, formatTemperature } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
+  import { ImageShare } from "../../lib/share.svelte";
   import { router } from "../../lib/router.svelte";
   import FilterWheelSheet from "../devices/FilterWheelSheet.svelte";
   import FocuserSheet from "../devices/FocuserSheet.svelte";
@@ -298,6 +299,28 @@
     const kind = stacked?.preview ? "stack" : camera.device.replace(/[^A-Za-z0-9]+/g, "_");
     return { url: shown.url, name: `NOCS_${kind}_${stamp}.jpg` };
   });
+
+  // The same one through the share sheet, where the browser has one (HTTPS).
+  const sharing = new ImageShare();
+  const shownKind = $derived(`${camera?.device} ${!!stacked?.preview}`);
+  $effect(() => {
+    void shownKind;
+    return () => sharing.forget();
+  });
+
+  // Not through act(): the shutter stays at hand meanwhile.
+  async function share(url: string, name: string): Promise<void> {
+    actionError = "";
+    try {
+      await sharing.share(async () => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(response.statusText);
+        return new File([await response.blob()], name, { type: "image/jpeg" });
+      });
+    } catch {
+      actionError = t.sharing.failed;
+    }
+  }
 </script>
 
 <svelte:window
@@ -560,6 +583,16 @@
             <Icon name="download" size={18} />
             {t.live.download}
           </a>
+          {#if sharing.supported}
+            <button
+              type="button"
+              class="small"
+              disabled={sharing.state === "getting"}
+              onclick={() => void share(download.url, download.name)}>
+              <Icon name="share" size={18} />
+              {sharing.state === "ready" ? t.sharing.ready : t.sharing.share}
+            </button>
+          {/if}
         {/if}
       </div>
       <p class="caption muted outcome" aria-live="polite">

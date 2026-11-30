@@ -42,6 +42,20 @@ Install ASTAP's command-line solver and a star database (D50 for most telescopes
 from [ASTAP's site](https://www.hnsky.org/astap.htm) into `/opt/astap`, where NOCS
 finds them. Without them, NOCS says so when a frame has to be solved.
 
+## HTTPS with Tailscale
+
+With the computer on your tailnet and HTTPS Certificates enabled in
+[Tailscale's admin console](https://login.tailscale.com/admin/dns), run the command that
+Rig → Tailscale shows (it needs a recent Tailscale, with Unix sockets in `serve`):
+
+```sh
+sudo tailscale serve --bg unix:/run/nocsd/https.sock
+```
+
+The app is then at `https://<computer>.<your tailnet>.ts.net`, where it can share
+pictures, keep the screen on and take the phone's position
+([quick start](quick-start.md), step 5). `sudo tailscale serve --https=443 off` stops it.
+
 ## Settings
 
 - `/etc/nocs/nocsd.env`: nocsd's settings (`NOCS_*`, listed in

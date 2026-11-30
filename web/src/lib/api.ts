@@ -69,6 +69,7 @@ import type {
   SessionReport,
   SessionSummary,
   ShareRequest,
+  TailscaleHttpsRequest,
   TailscaleLogin,
   TailscalePairRequest,
   ShutdownRequest,
@@ -147,6 +148,11 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { detail?: unknown };
+    // Not nocsd's own answer (those have a detail), but Tailscale's, over HTTPS: it
+    // reaches no nocsd.
+    if (response.status >= 502 && response.status <= 504 && payload.detail === undefined) {
+      throw new ApiError(0, response.statusText);
+    }
     const retry = Number(response.headers.get("Retry-After"));
     const error = new ApiError(
       response.status,
@@ -315,6 +321,11 @@ export function tailscaleLogin(): Promise<TailscaleLogin> {
 
 export function tailscaleLogout(): Promise<void> {
   return request("POST", "/api/system/tailscale/logout");
+}
+
+// HTTPS on the tailnet: switching it on waits for a certificate, up to two minutes.
+export function setTailscaleHttps(on: boolean): Promise<void> {
+  return request("PUT", "/api/system/tailscale/https", { on } satisfies TailscaleHttpsRequest);
 }
 
 // Updates from apt (ADR 0025): accepted at once (202). Installing restarts nocsd at

@@ -1,6 +1,6 @@
 // Where a new site's position can come from (ADR 0038, ADR 0042): the mount's own
-// site (its driver's GEOGRAPHIC_COORD, as the state publishes it) or a USB GPS's fix
-// (gpsd, ADR 0029). Each source gives a position, or the reason it cannot.
+// site (its driver's GEOGRAPHIC_COORD, as the state publishes it), a USB GPS's fix
+// (gpsd, ADR 0029) or the device showing the app. Each source gives a position, or the reason it cannot.
 
 import type { GpsState, MountState, Site } from "./types";
 
@@ -72,6 +72,16 @@ export function mountSource(
   if (!site) return { problem: "noMountSite" };
   if (site.latitude === 0 && site.longitude === 0) return { problem: "mountUnset" };
   const position = rounded(site.latitude, site.longitude, site.elevation);
+  return { position, near: nearestSite(saved, position, except) };
+}
+
+// Where the phone or computer showing the app says it is.
+export function deviceSource(
+  coords: { latitude: number; longitude: number; altitude: number | null },
+  saved: Readonly<Record<string, Site>>,
+  except: string | null = null,
+): Extract<Source, { position: Position }> {
+  const position = rounded(coords.latitude, coords.longitude, coords.altitude);
   return { position, near: nearestSite(saved, position, except) };
 }
 
