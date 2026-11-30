@@ -56,6 +56,12 @@ REJECT_FROM = 8
 noisy to judge by (with 5, ~5 % of good values went)."""
 LEAST_NOISE = 1.0
 """ADU: the noise floor of the rejection when a frame's own noise reads lower."""
+BRIGHT = 0.5
+"""Pixels whose stacked mean is above this fraction of the range (peak over sky: the
+reference's, or the frame's if smaller) take every value: star cores, saturated ones
+above all, differ between frames by the brightness scale and the seeing, not by
+satellites. A saturated core's values have no spread until the scale changes, and were
+then rejected for good: the core fell below the coverage and showed as a hole of sky."""
 SCALE_LIMITS = (1 / 3, 3.0)
 """How far a frame's brightness may be scaled to match the reference's (haze, altitude)."""
 STRIP_ROWS = 32
@@ -158,6 +164,8 @@ class Stack:
         self.calibration = Calibration(cosmetic=False)
         self.background: NDArray[np.float32] | None = None
         """The reference's sky level per channel: every frame is matched to it."""
+        self.range: NDArray[np.float32] | None = None
+        """The reference's peak over its sky per channel, the units of the stack's mean."""
 
     @property
     def nbytes(self) -> int:
@@ -181,10 +189,13 @@ class Stack:
                 return f"stars too large (HFR {hfr:.2f}, the stack's median is {median:.2f})"
         return None
 
-    def accumulate(self, image: Image, noise: NDArray[np.float32]) -> float:
+    def accumulate(
+        self, image: Image, noise: NDArray[np.float32], bright: NDArray[np.float32]
+    ) -> float:
         """Add a frame already matched to the reference and on its geometry (NaN where it
-        has no data); ``noise`` is its sky's noise per channel. Returns the fraction of
-        its values rejected."""
+        has no data); ``noise`` is its sky's noise per channel, and no value is rejected
+        where the stack's mean is at or above ``bright`` (per channel). Returns the
+        fraction of its values rejected."""
         if self.mean is None or self.m2 is None or self.count is None:
             self.mean = np.zeros(image.shape, dtype=np.float32)
             self.m2 = np.zeros(image.shape, dtype=np.float32)
@@ -203,7 +214,7 @@ class Stack:
             delta = np.where(ok, x - mean, np.float32(0))
             limit = np.sqrt(m2 / np.maximum(n - 1, 1)) * np.float32(KAPPA)
             np.maximum(limit, floor, out=limit)
-            outlier = ok & (n >= REJECT_FROM) & (np.abs(delta) > limit)
+            outlier = ok & (n >= REJECT_FROM) & (np.abs(delta) > limit) & (mean < bright)
             rejected += int(np.count_nonzero(outlier))
             ok &= ~outlier
             delta *= ok
@@ -272,6 +283,7 @@ def add_frame(
     t = time.perf_counter()
     image = to_stack_image(data, pattern)
     is_binned = binned(data.size, pattern)
+    peak = np.float32(data.max())
     del data
     steps["reduce"] = _since(t)
     if stack.reference is None:
@@ -304,6 +316,7 @@ def add_frame(
     background, noise = sky(image)
     if stack.background is None:
         stack.background = background
+        stack.range = (peak - background).astype(np.float32)
     scale = 1.0
     if registration.flux_ratio is not None:
         scale = min(max(registration.flux_ratio, SCALE_LIMITS[0]), SCALE_LIMITS[1])
@@ -315,7 +328,14 @@ def add_frame(
         image = warp(image, transform, channel_offsets(pattern, image.shape[2]))
     steps["warp"] = _since(t)
     t = time.perf_counter()
-    clipped = stack.accumulate(image, (noise * np.float32(scale)).astype(np.float32))
+    # In the stack's units: a hazy frame scaled up has a wider range than the stack,
+    # and its own would lift the threshold above the cores' mean again.
+    assert stack.range is not None
+    own = (peak - background) * np.float32(scale)
+    bright = np.float32(BRIGHT) * np.minimum(own, stack.range) + stack.background
+    clipped = stack.accumulate(
+        image, (noise * np.float32(scale)).astype(np.float32), bright.astype(np.float32)
+    )
     del image
     steps["accumulate"] = _since(t)
     _evict(keep=stack_id)

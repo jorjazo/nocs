@@ -90,6 +90,11 @@ def test_superpixel_takes_each_colour_from_its_place(pattern: str) -> None:
     assert image[0, 0].tolist() == [3000.0, 2000.0, 1000.0]
 
 
+def test_bright_greens_do_not_overflow() -> None:
+    raw = np.full((2, 2), 65535, dtype=np.uint16)
+    assert to_stack_image(raw, "RGGB")[0, 0].tolist() == [65535.0, 65535.0, 65535.0]
+
+
 def test_mono_frames_stay_whole_or_are_binned(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = np.arange(24, dtype=np.uint16).reshape(4, 6)
     assert to_stack_image(raw, None).shape == (4, 6, 1)
@@ -376,6 +381,33 @@ def test_a_brighter_sky_does_not_freeze_the_stack(tmp_path: Path) -> None:
     # Every frame counted at nearly every pixel, at the reference's sky level.
     assert float(np.median(stacked.count)) == 16
     assert float(np.median(stacked.mean[..., 1])) == pytest.approx(800, abs=10)
+
+
+@pytest.mark.parametrize("haze", [0.8, 0.4])
+def test_a_saturated_core_takes_every_frame(tmp_path: Path, haze: float) -> None:
+    # A star bright enough to saturate; haze then dims the frames, which are scaled
+    # back up, so the core's clipped values rise above all the earlier ones.
+    star = (WIDTH / 2 + 0.3, HEIGHT / 2 + 0.2)
+    field = Sky(
+        np.append(FIELD.x, star[0]),
+        np.append(FIELD.y, star[1]),
+        np.append(FIELD.flux, 2e7),
+        np.vstack([FIELD.colour, [1 / 3, 1 / 3, 1 / 3]]),
+    )
+    hazy = Sky(field.x, field.y, field.flux * haze, field.colour)
+    frames = 16
+    for i in range(frames):
+        move = Transform.of(0.0, (2.0 * (i % 4), 0.0))
+        path = frame(tmp_path, f"f{i}", move, field=field if i < 8 else hazy, seed=700 + i)
+        assert add_frame("s", path, "RGGB", new=i == 0).accepted
+    stacked = held()
+    assert stacked.count is not None
+    assert stacked.mean is not None
+    saturated = stacked.mean[..., 1] > 65535
+    assert np.count_nonzero(saturated) >= 9
+    # Every frame counted there: before, the hazy frames were rejected, and the core
+    # fell below the coverage the picture asks for and showed as a hole of sky.
+    assert int(stacked.count[saturated].min()) == frames
 
 
 def test_a_dimmer_frame_is_scaled_to_the_reference(tmp_path: Path) -> None:
