@@ -194,14 +194,12 @@ async def eject(context: Context, args: Message) -> Message:
     await run("systemd-umount", str(where))
     powered_off = False
     disk = (await run("lsblk", "--noheadings", "--nodeps", "--output", "PKNAME", source)).strip()
-    if disk:
-        others = await _lsblk(f"/dev/{disk}", "MOUNTPOINTS")
-        if not any(m for m in cast(list[object], others.get("mountpoints") or [])):
-            try:
-                await run("udisksctl", "power-off", "--no-user-interaction", "-b", f"/dev/{disk}")
-                powered_off = True
-            except HelperError as e:
-                log.info("cannot power off /dev/%s: %s", disk, e)
+    if disk and not _mountpoints(await _lsblk_tree(f"/dev/{disk}")):
+        try:
+            await run("udisksctl", "power-off", "--no-user-interaction", "-b", f"/dev/{disk}")
+            powered_off = True
+        except HelperError as e:
+            log.info("cannot power off /dev/%s: %s", disk, e)
     return {"powered_off": powered_off}
 
 
@@ -287,11 +285,17 @@ async def _udev_change(device: str) -> None:
 
 
 async def _lsblk_tree(disk: str) -> dict[str, object]:
-    """A disk and its partitions as lsblk sees them (sizes in bytes)."""
-    output = await run("lsblk", "--json", "--bytes", "--output", "PATH,TYPE,SIZE,MOUNTPOINTS", disk)
+    """A disk, with its partitions as ``children``, as lsblk sees them (sizes in bytes).
+
+    Without ``--tree``, lsblk nests partitions in their disk only when the columns
+    include NAME: it lists them after it, and they would look like none.
+    """
+    columns = "PATH,TYPE,SIZE,MOUNTPOINTS"
+    output = await run("lsblk", "--json", "--tree=PATH", "--bytes", "--output", columns, disk)
     try:
-        return cast(dict[str, object], json.loads(output)["blockdevices"][0])
-    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+        (tree,) = json.loads(output)["blockdevices"]
+        return cast(dict[str, object], tree)
+    except (KeyError, ValueError, TypeError) as e:  # JSONDecodeError is a ValueError
         raise HelperError("failed", f"lsblk said something NOCS cannot read: {e}") from e
 
 

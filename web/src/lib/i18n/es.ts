@@ -243,7 +243,7 @@ export const es: Messages = {
     eject: "Expulsar",
     ejectAnyway: "Expulsar de todos modos",
     confirmEject: "Toca de nuevo para expulsar",
-    ejected: (label: string) => `Ya puedes desconectar ${label}.`,
+    ejected: (label: string) => `Ya puedes desconectar ${label}. Para usarla o formatearla, vuelve a conectarla.`,
     notMounted: "Sin montar",
     unplug: "Expulsado: desconéctalo, o vuelve a conectarlo para usarlo",
     format: "Formatear…",

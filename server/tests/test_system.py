@@ -11,6 +11,7 @@ import sys
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import cast
 
 import anyio
 import pytest
@@ -340,7 +341,9 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     scripts = {
         "lsblk": 'for last; do :; done\nname=$(basename "$last")\n'
         f'case "$*" in *PKNAME*) cat "{answers}/pkname-$name" ;;'
-        f' *) cat "{answers}/lsblk-$name.json" ;; esac',
+        f' *--nodeps*) cat "{answers}/lsblk-$name.json" ;;'
+        f' *--tree*) cat "{answers}/lsblk-$name-tree.json" ;;'
+        f' *) cat "{answers}/lsblk-$name-flat.json" ;; esac',
         "findmnt": f'cat "{answers}/findmnt"',
         "systemd-mount": "",
         "systemd-umount": "",
@@ -373,7 +376,12 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def lsblk(answers: Path, name: str, **fields: object) -> None:
-    (answers / f"lsblk-{name}.json").write_text(json.dumps({"blockdevices": [fields]}))
+    """What lsblk answers for a device: alone (``--nodeps``), its ``children`` nested in
+    it (``--tree``), or, as the real one does without that option, listed after it."""
+    alone = {key: value for key, value in fields.items() if key != "children"}
+    below = cast(list[object], fields.get("children", []))
+    for kind, devices in (("", [alone]), ("-tree", [fields]), ("-flat", [alone, *below])):
+        (answers / f"lsblk-{name}{kind}.json").write_text(json.dumps({"blockdevices": devices}))
 
 
 def drive_context(tmp_path: Path) -> Context:
@@ -464,7 +472,9 @@ async def test_eject_leaves_a_drive_with_other_partitions_mounted_on(
     where = tmp_path / "media/AB12-CD34"
     (drives / "findmnt").write_text("/dev/sda1\n")
     (drives / "pkname-sda1").write_text("sda\n")
-    lsblk(drives, "sda", mountpoints=[None, "/media/nocs/OTHER"])
+    left: dict[str, object] = {"path": "/dev/sda1", "type": "part", "mountpoints": [None]}
+    other = left | {"path": "/dev/sda2", "mountpoints": ["/media/nocs/OTHER"]}
+    disk(drives, 10**9, left, other)
     assert await eject(drive_context(tmp_path), {"mount_point": str(where)}) == {
         "powered_off": False
     }
