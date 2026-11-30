@@ -244,7 +244,8 @@ it was, and still hold where Explore kept the same piece (viewer, shutter, sheet
   `saved` keeps Save off for a frame saved already. Solve solves the frame on screen and only tells where
   it points (the status bar); syncing is part of Go and centre. Download is the JPEG on
   screen (`NOCS_<camera>_<time>.jpg`); beside it, **Share** opens the phone's share sheet
-  with that JPEG, where the browser has one (over HTTPS only).
+  with that JPEG, where the browser has one (over HTTPS only). A picture that took too
+  long to get for the tap to count waits a few seconds as "Ready: tap to share".
 
 Live view (stage 2.7):
 
@@ -732,8 +733,8 @@ Visitors:
   frame replaced as it is asked for gives the newer one. No FITS. Under it,
   **Share** hands the same picture to the phone's share sheet where the browser has one
   (over HTTPS only; else the gallery shares it): browsers open the sheet only shortly
-  after a tap, so a picture that took longer to make waits a minute as "Ready: tap to
-  share". In video, "Save this
+  after a tap, so a picture that took longer to make waits a few seconds as "Ready: tap
+  to share", unless the view goes on to something else. In video, "Save this
   image" keeps the image on screen as the page has it (no request to the box), named
   `NOCS_<object>_<UTC time>.jpg`.
 
@@ -872,7 +873,7 @@ Appliance (phase 6):
   the command to run. On: the address is `https://…`, a link to open this page that way
   (unless it is), and "Turn HTTPS off", after which a page that came over HTTPS goes to
   the plain address.
-- Over HTTPS the app also offers: Share (Explore, Visitors), "From this device" in a
+- Over HTTPS (or at `localhost`, for browsers as good) the app also offers: Share (Explore, Visitors), "From this device" in a
   site's position, a Copy button next to addresses (Tailscale, Network, File sharing),
   and "Keep the screen on" in Settings → This screen (off at first, kept per browser;
   the screen stays on while the app is in view). Elsewhere they are left out, not

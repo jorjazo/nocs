@@ -48,7 +48,7 @@
       await setTailscaleHttps(on);
     } catch (e) {
       // Switching it off may cut this very answer.
-      if (!(back && e instanceof ApiError && (e.network || e.status === 502 && !e.message))) throw e;
+      if (!(back && e instanceof ApiError && e.network)) throw e;
     }
     // Once the box no longer leads its plain address here.
     if (back) setTimeout(() => location.replace(back), 1500);
@@ -91,7 +91,9 @@
         <h4 class="label muted subsection">{t.tailscale.https.title}</h4>
         {#if https.on}
           <p>{t.tailscale.https.on}</p>
-          {#if !viaHttps}
+          {#if !https.available}
+            <Banner icon="alert" tone="warning">{t.tailscale.https.unavailable}</Banner>
+          {:else if !viaHttps}
             <a class="link" href="{address}/{location.hash}">{t.tailscale.https.open}</a>
           {/if}
         {:else if !https.available}
@@ -141,6 +143,7 @@
           label={t.tailscale.leave}
           confirmLabel={t.tailscale.confirmLeave}
           busy={busy === "logout"}
+          disabled={busy !== null}
           onconfirm={() => act("logout", tailscaleLogout)} />
       {/if}
     </div>

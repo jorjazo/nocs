@@ -67,16 +67,37 @@
   type Place = { kind: "none" | "busy" } | { kind: "error"; code: number } | { kind: "found"; coords: GeolocationCoordinates };
   let place = $state.raw<Place>({ kind: "none" });
 
+  // A position may take a while, or a permission: it does not write over what came
+  // after it was asked for, nor after the fields are gone.
+  let placeToken = 0;
+  $effect(() => () => void (placeToken += 1));
+
   function locate(): void {
+    const token = ++placeToken;
+    pasteToken += 1; // a link still being read came before
+    if (pasteNote?.kind === "busy") pasteNote = null;
+    const before = [latitude, longitude];
+    const wanted = () => token === placeToken && latitude === before[0] && longitude === before[1];
     place = { kind: "busy" };
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
+        if (!wanted()) {
+          if (token === placeToken) place = { kind: "none" };
+          return;
+        }
         place = { kind: "found", coords };
         fill(deviceSource(coords, saved, editing));
       },
-      ({ code }) => (place = { kind: "error", code }),
+      ({ code }) => {
+        if (token === placeToken) place = { kind: "error", code };
+      },
       { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
     );
+  }
+
+  function forgetPlace(): void {
+    placeToken += 1;
+    if (place.kind === "busy") place = { kind: "none" };
   }
 
   function describePlace(): string {
@@ -116,6 +137,7 @@
 
   function readPaste(text: string): (() => void) | undefined {
     const token = ++pasteToken;
+    if (text.trim() !== "") forgetPlace();
     if (text.trim() === "") {
       pasteNote = null;
       return;
@@ -175,7 +197,10 @@
   <div class="sources">
     {#each shown as { key, label, name, source } (key)}
       <div class="source">
-        <Button disabled={!("position" in source)} describedby="{id}-{key}" onclick={() => fill(source)}>{label}</Button>
+        <Button disabled={!("position" in source)} describedby="{id}-{key}" onclick={() => {
+            forgetPlace();
+            fill(source);
+          }}>{label}</Button>
         <span class="caption muted" id="{id}-{key}">{describe(name, source)}</span>
       </div>
     {/each}

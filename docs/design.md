@@ -411,7 +411,7 @@ parks the mount. Observatory devices will plug into this later.
   (`/run/nocsd/https.sock`). Only root gets into the socket's directory, so on that
   socket, and nowhere else, nocsd believes `X-Forwarded-For`, `-Host` and `-Proto`:
   pairing without the passphrase works as over plain HTTP. nocs-system serves that path
-  only, whatever it is asked. While HTTPS is on, pages asked for over plain HTTP by the
+  only, whatever it is asked. While HTTPS is on (and the tailnet still gives certificates), pages asked for over plain HTTP by the
   box's MagicDNS name redirect to it (temporarily; not the API, nor the other names).
   On a PC the owner runs the `tailscale serve` command Rig shows. The certificate is
   for the name: a renamed box has HTTPS off until it is turned on again.

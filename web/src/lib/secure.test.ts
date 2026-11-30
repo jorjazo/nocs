@@ -13,6 +13,7 @@ test("a share ends shared, cancelled, or waiting for another tap", async () => {
   assert.deepEqual(given, { files: [file] });
   const fails = (name: string) => offer(file, () => Promise.reject(new DOMException("no", name)));
   assert.equal(await fails("AbortError"), "cancelled");
+  assert.equal(await fails("InvalidStateError"), "cancelled");
   assert.equal(await fails("NotAllowedError"), "needsTap");
   let thrown = "";
   await fails("DataError").catch((e: unknown) => (thrown = e instanceof Error ? e.name : "?"));

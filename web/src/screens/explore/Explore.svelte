@@ -302,7 +302,11 @@
 
   // The same one through the share sheet, where the browser has one (HTTPS).
   const sharing = new ImageShare();
-  $effect(() => () => sharing.forget());
+  const shownKind = $derived(`${camera?.device} ${!!stacked?.preview}`);
+  $effect(() => {
+    void shownKind;
+    return () => sharing.forget();
+  });
 
   // Not through act(): the shutter stays at hand meanwhile.
   async function share(url: string, name: string): Promise<void> {

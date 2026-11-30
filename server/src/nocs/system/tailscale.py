@@ -137,6 +137,12 @@ def _field(data: object, key: str) -> object:
     return cast(dict[str, object], data).get(key) if isinstance(data, dict) else None
 
 
+def _object(data: object, key: str) -> dict[str, object]:
+    """``data[key]`` where both are JSON objects, else an empty one."""
+    value = _field(data, key)
+    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+
+
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
@@ -184,7 +190,25 @@ def parse_serve(data: object, name: str, target: str) -> bool:
     port 443 for ``name`` and passes it to ``target``."""
     port = _field(_field(data, "TCP"), "443")
     handlers = _field(_field(_field(data, "Web"), f"{name}:443"), "Handlers")
-    return _field(port, "HTTPS") is True and _field(_field(handlers, "/"), "Proxy") == target
+    return _field(port, "HTTPS") is True and _proxies(handlers, target)
+
+
+def serves_only(data: object, target: str) -> bool:
+    """Whether tailscaled serves something, and nothing but HTTPS passed to ``target``:
+    whatever the names, such as one the box had before it was renamed."""
+    used = {key for key, value in _object({"serve": data}, "serve").items() if value}
+    tcp, web = _object(data, "TCP"), _object(data, "Web")
+    return (
+        used == {"TCP", "Web"}
+        and list(tcp) == ["443"]
+        and all(_proxies(_field(site, "Handlers"), target) for site in web.values())
+    )
+
+
+def _proxies(handlers: object, target: str) -> bool:
+    """Whether a site's only handler passes everything to ``target``."""
+    paths = cast(dict[str, object], handlers) if isinstance(handlers, dict) else {}
+    return list(paths) == ["/"] and _field(paths["/"], "Proxy") == target
 
 
 def parse_whois(data: object) -> Peer | None:
@@ -223,9 +247,10 @@ async def status(cli: str = CLI) -> Status | None:
     return parse_status(await _json("status", "--json", "--peers=false", cli=cli))
 
 
-async def serves(name: str, target: str, cli: str = CLI) -> bool:
-    """Whether tailscaled answers HTTPS for ``name`` and passes it to ``target``."""
-    return parse_serve(await _json("serve", "status", "--json", cli=cli), name, target)
+async def serve_status(cli: str = CLI) -> object:
+    """What ``tailscale serve status --json`` says; ``None`` if tailscaled did not answer,
+    which is not the same as serving nothing (``{}``)."""
+    return await _json("serve", "status", "--json", cli=cli)
 
 
 async def whois(address: str, cli: str = CLI) -> Peer | None:
@@ -308,13 +333,27 @@ class Tailscale:
             if current is None or current.state != "running" or current.name is None:
                 raise HelperError("failed", "the box is not on a tailnet with MagicDNS")
             if on:
-                await self._https_on(current)
-            elif await serves(current.name, _HTTPS_TARGET, self._cli):
+                await self._certificate(current)
+            # Read again: the box may have left its tailnet, or been renamed, while it
+            # waited for the certificate, which is for that name.
+            now = await status(self._cli)
+            if now is None or now.state != "running" or now.name != current.name:
+                raise HelperError("failed", "the box's name on the tailnet changed: try again")
+            serving = await serve_status(self._cli)
+            if serving is None:
+                raise HelperError("failed", "tailscaled did not answer: try again")
+            serves = parse_serve(serving, current.name, _HTTPS_TARGET)
+            if serves_only(serving, _HTTPS_TARGET) and not (on and serves):
+                # A name the box no longer has goes too: the tool turns off only this one.
+                await self._tool("serve", "reset")
+            elif serves and not on:
                 await self._tool("serve", "--yes", "--https=443", "off")
-                log.info("HTTPS is off")
+            if on and not serves:
+                await self._tool("serve", "--bg", "--yes", "--https=443", _HTTPS_TARGET)
+            log.info("HTTPS is %s for %s", "on" if on else "off", current.name)
         return {}
 
-    async def _https_on(self, box: Status) -> None:
+    async def _certificate(self, box: Status) -> None:
         name = box.name
         if name is None or not box.certifiable:
             raise HelperError(
@@ -326,8 +365,6 @@ class Tailscale:
         await self._tool(
             "cert", "--cert-file=-", "--key-file=-", name, timeout=CERT_TIMEOUT, quiet=True
         )
-        await self._tool("serve", "--bg", "--yes", "--https=443", _HTTPS_TARGET)
-        log.info("HTTPS is on for %s", name)
 
     async def _tool(self, *args: str, timeout: float = SERVE_TIMEOUT, quiet: bool = False) -> None:
         """Run ``tailscale`` with ``args``; ``HelperError("failed")`` with what it says

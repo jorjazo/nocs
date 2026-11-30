@@ -46,7 +46,7 @@ finds them. Without them, NOCS says so when a frame has to be solved.
 
 With the computer on your tailnet and HTTPS Certificates enabled in
 [Tailscale's admin console](https://login.tailscale.com/admin/dns), run the command that
-Rig → Tailscale shows:
+Rig → Tailscale shows (it needs a recent Tailscale, with Unix sockets in `serve`):
 
 ```sh
 sudo tailscale serve --bg unix:/run/nocsd/https.sock

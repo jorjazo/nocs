@@ -148,6 +148,11 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { detail?: unknown };
+    // Not nocsd's own answer (those have a detail), but Tailscale's, over HTTPS: it
+    // reaches no nocsd.
+    if (response.status >= 502 && response.status <= 504 && payload.detail === undefined) {
+      throw new ApiError(0, response.statusText);
+    }
     const retry = Number(response.headers.get("Retry-After"));
     const error = new ApiError(
       response.status,

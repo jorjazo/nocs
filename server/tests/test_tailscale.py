@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -114,11 +115,14 @@ case "$1" in
   login) cp "{answers}/login.json" "{answers}/status.json"; exec sleep 30 ;;
   serve) case "$*" in
       *" status "*) cat "{answers}/serve.json" 2>/dev/null || echo "{{}}" ;;
-      *" off") rm -f "{answers}/serve.json" ;;
+      *" off"|*" reset") rm -f "{answers}/serve.json" ;;
       *) cp "{answers}/serving.json" "{answers}/serve.json" ;;
     esac ;;
   cert) echo PRIVATE
-        if [ -f "{answers}/cert-error" ]; then cat "{answers}/cert-error" >&2; exit 1; fi ;;
+        if [ -f "{answers}/cert-error" ]; then cat "{answers}/cert-error" >&2; exit 1; fi
+        if [ -f "{answers}/after-cert.json" ]; then
+          cp "{answers}/after-cert.json" "{answers}/status.json"
+        fi ;;
   logout) echo '{{"BackendState": "NeedsLogin", "AuthURL": ""}}' > "{answers}/status.json" ;;
 esac
 """)
@@ -442,10 +446,58 @@ async def test_https_gets_a_certificate_then_serves(tools: Path) -> None:
             f"tailscale cert --cert-file=- --key-file=- {BOX_NAME}",
             f"tailscale serve --bg --yes --https=443 unix:{HTTPS_SOCKET}",
         ]
+        assert await actor.https({"on": True}) == {}  # on already
+        assert sum("--bg" in c for c in calls(tools)) == 1
         assert await actor.https({"on": False}) == {}
-        assert calls(tools)[-1] == "tailscale serve --yes --https=443 off"
+        assert calls(tools)[-1] == "tailscale serve reset"
         assert await actor.https({"on": False}) == {}  # off already: nothing to do
-        assert sum(c.endswith(" off") for c in calls(tools)) == 1
+        assert sum(c.endswith(" reset") for c in calls(tools)) == 1
+
+
+async def test_https_leaves_what_else_tailscale_serves(tools: Path) -> None:
+    shared = serve_json()
+    shared["TCP"] = {"443": {"HTTPS": True}, "8443": {"HTTPS": True}}
+    (tools / "serve.json").write_text(json.dumps(shared))
+    async with running() as actor:
+        await actor.https({"on": False})
+        assert calls(tools)[-1] == "tailscale serve --yes --https=443 off"
+
+
+async def test_https_forgets_a_name_the_box_had(tools: Path) -> None:
+    async with running() as actor:
+        for on in (True, False):
+            (tools / "calls.log").unlink(missing_ok=True)
+            (tools / "serve.json").write_text(json.dumps(serve_json(name="old.tail.ts.net")))
+            await actor.https({"on": on})
+            assert "tailscale serve reset" in calls(tools)
+            assert any("--bg" in c for c in calls(tools)) is on
+
+
+async def test_https_says_when_tailscaled_does_not_answer(tools: Path) -> None:
+    """Off is not reported done while HTTPS may still be on."""
+    (tools / "serve.json").write_text("not JSON")
+    async with running() as actor:
+        with pytest.raises(HelperError, match="did not answer"):
+            await actor.https({"on": False})
+    # And nocsd keeps what it knew, rather than show it off.
+    target = Path("/run/nocsd/https.sock")
+    (tools / "serve.json").write_text(json.dumps(serve_json()))
+    service = TailscaleService(StateStore(), perform=_no_helper, https_socket=target)
+    await service.read()
+    (tools / "serve.json").write_text("not JSON")
+    await service.read()
+    assert service.https_name == BOX_NAME
+
+
+async def test_https_is_not_switched_on_for_another_name(tools: Path) -> None:
+    """The box left its tailnet, or was renamed, while the certificate came."""
+    moved = status_json()
+    moved["Self"] = {"DNSName": "nocs.tail-other.ts.net.", "UserID": OWNER_ID}
+    (tools / "after-cert.json").write_text(json.dumps(moved))
+    async with running() as actor:
+        with pytest.raises(HelperError, match="changed"):
+            await actor.https({"on": True})
+    assert not any("--bg" in c for c in calls(tools))
 
 
 async def test_https_refuses(tools: Path) -> None:
@@ -508,7 +560,7 @@ async def test_the_state_says_whether_https_is_on(tools: Path, tmp_path: Path) -
     assert service.https_name is None
     await service.set_https(True)
     assert asked == [("tailscale.https", {"on": True}, HTTPS_TIMEOUT)]
-    assert HTTPS_TIMEOUT > CERT_TIMEOUT + SERVE_TIMEOUT + 2 * TIMEOUT
+    assert HTTPS_TIMEOUT > CERT_TIMEOUT + 2 * SERVE_TIMEOUT + 3 * TIMEOUT
     assert https() == TailscaleHttps(on=True, available=True, target=target)
     assert service.https_name == BOX_NAME
     (tools / "serve.json").unlink()
@@ -576,10 +628,9 @@ def test_the_owners_phone_pairs_over_https(https_settings: Settings) -> None:
         me = phone.get("/api/auth").json()["device"]["id"]
         gone = phone.delete(f"/api/auth/devices/{me}", headers=origin)
         assert gone.status_code == 204
-        assert any(
-            c.startswith(f"{SECURE_COOKIE}=") and "Secure" in c
-            for c in gone.headers.get_list("set-cookie")
-        )
+        cleared = gone.headers.get_list("set-cookie")
+        for name in (COOKIE, SECURE_COOKIE):
+            assert any(c.startswith(f"{name}=") and "Secure" in c for c in cleared), name
 
 
 def test_a_paired_device_stays_paired_when_https_comes_and_goes(https_settings: Settings) -> None:
@@ -641,9 +692,20 @@ def test_forwarded_headers_count_only_on_the_socket(https_settings: Settings) ->
         assert "set-cookie" not in response.headers
 
 
+def wait_for_https(client: TestClient, on: bool) -> None:
+    """Until nocsd has read Tailscale's status, which it does in the background."""
+    pair_owner(client)
+    for _ in range(200):
+        now = client.get("/api/state").json()["state"]["tailscale"]
+        if now is not None and now["https"]["on"] is on:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"HTTPS is not {'on' if on else 'off'} yet")
+
+
 def test_the_tailnet_name_leads_to_https(https_settings: Settings, tools: Path) -> None:
     with client(https_settings, PHONE_IP) as phone:
-        phone.get("/api/auth")  # the status is read by now
+        wait_for_https(phone, on=True)
         moved = phone.get("/some/page?a=1", follow_redirects=False)
         assert moved.status_code == 307
         assert moved.headers["location"] == f"https://{BOX_NAME}/some/page?a=1"
@@ -654,7 +716,16 @@ def test_the_tailnet_name_leads_to_https(https_settings: Settings, tools: Path) 
             assert response.status_code == 404, host  # no web app in this test
     (tools / "serve.json").unlink()
     with client(https_settings, PHONE_IP) as phone:
-        assert phone.get("/", follow_redirects=False).status_code == 404  # HTTPS is off
+        wait_for_https(phone, on=False)
+        assert phone.get("/", follow_redirects=False).status_code == 404
+    # On, but the tailnet gives no certificates any more: nobody is sent there.
+    (tools / "serve.json").write_text(
+        json.dumps(serve_json(f"unix:{https_settings.tailscale_socket}"))
+    )
+    (tools / "status.json").write_text(json.dumps(status_json(certs=False)))
+    with client(https_settings, PHONE_IP) as phone:
+        wait_for_https(phone, on=True)
+        assert phone.get("/", follow_redirects=False).status_code == 404
 
 
 def test_browsers_ask_for_the_page_each_time(https_settings: Settings, tmp_path: Path) -> None:
@@ -738,18 +809,32 @@ async def test_nocsd_listens_on_both(tools: Path, tmp_path: Path) -> None:
             )
             assert paired.status_code == 201, paired.text
             token = paired.cookies[SECURE_COOKIE]
-        async with websockets.unix_connect(
-            str(path),
-            uri=f"ws://{BOX_NAME}/api/ws",
-            origin=websockets.Origin(f"https://{BOX_NAME}"),
-            additional_headers={
-                **{k: v for k, v in forwarded().items() if k != "Host"},
-                "Cookie": f"{SECURE_COOKIE}={token}",
-            },
-        ) as ws:
+
+        def connect(
+            origin: str = f"https://{BOX_NAME}", by_tailscale: bool = True
+        ) -> websockets.connect:
+            said = {k: v for k, v in forwarded().items() if k != "Host"} if by_tailscale else {}
+            return websockets.unix_connect(
+                str(path),
+                uri="ws://localhost/api/ws",  # the Host tailscaled sends
+                origin=websockets.Origin(origin),
+                additional_headers={**said, "Cookie": f"{SECURE_COOKIE}={token}"},
+            )
+
+        for refused in (
+            connect(origin=f"http://{BOX_NAME}"),  # a page that came over plain HTTP
+            connect(origin="https://evil.example"),
+            connect(origin="http://localhost", by_tailscale=False),
+        ):
+            with pytest.raises(websockets.InvalidStatus) as status_error:
+                await refused
+            assert status_error.value.response.status_code == 403
+        async with connect() as ws:
             await ws.send(json.dumps({"type": "hello"}))
             assert json.loads(await ws.recv())["type"] == "snapshot"
     finally:
         nocsd.terminate()
         code = await anyio.to_thread.run_sync(nocsd.wait, 30)
     assert code == 0, "".join(lines)
+    # The log says who asked, not the socket.
+    assert any(f'{PHONE_IP}:0 - "POST /api/auth/pair/tailscale' in line for line in lines)

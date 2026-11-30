@@ -42,7 +42,7 @@ FRESH = 30.0
 LOGIN_TIMEOUT = tailscale.LINK_WAIT + 2 * tailscale.TIMEOUT
 """Seconds nocs-system gets for ``tailscale.login``: it waits for the link itself."""
 
-HTTPS_TIMEOUT = tailscale.CERT_TIMEOUT + 2 * (tailscale.SERVE_TIMEOUT + tailscale.TIMEOUT)
+HTTPS_TIMEOUT = tailscale.CERT_TIMEOUT + 2 * tailscale.SERVE_TIMEOUT + 4 * tailscale.TIMEOUT
 """Seconds nocs-system gets for ``tailscale.https``: it waits for a certificate."""
 
 type Perform = Callable[[str, Message, float], Awaitable[Message]]
@@ -83,12 +83,13 @@ class TailscaleService:
 
     async def read(self) -> Status | None:
         box = await tailscale.status(self._cli)
-        https = (
-            box is not None
-            and box.name is not None
-            and self._target is not None
-            and await tailscale.serves(box.name, self._target, self._cli)
-        )
+        https = False
+        if box is not None and box.name is not None and self._target is not None:
+            serving = await tailscale.serve_status(self._cli)
+            if serving is not None:
+                https = tailscale.parse_serve(serving, box.name, self._target)
+            elif self._status is not None and self._status.name == box.name:
+                https = self._https  # no answer this time
         self._status, self._https = box, https
         self._read_at = anyio.current_time()
         state = _state(box, https, self._target)
@@ -120,8 +121,10 @@ class TailscaleService:
 
     @property
     def https_name(self) -> str | None:
-        """The box's name on the tailnet, while it answers there over HTTPS."""
-        return self._status.name if self._https and self._status is not None else None
+        """The box's name on the tailnet, while it answers there over HTTPS (and the
+        tailnet still gives it certificates: without one, nobody can be sent there)."""
+        box = self._status
+        return box.name if self._https and box is not None and box.certifiable else None
 
     def _wake(self) -> None:
         """Read again sooner: a sign-in may be pending now."""

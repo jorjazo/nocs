@@ -39,9 +39,8 @@ class HttpsMiddleware:
             await self._app(scope, receive, send)
             return
         if self._proxied(scope):
-            forwarded = _forwarded(scope)
-            if forwarded is not None:
-                await self._app(forwarded, receive, send)
+            if _restore(scope):
+                await self._app(scope, receive, send)
             elif scope["type"] == "websocket":
                 await WebSocketClose(code=1008)(scope, receive, send)
             else:
@@ -79,26 +78,25 @@ class HttpsMiddleware:
         return str(HTTPConnection(scope).url.replace(scheme="https", netloc=name))
 
 
-def _forwarded(scope: Scope) -> Scope | None:
-    """``scope`` as the browser made the request; ``None`` without Tailscale's headers."""
+def _restore(scope: Scope) -> bool:
+    """Make ``scope`` the request as the browser made it; whether Tailscale's headers
+    say what that was. In place: uvicorn logs it once it is answered."""
     headers = Headers(scope=scope)
     client, host = headers.get("x-forwarded-for"), headers.get("x-forwarded-host")
     if client is None or not host:
-        return None
+        return False
     try:
         address = str(ip_address(client))
         host_header = host.encode("latin-1")
     except ValueError:
-        return None
+        return False
     secure = headers.get("x-forwarded-proto") == "https"
-    scheme = ("wss" if secure else "ws") if scope["type"] == "websocket" else None
-    return {
-        **scope,
-        "client": (address, 0),
-        "scheme": scheme or ("https" if secure else "http"),
-        "server": (host, 443 if secure else 80),
-        "headers": [
-            *((k, v) for k, v in scope["headers"] if k != b"host"),
-            (b"host", host_header),
-        ],
-    }
+    plain, tls = ("ws", "wss") if scope["type"] == "websocket" else ("http", "https")
+    scope["client"] = (address, 0)
+    scope["scheme"] = tls if secure else plain
+    scope["server"] = (host, 443 if secure else 80)
+    scope["headers"] = [
+        *((k, v) for k, v in scope["headers"] if k != b"host"),
+        (b"host", host_header),
+    ]
+    return True

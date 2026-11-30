@@ -192,6 +192,14 @@
   // The same picture for the phone's share sheet, where the browser has one (HTTPS).
   const sharing = new ImageShare();
   $effect(() => () => sharing.forget());
+  // A picture kept for a second tap is not of what the view goes on to (the state
+  // changes all the time: only these two count).
+  let subject: { kind: string; name: string | null } | null = null;
+  $effect(() => {
+    const next = { kind, name: object?.name ?? null };
+    if (subject && (next.kind !== subject.kind || (subject.name !== null && next.name !== subject.name))) sharing.forget();
+    subject = next;
+  });
   let failed = $state("");
 
   // A video image is the one on screen, which the page has: nothing to ask the box.
@@ -215,7 +223,7 @@
     try {
       const response = await fetch(`/api/visit/${asked}.jpg`, { credentials: "same-origin" });
       if (!response.ok) {
-        failed = response.status === 404 ? v.notReady : response.status === 401 ? v.closed : v.failed;
+        failed = { 401: v.closed, 404: v.notReady, 502: v.unreachable }[response.status] ?? v.failed;
         return null;
       }
       const blob = await response.blob();

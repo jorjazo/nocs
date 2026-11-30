@@ -24,7 +24,8 @@ export async function offer(file: File, share: (data: ShareData) => Promise<void
     return "shared";
   } catch (e) {
     const name = e instanceof Error || e instanceof DOMException ? e.name : "";
-    if (name === "AbortError") return "cancelled";
+    // Cancelled, or a sheet is open already (a double tap).
+    if (name === "AbortError" || name === "InvalidStateError") return "cancelled";
     if (name === "NotAllowedError") return "needsTap";
     throw e;
   }
