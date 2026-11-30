@@ -30,7 +30,7 @@
   let error = $state("");
   // Refused because a job runs: offer to eject anyway.
   let refused = $state<string | null>(null);
-  let ejected = $state<string | null>(null);
+  let ejected = $state<{ id: string; label: string } | null>(null);
 
   async function eject(id: string, label: string, force = false): Promise<void> {
     busy = id;
@@ -39,7 +39,7 @@
     ejected = null;
     try {
       await ejectDrive(id, force);
-      ejected = label;
+      ejected = { id, label };
     } catch (e) {
       error = errorText(e, t);
       // A frame being saved refuses a forced eject too: the message says to retry.
@@ -136,10 +136,13 @@
       </DeviceRow>
     {/each}
   </ul>
-  {#if error}<p class="error">{error}</p>{/if}
-  {#if ejected}<p class="muted" role="status">{t.drives.ejected(ejected)}</p>{/if}
-  {#if formatted}<p class="muted" role="status">{t.drives.formatted(formatted)}</p>{/if}
 {/if}
+<!-- Outside the list: a drive ejected, or lost while being formatted, may leave it empty. -->
+{#if error}<p class="error">{error}</p>{/if}
+{#if ejected && !drives.some((d) => d.id === ejected?.id)}
+  <p class="muted" role="status">{t.drives.ejected(ejected.label)}</p>
+{/if}
+{#if formatted}<p class="muted" role="status">{t.drives.formatted(formatted)}</p>{/if}
 
 {#if formatting}
   <Sheet title={t.drives.formatTitle(formatting.title)} onclose={() => (formatting = null)}>

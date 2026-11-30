@@ -265,7 +265,7 @@ export const en = {
     eject: "Eject",
     ejectAnyway: "Eject anyway",
     confirmEject: "Tap again to eject",
-    ejected: (label: string) => `${label} can be unplugged.`,
+    ejected: (label: string) => `${label} can be unplugged. To use or format it, plug it in again.`,
     notMounted: "Not mounted",
     unplug: "Ejected: unplug it, or plug it in again to use it",
     format: "Format…",
