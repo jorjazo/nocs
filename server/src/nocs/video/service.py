@@ -871,8 +871,7 @@ class _Restore:
     binning: int
     controls: dict[str, float]
     switches: dict[str, str]
-    """Property -> the element that was on: the video format (ZWO's also applies to
-    exposures) and the stream's depth."""
+    """Property -> the element that was on: the video format and the stream's depth."""
 
     @classmethod
     def of(cls, camera: Camera) -> _Restore:
@@ -891,7 +890,12 @@ class _Restore:
 
     async def apply(self, camera: Camera) -> None:
         sensor = camera.sensor
+        # The video format is that of exposures too: they want the camera's full depth,
+        # whatever it was before (a video cut short may have left it in 8 bits).
+        raw = await camera.set_raw_format()
         for name, element in self.switches.items():
+            if raw and name == "CCD_VIDEO_FORMAT":
+                continue
             prop = camera.prop(name)
             if not prop.switch(element):
                 values = {e: e == element for e in prop.elements}

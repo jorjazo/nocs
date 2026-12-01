@@ -243,8 +243,15 @@ def mtf_parameters(
     """Shadows clipping point and midtones balance (data normalised to 0..1) that put
     the median of ``sample`` (no NaNs) at ``target_background``."""
     median = float(np.median(sample))
-    mad = float(np.median(np.abs(sample - median))) * 1.4826
-    shadows = min(max(median + shadows_sigma * mad, 0.0), 1.0)
+    deviations = np.abs(sample - median)
+    noise = float(np.median(deviations)) * 1.4826
+    if noise == 0.0:
+        # Most of the sample has one value: the noise is under the data's step (a dark
+        # sky in 8 bits), and the step stands in for it. Without it the channel would
+        # not be stretched, and a colour frame would lose its red and blue.
+        other = deviations[deviations > 0]
+        noise = max(float(other.min()) if other.size else 0.0, 1 / 65535)
+    shadows = min(max(median + shadows_sigma * noise, 0.0), 1.0)
     scale = max(1.0 - shadows, 1e-6)
     x = (median - shadows) / scale
     midtones = (

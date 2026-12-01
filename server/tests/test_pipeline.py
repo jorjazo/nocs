@@ -45,7 +45,7 @@ def star_field(
     return np.clip(image, 0, 65535).astype(np.uint16)
 
 
-def write_fits(path: Path, data: NDArray[np.uint16], **header: str) -> str:
+def write_fits(path: Path, data: NDArray[np.uint16] | NDArray[np.uint8], **header: str) -> str:
     hdu = _fits.PrimaryHDU(data)
     for key, value in header.items():
         hdu.header[key] = value
@@ -171,6 +171,32 @@ def test_midtone_point_turns_mid_grey() -> None:
     shadows, midtones = mtf_parameters(data, 0.25)
     point = np.array([midtone_point(shadows, midtones)], dtype=np.float32)
     assert float(apply_mtf(point, shadows, midtones)[0]) == pytest.approx(0.5, abs=1e-4)
+
+
+def test_a_dark_sky_in_8_bits_keeps_its_red_and_blue(tmp_path: Path) -> None:
+    # Red and blue sit on one value but for a few pixels: their deviation is zero. Only
+    # green, interpolated between two values, has one. The preview was all green.
+    rng = np.random.default_rng(5)
+    sky = np.full((1080, 1920), 262.0)  # 12-bit values
+    sky[0::2, 0::2], sky[1::2, 1::2] = 258, 304
+    frame = (np.rint(sky + rng.normal(0, 3, sky.shape)).astype(np.uint16) >> 4).astype(np.uint8)
+    source = write_fits(tmp_path / "sky.fits", frame, BAYERPAT="RGGB")
+    preview = str(tmp_path / "sky.jpg")
+    result = analyze(source, preview)
+    assert all(0 < s.shadows < s.midtones < 0.2 for s in result.stretch)
+    image = read_jpeg(preview)
+    for channel in range(3):
+        assert 30 < float(np.median(image[..., channel])) < 90
+
+
+def test_a_channel_of_one_value_is_stretched_too() -> None:
+    flat = np.full((64, 64), 0.0625, dtype=np.float32)
+    shadows, midtones = mtf_parameters(flat, 0.25)
+    assert float(apply_mtf(flat, shadows, midtones)[0, 0]) == pytest.approx(0.25, abs=0.01)
+    # Black stays black, and white white.
+    for value in (0.0, 1.0):
+        flat = np.full((64, 64), value, dtype=np.float32)
+        assert float(apply_mtf(flat, *mtf_parameters(flat, 0.25))[0, 0]) == value
 
 
 def test_color_preview_keeps_red_red(tmp_path: Path) -> None:
