@@ -136,7 +136,7 @@ def analyze(
         else data
     )
     stretches: list[Stretch] = []
-    stretched = stretch(_downscale(image, width), applied=stretches)
+    stretched = stretch(_downscale(image, width), step=quantization(data), applied=stretches)
     if bottom_up:
         stretched = np.ascontiguousarray(stretched[::-1])
     write_jpeg(Path(preview_path), stretched)
@@ -188,7 +188,7 @@ def picture(fits_path: str, jpeg_path: str, bayer: str | None = None) -> tuple[i
         if pattern is not None
         else data
     )
-    stretched = stretch(image.astype(np.float32))
+    stretched = stretch(image.astype(np.float32), step=quantization(data))
     if bottom_up:
         stretched = np.ascontiguousarray(stretched[::-1])
     write_jpeg(Path(jpeg_path), stretched)
@@ -217,12 +217,14 @@ def stretch(
     target_background: float = 0.25,
     shadows_sigma: float = -2.8,
     *,
+    step: int = 1,
     applied: list[Stretch] | None = None,
 ) -> NDArray[np.uint8]:
     """Automatic midtones-transfer stretch to 8 bits, each channel on its own.
 
     The usual "screen stretch": clip shadows a few MADs below the median and map
-    the median to ``target_background``. Statistics come from a subsample. The
+    the median to ``target_background``. Statistics come from a subsample. ``step``
+    is the one of the frame's values (``quantization``), in 16-bit ADU. The
     parameters chosen for each channel, in the image's order, are appended to
     ``applied`` when given.
     """
@@ -230,21 +232,37 @@ def stretch(
     out = np.empty(channels.shape, dtype=np.uint8)
     for c in range(channels.shape[2]):
         data = channels[..., c] / np.float32(65535.0)
-        shadows, midtones = mtf_parameters(data[::2, ::2], target_background, shadows_sigma)
+        shadows, midtones = mtf_parameters(
+            data[::2, ::2], target_background, shadows_sigma, step / 65535
+        )
         if applied is not None:
             applied.append(Stretch(shadows, midtone_point(shadows, midtones)))
         out[..., c] = (apply_mtf(data, shadows, midtones) * 255).astype(np.uint8)
     return out[..., 0] if image.ndim == 2 else out
 
 
+def quantization(data: Mono16) -> int:
+    """The step between the frame's values: 256 for 8 bits, 16 for 12, 1 for 16."""
+    present = np.flatnonzero(np.bincount(data[::4, ::4].ravel()))
+    # A frame of one value has no step of its own; 8 bits is the coarsest there is.
+    return min(max(int(np.gcd.reduce(present)) if present.size else 1, 1), 256)
+
+
 def mtf_parameters(
-    sample: Image, target_background: float = 0.25, shadows_sigma: float = -2.8
+    sample: Image,
+    target_background: float = 0.25,
+    shadows_sigma: float = -2.8,
+    step: float = 1 / 65535,
 ) -> tuple[float, float]:
     """Shadows clipping point and midtones balance (data normalised to 0..1) that put
     the median of ``sample`` (no NaNs) at ``target_background``."""
     median = float(np.median(sample))
     mad = float(np.median(np.abs(sample - median))) * 1.4826
-    shadows = min(max(median + shadows_sigma * mad, 0.0), 1.0)
+    # Values ``step`` apart have at least the noise of the rounding, whatever the
+    # deviation says: of a dark sky in 8 bits it is zero, or float error once scaled
+    # down, and a channel stretched by it would lose its colour or turn into blotches.
+    noise = max(mad, step / math.sqrt(12))
+    shadows = min(max(median + shadows_sigma * noise, 0.0), 1.0)
     scale = max(1.0 - shadows, 1e-6)
     x = (median - shadows) / scale
     midtones = (

@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from weakref import WeakKeyDictionary
 
-from nocs.devices.base import Device, DeviceError, DeviceInterface, event_device
+from nocs.devices.base import (
+    Device,
+    DeviceError,
+    DeviceInterface,
+    DeviceUnresponsive,
+    event_device,
+)
 from nocs.indi import (
     BlobElement,
     BlobMode,
@@ -17,13 +25,21 @@ from nocs.indi import (
     Permission,
     Property,
     PropertyDefined,
+    PropertyDeleted,
     PropertyState,
     PropertyUpdated,
     TextElement,
 )
 
+log = logging.getLogger(__name__)
+
 DOWNLOAD_MARGIN = 60.0
 """Extra time allowed beyond the exposure for readout and transfer."""
+
+FORMAT_TIMEOUT = 10.0
+"""Seconds the driver has to change the camera's format, which it does at once."""
+STALE_OK = 1.0
+"""Seconds for the format to change after an Ok that shows another."""
 
 
 class FrameType(StrEnum):
@@ -88,6 +104,34 @@ _STREAM_PROPERTIES = (
     "RECORD_OPTIONS",
 )
 _RECORDING = ("RECORD_ON", "RECORD_DURATION_ON", "RECORD_FRAME_ON")
+# The sensor's values at their full depth: RAW16, or Y16 for SVBony's mono cameras.
+_RAW_FORMATS = ("RAW16", "Y16")
+_EIGHT_BIT_CAMERAS = ("ASI120", "ASI130")
+"""Cameras whose 16 bits ZWO's driver does not support: their format is left alone."""
+
+_refused: WeakKeyDictionary[IndiClient, set[str]] = WeakKeyDictionary()
+"""Cameras whose driver did not take the raw format, until their properties go away (a
+new connection to indiserver is a new client)."""
+
+_changes: set[asyncio.Task[bool]] = set()
+"""Changes of format under way; asyncio itself keeps no task alive."""
+
+
+def _remember_refusal(client: IndiClient, name: str) -> None:
+    refused = _refused.setdefault(client, set())
+    refused.add(name)
+
+    def on_event(event: IndiEvent) -> None:
+        match event:
+            case PropertyDeleted(device=device, name=deleted) if device == name and (
+                deleted in (None, "CCD_VIDEO_FORMAT")
+            ):
+                refused.discard(name)
+                remove()
+            case _:
+                pass
+
+    remove = client.add_listener(on_event)
 
 
 class Camera(Device):
@@ -399,6 +443,79 @@ class Camera(Device):
             raise ValueError("exposure must not be negative")
         if frame_type is not None and frame_type is not self.frame_type:
             await self.set_frame_type(frame_type)
+        await self.set_raw_format()
+
+    @property
+    def raw_format(self) -> str | None:
+        """The element of ``CCD_VIDEO_FORMAT`` for frames at the sensor's full depth;
+        ``None`` for cameras without one, whose format is left alone."""
+        if not self.has("CCD_VIDEO_FORMAT") or any(n in self.name for n in _EIGHT_BIT_CAMERAS):
+            return None
+        names = self.prop("CCD_VIDEO_FORMAT").elements
+        return next((n for end in _RAW_FORMATS for n in names if n.endswith(end)), None)
+
+    async def set_raw_format(self) -> bool:
+        """Have the camera send its full depth; whether it does.
+
+        ``CCD_VIDEO_FORMAT`` (ZWO, Player One, SVBony) is the format of exposures too,
+        and drivers save it and load it when they connect: a video in 8 bits that could
+        not put it back (the camera unplugged) would leave every frame after it in 8
+        bits. ``CCD_CAPTURE_FORMAT`` does not follow it, so it does not tell. A driver
+        that does not take the format keeps its own, and is not asked again until it
+        reconnects: an exposure does not fail for it.
+        """
+        wanted = self.raw_format
+        if wanted is None:
+            return False
+        prop = self.prop("CCD_VIDEO_FORMAT")
+        if prop.switch(wanted):
+            return True
+        # Drivers refuse a change while they stream.
+        if self.streaming or self.name in _refused.get(self.client, ()):
+            return False
+        # Cancelled half way, the driver would change the format and lose the region.
+        change = asyncio.create_task(self._change_format(wanted))
+        _changes.add(change)
+        change.add_done_callback(_changes.discard)
+        try:
+            return await asyncio.shield(change)
+        except asyncio.CancelledError:
+            await asyncio.wait({change}, timeout=FORMAT_TIMEOUT)
+            if change.done() and not change.cancelled() and (error := change.exception()):
+                log.warning("%s: changing the format: %s", self.name, error)
+            raise
+
+    async def _change_format(self, wanted: str) -> bool:
+        region = self.region
+        values = {n: n == wanted for n in self.prop("CCD_VIDEO_FORMAT").elements}
+        try:
+            # A driver that keeps its format may well answer Ok: the switch tells.
+            await self.command("CCD_VIDEO_FORMAT", values, timeout=FORMAT_TIMEOUT)
+
+            # That Ok may also be of a change before (ZWO's driver sends two for each).
+            def set_or_gone(client: IndiClient) -> bool:
+                prop = client.get_property(self.name, "CCD_VIDEO_FORMAT")
+                return prop is None or prop.switch(wanted)
+
+            with contextlib.suppress(TimeoutError):
+                await self.client.wait_for(set_or_gone, STALE_OK)
+            taken = self.prop("CCD_VIDEO_FORMAT").switch(wanted)
+            why = "the driver kept its own"
+        except DeviceUnresponsive:
+            raise
+        except DeviceError as e:
+            if not self.has("CCD_VIDEO_FORMAT"):
+                raise  # the camera went away
+            taken, why = False, str(e)
+        if not taken:
+            log.warning("%s does not take the format %s: %s", self.name, wanted, why)
+            _remember_refusal(self.client, self.name)
+        # The driver goes back to the whole sensor with the format. Only a region it
+        # changed is sent again: a binned whole frame is reported a few pixels smaller,
+        # and sent back it would become the region.
+        if self.region != region:
+            await self.set_region(region)
+        return taken
 
     # -- video stream (INDI's StreamManager) -------------------------------------------
 

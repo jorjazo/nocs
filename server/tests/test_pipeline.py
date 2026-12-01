@@ -20,6 +20,7 @@ from nocs.imaging.pipeline import (
     midtone_point,
     mtf_parameters,
     picture,
+    quantization,
 )
 
 _fits: Any = fits  # untyped library; see nocs.imaging.pipeline
@@ -45,7 +46,7 @@ def star_field(
     return np.clip(image, 0, 65535).astype(np.uint16)
 
 
-def write_fits(path: Path, data: NDArray[np.uint16], **header: str) -> str:
+def write_fits(path: Path, data: NDArray[np.uint16] | NDArray[np.uint8], **header: str) -> str:
     hdu = _fits.PrimaryHDU(data)
     for key, value in header.items():
         hdu.header[key] = value
@@ -171,6 +172,47 @@ def test_midtone_point_turns_mid_grey() -> None:
     shadows, midtones = mtf_parameters(data, 0.25)
     point = np.array([midtone_point(shadows, midtones)], dtype=np.float32)
     assert float(apply_mtf(point, shadows, midtones)[0]) == pytest.approx(0.5, abs=1e-4)
+
+
+@pytest.mark.parametrize("size", [(1080, 1920), (2180, 3864), (3008, 3008)])
+@pytest.mark.parametrize("sigma", [1, 2, 4])
+def test_a_dark_sky_in_8_bits_keeps_its_red_and_blue(
+    tmp_path: Path, size: tuple[int, int], sigma: float
+) -> None:
+    # Most of a channel sits on one value: its deviation is zero, or float error once
+    # scaled down. The preview was all green, or blotches.
+    rng = np.random.default_rng(5)
+    sky = np.full(size, 262.0)  # 12-bit values
+    sky[0::2, 0::2], sky[1::2, 1::2] = 258, 304
+    values = np.rint(sky + rng.normal(0, sigma, sky.shape)).astype(np.uint16) >> 4
+    source = write_fits(tmp_path / "sky.fits", values.astype(np.uint8), BAYERPAT="RGGB")
+    preview = str(tmp_path / "sky.jpg")
+    result = analyze(source, preview)
+    assert all(0 < s.shadows < s.midtones < 0.2 for s in result.stretch)
+    image = read_jpeg(preview)
+    for channel in range(3):
+        assert 30 < float(np.median(image[..., channel])) < 90
+        assert float(np.mean(image[..., channel] < 2)) < 0.15
+        assert float(np.mean(image[..., channel] > 200)) < 0.01
+
+
+@pytest.mark.parametrize(("scale", "step"), [(256, 256), (16, 16), (1, 1)])
+def test_the_step_of_the_values(scale: int, step: int) -> None:
+    rng = np.random.default_rng(6)
+    data = (rng.integers(10, 200, (256, 256)) * scale).astype(np.uint16)
+    assert quantization(data) == step
+    assert quantization(np.zeros((16, 16), dtype=np.uint16)) == 1
+    assert quantization(np.full((16, 16), 5000, dtype=np.uint16)) == 256
+
+
+def test_a_channel_of_one_value_is_stretched_too() -> None:
+    flat = np.full((64, 64), 0.0625, dtype=np.float32)
+    shadows, midtones = mtf_parameters(flat, 0.25)
+    assert float(apply_mtf(flat, shadows, midtones)[0, 0]) == pytest.approx(0.25, abs=0.01)
+    # Black stays black, and white white.
+    for value in (0.0, 1.0):
+        flat = np.full((64, 64), value, dtype=np.float32)
+        assert float(apply_mtf(flat, *mtf_parameters(flat, 0.25))[0, 0]) == value
 
 
 def test_color_preview_keeps_red_red(tmp_path: Path) -> None:

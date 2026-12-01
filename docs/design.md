@@ -328,6 +328,12 @@ stopping it before a FAT drive's 4 GB limit or a full drive.
   exposure only when its stream starts. Gain applies at once.
 - ZWO cameras stream with `BandWidth` at 90 and `HighSpeedMode` on (their defaults
   halve the frame rate); the video puts both back when it stops.
+- The video format of ZWO, Player One and SVBony cameras (`CCD_VIDEO_FORMAT`) is the
+  format of exposures too, and their drivers save it and load it when they connect.
+  So the video ends at the camera's full depth (RAW16, or Y16) whatever it found, and
+  every exposure sets it when it is another: a video cut short by an unplugged camera
+  cannot leave the frames after it in 8 bits. The ASI120 and ASI130, and cameras whose
+  driver does not take it, keep theirs.
 - The depth offered is what is recorded: RAW8 or RAW16 where the camera has video
   formats, else the sensor's own (the stream manager records frames as read).
 - Each recording is listed with its frames, its frame rate from the file's
