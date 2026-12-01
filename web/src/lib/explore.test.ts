@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isOpen, parseOpen, solvedShown, speedStep, stretched, untilMeridian } from "./explore.ts";
+import { databaseFor, isOpen, parseOpen, solvedShown, speedStep, stretched, untilMeridian } from "./explore.ts";
 import { siderealTime } from "./polar.ts";
 
 test("panes start open lying down and folded upright", () => {
@@ -49,4 +49,15 @@ test("the focuser's speed scales its step, a step at least", () => {
   assert.equal(speedStep(100, 2), 200);
   assert.equal(speedStep(1, 0.5), 1);
   assert.equal(speedStep(15, 0.5), 8);
+});
+
+test("a field smaller than every database is made for is worth trying", () => {
+  const d50 = { min_fov: 0.2, max_fov: 6 };
+  const w08 = { min_fov: 20, max_fov: 80 };
+  assert.equal(databaseFor(2.3, [d50]), true);
+  assert.equal(databaseFor(0.129, [d50]), true);
+  assert.equal(databaseFor(0.129, [d50, w08]), true);
+  assert.equal(databaseFor(12, [d50, w08]), false);
+  assert.equal(databaseFor(12, [d50]), false);
+  assert.equal(databaseFor(2.3, []), false);
 });

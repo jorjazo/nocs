@@ -47,6 +47,15 @@ export function solvedShown(
   return Math.abs(middle - Date.parse(solution.taken)) < 1500;
 }
 
+// Whether a star database installed is worth trying on a field so high (degrees): one
+// made for it, or any for a field smaller than all are made for (the server's rule).
+export function databaseFor(height: number, databases: readonly { min_fov: number; max_fov: number }[]): boolean {
+  return (
+    databases.some((d) => d.min_fov <= height && height <= d.max_fov) ||
+    (databases.length > 0 && databases.every((d) => height < d.min_fov))
+  );
+}
+
 // The automatic stretch of a channel (ADR 0054): what part of the 16-bit scale (0..1)
 // ends up how bright (0..1). Black at `shadows` and below, mid grey at `midtones`.
 export function stretched(value: number, stretch: { shadows: number; midtones: number }): number {

@@ -4,6 +4,8 @@ from nocs.devices.base import Device, DeviceInterface
 from nocs.indi import NumberElement, PropertyState
 
 MOVE_TIMEOUT = 120.0
+POLL = 1.0
+"""Seconds between questions about where a move is."""
 
 
 class Focuser(Device):
@@ -81,12 +83,18 @@ class Focuser(Device):
             raise ValueError(f"position {position} outside 0..{limit}")
 
     async def move_to(self, position: int, timeout: float = MOVE_TIMEOUT) -> None:
+        """Move, and wait until the focuser is there.
+
+        The ZWO EAF's driver can say Ok a step before the end, and then sends no position
+        until it changes by more than five: without asking, the last one never came.
+        """
         self.check_position(position)
         await self.command(
             "ABS_FOCUS_POSITION",
             {"FOCUS_ABSOLUTE_POSITION": position},
             timeout=timeout,
             done=lambda p: round(p.number("FOCUS_ABSOLUTE_POSITION")) == position,
+            poll=POLL,
         )
 
     async def move_by(self, steps: int, timeout: float = MOVE_TIMEOUT) -> None:

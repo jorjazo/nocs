@@ -72,6 +72,123 @@ def test_binned_hfr_is_in_unbinned_pixels() -> None:
     assert hfr == pytest.approx(3.0 * math.sqrt(2 * math.log(2)), rel=0.2)
 
 
+def with_hot_pixels(image: NDArray[np.uint16], count: int = 30) -> NDArray[np.uint16]:
+    """Single pixels as bright as the stars, as an uncooled camera has them."""
+    rng = np.random.default_rng(7)
+    hot = image.copy()
+    rows = rng.integers(20, image.shape[0] - 20, count)
+    columns = rng.integers(20, image.shape[1] - 20, count)
+    hot[rows, columns] += rng.integers(2000, 30000, count).astype(np.uint16)
+    return hot
+
+
+@pytest.mark.parametrize("binned", [False, True])
+@pytest.mark.parametrize("sigma", [2.0, 4.0, 7.0])
+def test_hot_pixels_are_not_stars(binned: bool, sigma: float) -> None:
+    # They outnumber the stars, so they were the median: the HFR stayed at 0.9 px
+    # whatever the focus, and autofocus had no curve.
+    field = star_field(1200, 900, 14, sigma=sigma)
+    stars, hfr = measure_stars(field, binned=binned)
+    count, measured = measure_stars(with_hot_pixels(field), binned=binned)
+    assert hfr is not None
+    assert measured == pytest.approx(hfr, rel=0.08)
+    assert abs(count - stars) <= 2
+
+
+@pytest.mark.parametrize("binned", [False, True])
+def test_hot_pixels_alone_are_no_stars(binned: bool) -> None:
+    rng = np.random.default_rng(2)
+    dark = rng.normal(1000, 10, (900, 1200)).astype(np.uint16)
+    assert measure_stars(with_hot_pixels(dark), binned=binned) == (0, None)
+
+
+def test_hot_pixels_of_a_bayer_mosaic() -> None:
+    # Each colour has its own level, far apart next to a dim hot pixel.
+    rng = np.random.default_rng(4)
+    mosaic = rng.normal(1000, 10, (900, 1200))
+    mosaic[0::2, 1::2] += 2500
+    mosaic[1::2, 0::2] += 2500
+    mosaic[1::2, 1::2] += 900
+    assert measure_stars(with_hot_pixels(mosaic.astype(np.uint16)), binned=True) == (0, None)
+
+
+def sampled_stars(
+    sigma: float, response: tuple[float, float, float, float], peaks: tuple[float, float]
+) -> NDArray[np.uint16]:
+    """100 stars anywhere on the pixels, whose light each pixel gathers over its area as
+    a sensor does, times the response of its place in the Bayer cell."""
+    rng = np.random.default_rng(8)
+    image = rng.normal(1000, 10, (1000, 1500))
+    side = np.arange(-12, 13)
+    edge = np.vectorize(math.erf)
+    cell = np.array(response)
+    for k in range(100):
+        x = 60 + 140 * (k % 10) + rng.uniform(-1, 1)
+        y = 60 + 95 * (k // 10) + rng.uniform(-1, 1)
+        ix, iy = round(x), round(y)
+        width = sigma * math.sqrt(2)
+        across = (edge((side + ix - x + 0.5) / width) - edge((side + ix - x - 0.5) / width)) / 2
+        down = (edge((side + iy - y + 0.5) / width) - edge((side + iy - y - 0.5) / width)) / 2
+        gain = cell[((side[:, None] + iy) % 2) * 2 + (side[None, :] + ix) % 2]
+        light = rng.uniform(*peaks) * max(1.0, 2 * math.pi * sigma**2)
+        image[iy - 12 : iy + 13, ix - 12 : ix + 13] += light * np.outer(down, across) * gain
+    return np.clip(image, 0, 65535).astype(np.uint16)
+
+
+@pytest.mark.parametrize("sigma", [0.45, 0.6, 1.0, 2.0])
+def test_sharp_stars_are_not_hot_pixels(sigma: float) -> None:
+    mono = sampled_stars(sigma, (1, 1, 1, 1), (4000, 20000))
+    assert measure_stars(mono, binned=False)[0] == 100
+    colour = sampled_stars(sigma, (0.45, 1, 1, 0.6), (4000, 20000))
+    assert measure_stars(colour, binned=True)[0] >= 97
+
+
+@pytest.mark.parametrize("sigma", [0.8, 1.2, 2.0, 3.0])
+def test_stars_through_a_narrowband_filter_are_not_hot_pixels(sigma: float) -> None:
+    # Ha on a colour sensor: red's neighbours, all of other colours, see a tenth of it.
+    field = sampled_stars(sigma, (1, 0.1, 0.1, 0.04), (6000, 20000))
+    assert measure_stars(field, binned=True)[0] >= 95
+
+
+def test_the_simulators_stars_are_single_pixels(tmp_path: Path) -> None:
+    # INDI's CCD simulator at 250 mm: the Gaussian's value at each pixel's centre.
+    rng = np.random.default_rng(10)
+    frame = rng.normal(1000, 10, (900, 1200))
+    drop = np.array([0.016, 1, 0.016])
+    for x, y in zip(range(50, 1150, 50), range(50, 850, 36), strict=False):
+        frame[y - 1 : y + 2, x - 1 : x + 2] += 20000 * np.outer(drop, drop)
+    data = frame.astype(np.uint16)
+    simulator = write_fits(tmp_path / "simulator.fits", data, INSTRUME="CCD Simulator")
+    assert measure_frame(simulator).stars == analyze(simulator, str(tmp_path / "a.jpg")).stars == 22
+    camera = write_fits(tmp_path / "camera.fits", data, INSTRUME="ZWO CCD ASI482MC")
+    assert measure_frame(camera).stars == 0
+
+
+def test_faint_stars_count_only_where_stars_are_few() -> None:
+    # Near the threshold the faint ones of a full field blend and raise the HFR.
+    def field(bright: int) -> NDArray[np.uint16]:
+        rng = np.random.default_rng(11)
+        image = rng.normal(1000, 10, (1000, 1500))
+        yy, xx = np.mgrid[-12:13, -12:13]
+        places = [(60 + 95 * (k // 14), 60 + 100 * (k % 14)) for k in range(140)]
+        for k, (y, x) in enumerate(places[: bright + 20]):
+            peak = 3000 if k < bright else 50  # the faint ones: between 3.5 and 5 sigma
+            image[y - 12 : y + 13, x - 12 : x + 13] += peak * np.exp(-(xx**2 + yy**2) / 8)
+        return image.astype(np.uint16)
+
+    few, _ = measure_stars(field(10), binned=False)
+    assert few >= 25
+    many, _ = measure_stars(field(100), binned=False)
+    assert many <= 103
+
+
+def test_what_touches_the_edge_is_not_measured() -> None:
+    rng = np.random.default_rng(9)
+    image = rng.normal(1000, 10, (600, 800))
+    image[598:600, 100:700] += 400  # the glow of a sensor's last rows
+    assert measure_stars(image.astype(np.uint16), binned=False) == (0, None)
+
+
 def test_no_stars() -> None:
     rng = np.random.default_rng(2)
     flat = rng.normal(1000, 10, (300, 400)).astype(np.uint16)

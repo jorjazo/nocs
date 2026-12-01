@@ -177,6 +177,61 @@ async def test_focuser_moves_by_steps(client: FakeClient, driver: Driver) -> Non
     assert client.sent[-1] == (FOCUSER, "ABS_FOCUS_POSITION", {"FOCUS_ABSOLUTE_POSITION": 6000})
 
 
+async def test_a_focuser_that_stops_telling_a_step_short(
+    client: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ZWO EAF's driver on a real move to 57800: Ok at 57799, and nothing more."""
+    monkeypatch.setattr("nocs.devices.focuser.POLL", 0.02)
+    prop = client.get_property(FOCUSER, "ABS_FOCUS_POSITION")
+    assert prop is not None
+    target = 6000
+    asked = 0
+
+    def respond(device: str, name: str, _values: object) -> None:
+        loop = asyncio.get_running_loop()
+        place = {"FOCUS_ABSOLUTE_POSITION": str(target - 1)}
+        loop.call_soon(client.update, device, name, PropertyState.BUSY, place)
+        loop.call_soon(client.update, device, name, PropertyState.OK, place)
+
+    async def answer(device: str | None = None, name: str | None = None) -> None:
+        nonlocal asked
+        assert (device, name) == (FOCUSER, "ABS_FOCUS_POSITION")
+        asked += 1
+        if asked == 2:  # it got there meanwhile; the definition carries the position
+            element = prop.elements["FOCUS_ABSOLUTE_POSITION"]
+            assert isinstance(element, NumberElement)
+            element.value = target
+        client.define(prop)
+
+    client.responder = respond
+    monkeypatch.setattr(client, "get_properties", answer)
+    focuser = Focuser(client, FOCUSER)
+    await focuser.move_to(target, timeout=2)
+    assert focuser.position == target
+    assert asked == 2
+    await asyncio.sleep(0.06)
+    assert asked == 2  # nothing is asked once the move is over
+
+
+async def test_a_definition_while_the_focuser_moves_is_not_its_end(
+    client: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("nocs.devices.focuser.POLL", 0.02)
+    prop = client.get_property(FOCUSER, "ABS_FOCUS_POSITION")
+    assert prop is not None
+
+    def respond(device: str, name: str, _values: object) -> None:
+        loop = asyncio.get_running_loop()
+        there = {"FOCUS_ABSOLUTE_POSITION": "6000"}
+        loop.call_soon(client.update, device, name, PropertyState.BUSY, there)
+        loop.call_later(0.1, client.update, device, name, PropertyState.OK, there)
+
+    client.responder = respond
+    start = asyncio.get_running_loop().time()
+    await Focuser(client, FOCUSER).move_to(6000, timeout=2)
+    assert asyncio.get_running_loop().time() - start > 0.09
+
+
 async def test_focuser_driver_backlash_is_read_and_turned_off(
     client: FakeClient, driver: Driver
 ) -> None:

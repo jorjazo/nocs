@@ -32,6 +32,26 @@ PREVIEW_WIDTH = 1920
 JPEG_QUALITY = 85
 BIN_STARS_ABOVE = 4_000_000
 """Frames with more pixels than this are 2x2 binned for star detection."""
+STAR_SIGMA = 5.0
+"""Detection threshold, in the background's noise."""
+FAINT_SIGMA = 3.5
+FEW_STARS = 30
+"""With fewer stars than this the frame is searched again down to ``FAINT_SIGMA``: a
+C11's f/10 frames give twice as many around focus, and none inverted (no noise). Not
+always: in a dense field the faintest blend with the others and raise the HFR."""
+EDGE = 4
+"""Pixels of the detection image at each edge where objects are cut short, or are the
+sensor's own glow."""
+WINDOW = 18
+"""Pixels (even: whole Bayer cells) around an object that give its level."""
+SINGLE_PIXEL = 0.2
+"""The light in the 5x5 pixels around an object's brightest one, as a fraction of that
+one's, under which it is a single pixel's. An ASI482MC's hot pixels have 0.15 at most;
+a star of 0.4 px of HFR 0.4 or more, and one of 1 px through an Ha filter on a colour
+sensor, whose neighbours see a tenth of it, 0.4."""
+SIMULATORS = ("CCD Simulator", "Guide Simulator")
+"""Cameras whose stars are single pixels: INDI's simulators draw them by the value at
+each pixel's centre, under a pixel wide at short focal lengths."""
 HISTOGRAM_BINS = 256
 HISTOGRAM_TAIL = 0.005
 """Fraction of the data at each end (hot pixels, say) left out when choosing the range."""
@@ -127,8 +147,11 @@ def analyze(
     if pattern is not None and pattern not in _DEBAYER:
         raise ValueError(f"unsupported Bayer pattern {pattern}")
 
+    points = simulated(fits_path)
     histogram = measure_histogram(data)
-    stars, hfr = measure_stars(data, binned=pattern is not None or data.size > BIN_STARS_ABOVE)
+    stars, hfr = measure_stars(
+        data, binned=pattern is not None or data.size > BIN_STARS_ABOVE, points=points
+    )
 
     image: NDArray[np.uint16] = (
         np.asarray(cv2.cvtColor(data, _DEBAYER[pattern]), dtype=np.uint16)
@@ -161,7 +184,9 @@ def measure_frame(fits_path: str, bayer: str | None = None) -> StarMetrics:
     start = time.perf_counter()
     data, header_bayer, _ = load(fits_path)
     color = bool(header_bayer or bayer)
-    stars, hfr = measure_stars(data, binned=color or data.size > BIN_STARS_ABOVE)
+    stars, hfr = measure_stars(
+        data, binned=color or data.size > BIN_STARS_ABOVE, points=simulated(fits_path)
+    )
     return StarMetrics(stars=stars, hfr=hfr, seconds=round(time.perf_counter() - start, 3))
 
 
@@ -210,6 +235,11 @@ def load(path: str) -> tuple[Mono16, str | None, bool]:
     else:
         data = np.clip(raw, 0, 65535).astype(np.uint16)
     return data, bayer or None, row_order == "BOTTOM-UP"
+
+
+def simulated(path: str) -> bool:
+    """Whether one of INDI's simulators took a frame (``INSTRUME``)."""
+    return str(_fits.getheader(path).get("INSTRUME", "")).strip() in SIMULATORS
 
 
 def stretch(
@@ -286,10 +316,14 @@ def apply_mtf(data: Image, shadows: float, midtones: float) -> Image:
     return np.clip(mapped, 0.0, 1.0).astype(np.float32)
 
 
-def measure_stars(data: Mono16, *, binned: bool) -> tuple[int, float | None]:
+def measure_stars(data: Mono16, *, binned: bool, points: bool = False) -> tuple[int, float | None]:
     """Star count and median HFR in unbinned pixels.
 
     A 2x2 bin is cheaper on large frames, and turns a Bayer mosaic into luminance.
+    What has a single pixel of the sensor is not a star (but with ``points``, for the
+    simulators), nor is what touches the frame's edge: an uncooled ASI482MC's hot pixels,
+    20 to 30 of them as bright as its stars at 2800 mm, gave an HFR of 0.9 px at every
+    position of the focuser.
     """
     image = data.astype(np.float32)
     factor = 1
@@ -301,8 +335,25 @@ def measure_stars(data: Mono16, *, binned: bool) -> tuple[int, float | None]:
 
     background = _sep.Background(image)
     subtracted: Image = image - np.asarray(background.back(), dtype=np.float32)
+    noise = float(background.globalrms)
     _sep.set_extract_pixstack(2_000_000)
-    objects = _sep.extract(subtracted, 5.0, err=float(background.globalrms), minarea=5)
+
+    def find(sigma: float) -> Any:
+        objects = _sep.extract(subtracted, sigma, err=noise, minarea=5)
+        x, y = np.asarray(objects["x"]), np.asarray(objects["y"])
+        height, width = subtracted.shape
+        inside = (x >= EDGE) & (x < width - EDGE) & (y >= EDGE) & (y < height - EDGE)
+        objects = objects[inside]
+        if points:
+            return objects
+        # The peak of the smoothed image, so next to a hot pixel at worst.
+        rows = np.asarray(objects["ycpeak"], dtype=np.intp) * factor
+        columns = np.asarray(objects["xcpeak"], dtype=np.intp) * factor
+        return objects[~single_pixels(data, rows, columns, factor)]
+
+    objects = find(STAR_SIGMA)
+    if len(objects) < FEW_STARS:
+        objects = find(FAINT_SIGMA)
     count = len(objects)
     if count == 0:
         return 0, None
@@ -314,6 +365,52 @@ def measure_stars(data: Mono16, *, binned: bool) -> tuple[int, float | None]:
     if values.size == 0:
         return count, None
     return count, round(float(np.median(values)) * factor, 3)
+
+
+def single_pixels(
+    data: Mono16, rows: NDArray[np.intp], columns: NDArray[np.intp], factor: int
+) -> NDArray[np.bool_]:
+    """Which of the objects peaking at ``rows`` and ``columns`` (of ``data``, which was
+    binned by ``factor`` to find them) are one pixel of the sensor: hot, or hit by a
+    cosmic ray.
+
+    The optics and the air spread a star's light, however sharp, over the pixels around;
+    a hot pixel's have none of it. All 24 around count, not only the nearest: those are
+    of other Bayer colours, which see little of a narrowband filter's light. Levels are
+    taken over the surroundings, each Bayer colour's own.
+    """
+    height, width = data.shape
+    found = np.zeros(rows.size, dtype=np.bool_)
+    if height < WINDOW + 2 or width < WINDOW + 2:
+        return found
+    offsets = np.arange(WINDOW)
+    reach = np.arange(-factor, 2 * factor)
+    around = np.arange(-2, 3)
+    for start in range(0, rows.size, 4096):
+        row, column = rows[start : start + 4096], columns[start : start + 4096]
+        # An even corner: every window has the colours in the same places.
+        top = np.clip(row - WINDOW // 2, 0, height - WINDOW) // 2 * 2
+        left = np.clip(column - WINDOW // 2, 0, width - WINDOW) // 2 * 2
+        windows = data[
+            (top[:, None] + offsets)[:, :, None], (left[:, None] + offsets)[:, None, :]
+        ].astype(np.float32)
+        for dy in (0, 1):
+            for dx in (0, 1):
+                part = windows[:, dy::2, dx::2]
+                part -= np.median(part, axis=(1, 2), keepdims=True)
+        # The brightest pixel around the peak: the bin's own and its neighbours'.
+        at = np.arange(row.size)[:, None, None]
+        near = np.full_like(windows, -np.inf)
+        ys = np.clip((row - top)[:, None] + reach, 2, WINDOW - 3)[:, :, None]
+        xs = np.clip((column - left)[:, None] + reach, 2, WINDOW - 3)[:, None, :]
+        near[at, ys, xs] = windows[at, ys, xs]
+        brightest = near.reshape(row.size, -1).argmax(axis=1)
+        y, x = brightest // WINDOW, brightest % WINDOW
+        five = windows[at, (y[:, None] + around)[:, :, None], (x[:, None] + around)[:, None, :]]
+        peak = five[:, 2, 2]
+        spread = five.sum(axis=(1, 2)) - peak
+        found[start : start + 4096] = spread < SINGLE_PIXEL * peak
+    return found
 
 
 def measure_histogram(data: Mono16) -> Histogram:
