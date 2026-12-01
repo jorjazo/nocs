@@ -36,6 +36,11 @@ log = logging.getLogger(__name__)
 DOWNLOAD_MARGIN = 60.0
 """Extra time allowed beyond the exposure for readout and transfer."""
 
+FORMAT_TIMEOUT = 10.0
+"""Seconds the driver has to change the camera's format, which it does at once."""
+STALE_OK = 1.0
+"""Seconds for the format to change after an Ok that shows another."""
+
 
 class FrameType(StrEnum):
     LIGHT = "FRAME_LIGHT"
@@ -107,6 +112,9 @@ _EIGHT_BIT_CAMERAS = ("ASI120", "ASI130")
 _refused: WeakKeyDictionary[IndiClient, set[str]] = WeakKeyDictionary()
 """Cameras whose driver did not take the raw format, until their properties go away (a
 new connection to indiserver is a new client)."""
+
+_changes: set[asyncio.Task[bool]] = set()
+"""Changes of format under way; asyncio itself keeps no task alive."""
 
 
 def _remember_refusal(client: IndiClient, name: str) -> None:
@@ -465,12 +473,34 @@ class Camera(Device):
         # Drivers refuse a change while they stream.
         if self.streaming or self.name in _refused.get(self.client, ()):
             return False
-        region, sensor = self.region, self.sensor
-        values = {n: n == wanted for n in prop.elements}
+        # Cancelled half way, the driver would change the format and lose the region.
+        change = asyncio.create_task(self._change_format(wanted))
+        _changes.add(change)
+        change.add_done_callback(_changes.discard)
+        try:
+            return await asyncio.shield(change)
+        except asyncio.CancelledError:
+            await asyncio.wait({change}, timeout=FORMAT_TIMEOUT)
+            if change.done() and not change.cancelled() and (error := change.exception()):
+                log.warning("%s: changing the format: %s", self.name, error)
+            raise
+
+    async def _change_format(self, wanted: str) -> bool:
+        region = self.region
+        values = {n: n == wanted for n in self.prop("CCD_VIDEO_FORMAT").elements}
         try:
             # A driver that keeps its format may well answer Ok: the switch tells.
-            prop = await self.command("CCD_VIDEO_FORMAT", values)
-            taken, why = prop.switch(wanted), "the driver kept its own"
+            await self.command("CCD_VIDEO_FORMAT", values, timeout=FORMAT_TIMEOUT)
+
+            # That Ok may also be of a change before (ZWO's driver sends two for each).
+            def set_or_gone(client: IndiClient) -> bool:
+                prop = client.get_property(self.name, "CCD_VIDEO_FORMAT")
+                return prop is None or prop.switch(wanted)
+
+            with contextlib.suppress(TimeoutError):
+                await self.client.wait_for(set_or_gone, STALE_OK)
+            taken = self.prop("CCD_VIDEO_FORMAT").switch(wanted)
+            why = "the driver kept its own"
         except DeviceUnresponsive:
             raise
         except DeviceError as e:
@@ -480,8 +510,10 @@ class Camera(Device):
         if not taken:
             log.warning("%s does not take the format %s: %s", self.name, wanted, why)
             _remember_refusal(self.client, self.name)
-        elif region != Region(0, 0, sensor.width, sensor.height):
-            # The driver goes back to the whole sensor with the format.
+        # The driver goes back to the whole sensor with the format. Only a region it
+        # changed is sent again: a binned whole frame is reported a few pixels smaller,
+        # and sent back it would become the region.
+        if self.region != region:
             await self.set_region(region)
         return taken
 

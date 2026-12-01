@@ -348,6 +348,69 @@ async def test_the_region_survives_the_change_of_format() -> None:
     assert Camera(client, "Cam").region == region
 
 
+async def test_a_binned_whole_frame_is_not_sent_back_as_a_region() -> None:
+    # At bin 2 ZWO's driver reports the 6248 px sensor as 6240 (a multiple of 8 binned).
+    client = format_client("Cam", *ASI, on="ASI_IMG_RAW8")
+    binned = {"X": "0", "Y": "0", "WIDTH": "6240", "HEIGHT": "4176"}
+    client.update("Cam", "CCD_FRAME", PropertyState.OK, binned)
+    takes = client.responder
+
+    def respond(device: str, prop: str, values: Mapping[str, str | float | bool]) -> None:
+        if prop != "CCD_VIDEO_FORMAT":
+            takes(device, prop, values)
+            return
+        loop = asyncio.get_running_loop()
+        loop.call_soon(client.update, device, "CCD_FRAME", PropertyState.OK, binned)
+        text = {k: "On" if v else "Off" for k, v in values.items()}
+        loop.call_soon(client.update, device, prop, PropertyState.OK, text)
+
+    client.responder = respond
+    assert await take(client) == ["CCD_VIDEO_FORMAT", "CCD_EXPOSURE"]
+
+
+async def test_a_cancelled_change_of_format_keeps_the_region() -> None:
+    client = format_client("Cam", *ASI, on="ASI_IMG_RAW8")
+    camera = Camera(client, "Cam")
+    region = Region(100, 200, 640, 480)
+    await camera.set_region(region)
+    takes = client.responder
+
+    def slowly(device: str, prop: str, values: Mapping[str, str | float | bool]) -> None:
+        asyncio.get_running_loop().call_later(0.05, takes, device, prop, values)
+
+    client.responder = slowly
+    change = asyncio.create_task(camera.set_raw_format())
+    await asyncio.sleep(0.01)
+    change.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await change
+    assert chosen(client) == ["ASI_IMG_RAW16"]
+    assert camera.region == region
+
+
+async def test_the_ok_of_a_change_before_is_not_a_refusal(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = format_client("Cam", *ASI, on="ASI_IMG_RAW8")
+    region = Region(100, 200, 640, 480)
+    await Camera(client, "Cam").set_region(region)
+    takes = client.responder
+
+    def late(device: str, prop: str, values: Mapping[str, str | float | bool]) -> None:
+        loop = asyncio.get_running_loop()
+        if prop == "CCD_VIDEO_FORMAT":
+            loop.call_soon(client.update, device, prop, PropertyState.OK, {"ASI_IMG_RAW8": "On"})
+            loop.call_later(0.05, takes, device, prop, values)
+        else:
+            takes(device, prop, values)
+
+    client.responder = late
+    assert await Camera(client, "Cam").set_raw_format()
+    assert chosen(client) == ["ASI_IMG_RAW16"]
+    assert Camera(client, "Cam").region == region
+    assert "does not take" not in caplog.text
+
+
 @pytest.mark.parametrize(
     ("formats", "wanted"),
     [
