@@ -123,6 +123,8 @@ def test_databases(tmp_path: Path) -> None:
     assert astap.database_for(2.3) == databases[0]
     assert astap.database_for(10) == databases[1]
     assert astap.database_for(30) is None
+    # A field smaller than D50 is made for (a C11's, 0.129°) is worth trying.
+    assert astap.database_for(0.129) == databases[0]
     assert find_databases(tmp_path / "missing") == []
 
 
@@ -200,6 +202,23 @@ async def test_refuses_fields_no_database_solves(fake_astap: Astap, frame: Path)
     with pytest.raises(SolveError, match="no star database for a 12° field"):
         await service.solve(frame, fov=12, hint=None)
     assert solver_state(store)["failure"]["reason"] == "no_database"
+
+
+async def test_tries_fields_smaller_than_the_databases_are_made_for(
+    fake_astap: Astap, frame: Path, tmp_path: Path
+) -> None:
+    service = SolverService(StateStore(), fake_astap)
+    service.check(0.129)
+    await service.solve(frame, fov=0.129, hint=Hint(18.09, -23.76))
+    [command] = calls(tmp_path)
+    assert command[command.index("-fov") + 1] == "0.1290"
+
+
+def test_a_field_between_two_databases_is_refused(tmp_path: Path) -> None:
+    for name in ("d50_0101.1476", "w08_0101.001"):  # 0.2 to 6°, and 20 to 80°
+        (tmp_path / name).touch()
+    astap = Astap(tmp_path / "astap_cli", tmp_path)
+    assert astap.database_for(12) is None
 
 
 async def test_without_astap(frame: Path) -> None:

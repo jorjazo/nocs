@@ -71,6 +71,68 @@ def test_binned_hfr_is_in_unbinned_pixels() -> None:
     assert hfr == pytest.approx(3.0 * math.sqrt(2 * math.log(2)), rel=0.2)
 
 
+def with_hot_pixels(image: NDArray[np.uint16], count: int = 30) -> NDArray[np.uint16]:
+    """Single pixels as bright as the stars, as an uncooled camera has them."""
+    rng = np.random.default_rng(7)
+    hot = image.copy()
+    rows = rng.integers(20, image.shape[0] - 20, count)
+    columns = rng.integers(20, image.shape[1] - 20, count)
+    hot[rows, columns] += rng.integers(2000, 30000, count).astype(np.uint16)
+    return hot
+
+
+@pytest.mark.parametrize("binned", [False, True])
+@pytest.mark.parametrize("sigma", [2.0, 4.0, 7.0])
+def test_hot_pixels_are_not_stars(binned: bool, sigma: float) -> None:
+    # They outnumber the stars, so they were the median: the HFR stayed at 0.9 px
+    # whatever the focus, and autofocus had no curve.
+    field = star_field(1200, 900, 14, sigma=sigma)
+    stars, hfr = measure_stars(field, binned=binned)
+    count, measured = measure_stars(with_hot_pixels(field), binned=binned)
+    assert hfr is not None
+    assert measured == pytest.approx(hfr, rel=0.08)
+    assert abs(count - stars) <= 2
+
+
+@pytest.mark.parametrize("binned", [False, True])
+def test_hot_pixels_alone_are_no_stars(binned: bool) -> None:
+    rng = np.random.default_rng(2)
+    dark = rng.normal(1000, 10, (900, 1200)).astype(np.uint16)
+    assert measure_stars(with_hot_pixels(dark), binned=binned) == (0, None)
+
+
+def test_hot_pixels_of_a_bayer_mosaic() -> None:
+    # Each colour has its own level, far apart next to a dim hot pixel.
+    rng = np.random.default_rng(4)
+    mosaic = rng.normal(1000, 10, (900, 1200))
+    mosaic[0::2, 1::2] += 2500
+    mosaic[1::2, 0::2] += 2500
+    mosaic[1::2, 1::2] += 900
+    assert measure_stars(with_hot_pixels(mosaic.astype(np.uint16)), binned=True) == (0, None)
+
+
+@pytest.mark.parametrize("sigma", [0.55, 0.7, 1.0])
+def test_sharp_stars_are_not_hot_pixels(sigma: float) -> None:
+    # A short telescope's, or the simulator's: under a pixel of HFR.
+    rng = np.random.default_rng(8)
+    image = rng.normal(1000, 10, (600, 800))
+    yy, xx = np.mgrid[0:600, 0:800]
+    for k in range(20):  # some right on a pixel's centre, the sharpest case
+        x, y = 40 + 36 * k + (0.0 if k % 2 else 0.4), 300 + 10 * (k % 5)
+        box = (slice(int(y) - 8, int(y) + 9), slice(int(x) - 8, int(x) + 9))
+        r2 = (xx[box] - x) ** 2 + (yy[box] - y) ** 2
+        image[box] += 20000 * np.exp(-r2 / (2 * sigma**2))
+    count, _ = measure_stars(image.astype(np.uint16), binned=False)
+    assert count == 20
+
+
+def test_what_touches_the_edge_is_not_measured() -> None:
+    rng = np.random.default_rng(9)
+    image = rng.normal(1000, 10, (600, 800))
+    image[598:600, 100:700] += 400  # the glow of a sensor's last rows
+    assert measure_stars(image.astype(np.uint16), binned=False) == (0, None)
+
+
 def test_no_stars() -> None:
     rng = np.random.default_rng(2)
     flat = rng.normal(1000, 10, (300, 400)).astype(np.uint16)

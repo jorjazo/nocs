@@ -136,7 +136,8 @@ class SolverService:
 
     def check(self, fov: float | None) -> Astap:
         """Raise the SolveError a frame ``fov`` degrees high would get before solving:
-        no ASTAP, or no star database for its field."""
+        no ASTAP, or no star database for its field (a field smaller than the databases
+        are made for is tried: it may hold enough stars)."""
         astap = self._astap
         if astap is None:
             raise SolveError("ASTAP is not installed", Failure.UNAVAILABLE)

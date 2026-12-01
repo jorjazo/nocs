@@ -42,7 +42,7 @@
   import ImageScreen from "../../components/ImageScreen.svelte";
   import PillSwitch from "../../components/PillSwitch.svelte";
   import { exploreLayout } from "../../lib/explore.svelte";
-  import { solvedShown } from "../../lib/explore";
+  import { databaseFor, solvedShown } from "../../lib/explore";
   import SettingSheet, { type Setting } from "./SettingSheet.svelte";
   import Shutter from "./Shutter.svelte";
   import Stepper from "../../components/Stepper.svelte";
@@ -284,8 +284,7 @@
     if (!solver?.available) return t.solve.unavailable;
     const height = camera?.field?.height;
     if (height !== undefined && solver.databases.length > 0) {
-      const covered = solver.databases.some((d) => d.min_fov <= height && height <= d.max_fov);
-      if (!covered) return t.solve.noDatabase(`${formatDecimal(height, locale, 2)}°`);
+      if (!databaseFor(height, solver.databases)) return t.solve.noDatabase(`${formatDecimal(height, locale, 2)}°`);
     }
     if (!camera?.solvable) return t.solve.hint(formatPlain(solveExposure(live.app.equipment), locale));
     return null;

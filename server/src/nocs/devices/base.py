@@ -9,6 +9,7 @@ so workflows never have to reason about raw property states.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from enum import IntFlag
@@ -230,6 +231,7 @@ class Device:
         done: Callable[[Property], bool] | None = None,
         accept: frozenset[PropertyState] = frozenset({PropertyState.OK}),
         watch_silence: bool = True,
+        poll: float | None = None,
     ) -> Property:
         """Send new values and wait for the driver to report the property ``Ok``.
 
@@ -239,6 +241,9 @@ class Device:
         whose state encodes the result (e.g. tracking: ``Busy`` on, ``Idle`` off).
         ``watch_silence`` probes a device that goes quiet before the deadline
         (``supervise``), for commands its driver does not carry out on its main thread.
+        ``poll`` asks for the property again every so many seconds, and takes the
+        definition that answers as an update: for drivers that do not send the last
+        value. ``done`` must then tell the result from the values before.
         """
         self.prop(name)
         return await self.send_and_wait(
@@ -248,6 +253,7 @@ class Device:
             done=done,
             accept=accept,
             watch_silence=watch_silence,
+            poll=poll,
         )
 
     async def send_and_wait(
@@ -259,6 +265,7 @@ class Device:
         done: Callable[[Property], bool] | None = None,
         accept: frozenset[PropertyState] = frozenset({PropertyState.OK}),
         watch_silence: bool = True,
+        poll: float | None = None,
     ) -> Property:
         """Run ``send`` and wait for the next qualifying update of property ``name``.
 
@@ -283,7 +290,11 @@ class Device:
             match event:
                 case MessageReceived(device=device, text=text) if device == self.name:
                     messages.append(text.removeprefix("[ERROR] ").strip())
-                case PropertyUpdated(property=prop) if prop.key == (self.name, name):
+                case PropertyDefined(property=prop) if poll is None or prop.state not in accept:
+                    pass
+                case PropertyUpdated(property=prop) | PropertyDefined(property=prop) if (
+                    prop.key == (self.name, name)
+                ):
                     if prop.state is PropertyState.ALERT:
                         reason = prop.message or "; ".join(messages[-2:])
                         detail = f": {reason}" if reason else ""
@@ -299,9 +310,17 @@ class Device:
                 case _:
                     pass
 
+        async def ask(period: float) -> None:
+            with contextlib.suppress(ConnectionError):
+                while True:
+                    await asyncio.sleep(period)
+                    await self.client.get_properties(self.name, name)
+
         remove = self.client.add_listener(on_event)
+        asking = None
         try:
             await send()
+            asking = None if poll is None else asyncio.create_task(ask(poll))
             return await self.supervise(
                 result,
                 loop.time() + timeout,
@@ -311,6 +330,8 @@ class Device:
             )
         finally:
             remove()
+            if asking is not None:
+                asking.cancel()
 
     async def supervise[T](
         self,

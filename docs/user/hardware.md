@@ -64,4 +64,6 @@ not, are welcome: send the diagnostics bundle (see [troubleshooting](troubleshoo
 The image includes ASTAP with its D50 star database, which solves fields from 0.2°
 to 6° high: with an APS-C sensor, focal lengths from about 150 mm to 4.5 m. Shorter
 lenses need ASTAP's G05 or W08 database, which NOCS reports as missing when a field
-needs it.
+needs it. Smaller fields (a C11 with a small planetary sensor) are tried all the same:
+they solve where the sky has stars enough, so give them a few seconds and gain. Set the
+telescope's real focal length: ASTAP needs the field's size.

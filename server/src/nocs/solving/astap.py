@@ -36,7 +36,9 @@ DATABASE_FIELDS: dict[str, tuple[float, float]] = {
     "g05": (3.0, 20.0),
     "w08": (20.0, 80.0),
 }
-"""Fields of view (frame height, degrees) each star database solves, from ASTAP's readme."""
+"""Fields of view (frame height, degrees) each star database solves, from ASTAP's readme.
+The smallest is where a poor field may hold too few of its stars, not a limit: D50 solved
+10 of 11 frames 0.129° high (a C11 at 2800 mm on the LMC), where the readme says 0.2."""
 _DATABASE_FILE = re.compile(r"^([a-z]\d\d)_\d{4}\.\w+$")
 _VERSION = re.compile(r"version\s+(\S+)")
 
@@ -155,8 +157,13 @@ class Astap:
         return cls(executable, database_dir)
 
     def database_for(self, fov: float) -> Database | None:
-        """A star database that solves frames ``fov`` degrees high, if one is installed."""
-        return next((d for d in self.databases if d.min_fov <= fov <= d.max_fov), None)
+        """A star database to solve frames ``fov`` degrees high with, if one is installed:
+        one made for them or, for a field smaller than any is made for, the deepest."""
+        made = next((d for d in self.databases if d.min_fov <= fov <= d.max_fov), None)
+        if made is not None or not self.databases:
+            return made
+        deepest = min(self.databases, key=lambda d: d.min_fov)
+        return deepest if fov < deepest.min_fov else None
 
     async def version(self) -> str | None:
         try:
