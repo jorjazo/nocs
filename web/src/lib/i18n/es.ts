@@ -753,7 +753,8 @@ export const es: Messages = {
     saturated: (share) => `${share} saturado`,
     sharpness: "Nitidez",
     sharpnessBest: (best) => `mejor ${best}`,
-    sharpnessHint: "Más alto es más nítido. Compara con la misma exposición, ganancia y región.",
+    sharpnessHint:
+      "Más alto es más nítido: los bordes del objeto, promediados en el último segundo. Compara sobre el mismo objeto y región.",
     tracking: "Seguimiento",
     status: {
       streaming: "Transmitiendo",

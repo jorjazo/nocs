@@ -317,7 +317,12 @@ and records SER files itself, straight into the storage destination
 event loop. nocsd sets the stream up (exposure, gain, 8 or 16 bits, the region),
 turns a few frames a second into linear previews with their histogram, the share
 saturated and a sharpness number for focusing by hand, and watches each file grow,
-stopping it before a FAT drive's 4 GB limit or a full drive.
+stopping it before a FAT drive's 4 GB limit or a full drive. The sharpness is the
+strength of the object's edges where it stands above the sky, after a blur that takes
+out each pixel's noise, divided by its brightness and averaged over the last second's
+previews: at planetary exposures (a millisecond at high gain) a whole frame's Laplacian
+measured only the noise, and moved with exposure and gain rather than focus. A saturated
+object changes it, as it changes the edges.
 
 - The region of interest is read out by the camera (`CCD_FRAME`): that is what makes
   the stream fast (the ZWO ASI2600MC Duo on the lab Pi: 125 fps at 640×480, 58 at

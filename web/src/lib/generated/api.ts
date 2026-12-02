@@ -3913,7 +3913,7 @@ export interface VideoFrame {
    */
   seq: number;
   /**
-   * Variance of the Laplacian: grows as focus improves, at the same exposure, gain and region.
+   * The object's edges relative to its brightness, the mean of the last second's previews (0 when nothing stands above the noise): grows as focus improves, hardly changes with exposure and gain while nothing saturates. Compare on the same target and region.
    */
   sharpness: number;
   /**
