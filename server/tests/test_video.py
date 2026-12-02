@@ -3,6 +3,7 @@
 import itertools
 import struct
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -72,10 +73,72 @@ def test_wide_frames_are_scaled_down_for_the_preview() -> None:
     assert (shown.frame_width, shown.frame_height) == (3200, 200)
 
 
-def test_sharpness_grows_with_focus() -> None:
-    sharp = render(disc(320, 240).tobytes(), 320, 240, None).sharpness
-    soft = render(disc(320, 240, blur=3).tobytes(), 320, 240, None).sharpness
-    assert sharp > 3 * soft > 0
+def planet(blur: float, *, peak: float = 120, noise: float = 6, seed: int = 0) -> np.ndarray:
+    """A disc with rings on the sky, as a short exposure at high gain shows it: each
+    pixel's noise as large as on real frames of Saturn (0.5 ms, gain 600)."""
+    image = np.zeros((240, 320), np.float32)
+    cv2.ellipse(image, (160, 120), (90, 14), 30, 0, 360, 0.5, -1)
+    cv2.circle(image, (160, 120), 36, 1.0, -1)
+    if blur:
+        image = cv2.GaussianBlur(image, (0, 0), blur)
+    rng = np.random.default_rng(seed)
+    image = 12 + peak * image + rng.normal(0, noise, image.shape)
+    return np.clip(np.round(image), 0, 255).astype(np.uint8)
+
+
+def sharpness(frame: np.ndarray, bayer: str | None = None) -> float:
+    height, width = frame.shape
+    return render(frame.tobytes(), width, height, bayer).sharpness
+
+
+def test_sharpness_follows_focus_through_the_noise() -> None:
+    # The variance of the whole frame's Laplacian, used before, stayed the same from a
+    # blur of 2 px to one of 8: it measured the noise.
+    values = [sharpness(planet(blur, seed=blur)) for blur in (0, 2, 4, 6, 8)]
+    assert all(a > 1.05 * b for a, b in itertools.pairwise(values)), values
+
+
+def test_sharpness_hardly_changes_with_exposure_and_gain() -> None:
+    bright = sharpness(planet(2, peak=200, noise=3))
+    faint = sharpness(planet(2, peak=60, noise=6))
+    assert faint == pytest.approx(bright, rel=0.1)
+    sixteen = (planet(2).astype("<u2") * 256 + 77).astype("<u2")
+    assert sharpness(sixteen) == pytest.approx(sharpness(planet(2)), rel=0.05)
+
+
+def test_sharpness_of_a_bayer_frame() -> None:
+    # Its 2x2 cells hold one pixel of each colour: the same as a mono frame, even when
+    # the colours differ.
+    frame = planet(2)
+    tinted = frame.astype(np.float32)
+    tinted[0::2, 0::2] *= 0.6
+    tinted[1::2, 1::2] *= 0.4
+    tinted = tinted.astype(np.uint8)
+    assert sharpness(tinted, "RGGB") == pytest.approx(sharpness(frame), rel=0.1)
+
+
+def test_no_sharpness_without_an_object() -> None:
+    rng = np.random.default_rng(0)
+    sky = np.clip(12 + rng.normal(0, 6, (240, 320)), 0, 255).astype(np.uint8)
+    assert sharpness(sky) == 0
+    assert sharpness(np.zeros((240, 320), np.uint8)) == 0
+    assert sharpness(np.zeros((6, 6), np.uint8)) == 0
+
+
+def test_the_sharpness_shown_is_the_last_seconds_mean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    none = cast(Any, None)
+    video = VideoService(none, none, none, none, none, none, tmp_path)
+    preview = render(planet(2).tobytes(), 320, 240, None)
+    clock = [100.0]
+    monkeypatch.setattr("nocs.video.service.time.monotonic", lambda: clock[0])
+    for value in (10.0, 20.0, 30.0, 60.0):
+        video._show(replace(preview, sharpness=value))  # pyright: ignore[reportPrivateUsage]
+        clock[0] += 0.4
+    latest = replace(preview, sharpness=60.0)
+    # The first is more than a second older than the last: 30 and 20 are kept.
+    assert video._sharpness_now(latest) == pytest.approx((20 + 30 + 60) / 3, abs=0.1)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_data_that_does_not_fit_the_frame() -> None:

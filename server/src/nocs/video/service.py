@@ -71,6 +71,9 @@ PREVIEW_BYTES = 8_000_000
 PREVIEW_FPS = (1.0, 10.0)
 FRAMES_TIMED = 64
 """Previews whose time is kept, to pace those who ask for a slower stream."""
+SHARPNESS_SECONDS = 1.0
+"""The sharpness shown is the mean of the previews of the last this many seconds: one
+frame's moves with the seeing."""
 STATS_PERIOD = 0.5
 """Seconds between updates of the frame's numbers and of a recording's progress."""
 CROP_WAIT = 5.0
@@ -221,6 +224,8 @@ class VideoService:
         """When the latest previews were made (their number, monotonic seconds)."""
         self._new_frame = asyncio.Event()
         self._rendered: Rendered | None = None
+        self._sharpness: deque[tuple[float, float]] = deque()
+        """The latest previews' sharpness (monotonic seconds, value)."""
         self._frame_time: datetime | None = None
         self._fps: float | None = None
         self._recording: _Recording | None = None
@@ -534,6 +539,7 @@ class VideoService:
         self._latest = None
         self._arrived.clear()
         self._rendered = None
+        self._sharpness.clear()
         self._jpeg = None
         await camera.start_stream()
         if settings.region is not None:
@@ -600,11 +606,15 @@ class VideoService:
 
     def _show(self, rendered: Rendered) -> None:
         """A new preview: to those waiting for one."""
+        now = time.monotonic()
         self._rendered = rendered
         self._frame_time = self._now()
         self._jpeg = rendered.jpeg
         self._seq += 1
-        self._came.append((self._seq, time.monotonic()))
+        self._came.append((self._seq, now))
+        self._sharpness.append((now, rendered.sharpness))
+        while self._sharpness[0][0] < now - SHARPNESS_SECONDS:
+            self._sharpness.popleft()
         event, self._new_frame = self._new_frame, asyncio.Event()
         event.set()
 
@@ -641,6 +651,7 @@ class VideoService:
             self._job = None
             self._fps = None
             self._rendered = None
+            self._sharpness.clear()
             self._jpeg = None
             self._publish()
 
@@ -773,6 +784,11 @@ class VideoService:
 
     # -- state --------------------------------------------------------------
 
+    def _sharpness_now(self, rendered: Rendered) -> float:
+        """The mean over the last second's previews (the latest's alone before any)."""
+        values = [value for _, value in self._sharpness] or [rendered.sharpness]
+        return round(sum(values) / len(values), 1)
+
     def _publish(self) -> None:
         settings = self._settings
         region = settings.region
@@ -801,7 +817,7 @@ class VideoService:
                     "color": rendered.color,
                     "histogram": list[Json](rendered.histogram),
                     "saturated": rendered.saturated,
-                    "sharpness": rendered.sharpness,
+                    "sharpness": self._sharpness_now(rendered),
                     "time": (self._frame_time or self._now()).isoformat(timespec="seconds"),
                 }
                 if rendered is not None

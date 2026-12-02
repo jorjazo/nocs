@@ -773,7 +773,8 @@ export const en = {
     saturated: (share: string) => `${share} saturated`,
     sharpness: "Sharpness",
     sharpnessBest: (best: string) => `best ${best}`,
-    sharpnessHint: "Higher is sharper. Compare at the same exposure, gain and region.",
+    sharpnessHint:
+      "Higher is sharper: the edges of the object, averaged over the last second. Compare on the same target and region.",
     tracking: "Tracking",
     status: {
       streaming: "Streaming",
