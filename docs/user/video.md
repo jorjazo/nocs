@@ -36,8 +36,8 @@ PIPP, Siril…) does the rest.
    exposure, gain or region. It measures the edges of the object (the planet's limb,
    the rings, the Moon's craters, the Sun's granulation) against its brightness,
    averaged over the last second, so wait a second after each move. It hardly changes
-   with exposure and gain, but it does with the target and its size: compare on the
-   same one. Autofocus measures stars and is not offered here.
+   with exposure and gain while nothing saturates, but it does with the target and its
+   size: compare on the same one. Autofocus measures stars and is not offered here.
 7. **Record** for some seconds or a number of frames. While it records, the mount,
    the focuser and the filter wheel stay still. Jupiter turns fast: keep its
    recordings within a minute or two.

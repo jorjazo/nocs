@@ -31,6 +31,9 @@ SHARPNESS_EDGE = 0.1
 """Of the object's brightness above the sky: where its edge is taken to begin."""
 SHARPNESS_SIGNAL = 10.0
 """The object must stand this many times the pixel noise above the sky to be measured."""
+SHARPNESS_TOP = 50
+"""The object's brightness is where this many cells are brighter: a count, not a share
+of the frame, so a small planet in a large region is still found."""
 SHARPNESS_SCALE = 1000.0
 """Makes the number readable: from a few on the Sun's granulation to thousands on a
 small, sharp planet."""
@@ -144,7 +147,8 @@ def _sharpness(image: NDArray[np.float32]) -> float:
     of each pixel: at the short exposures and high gains of planets it hardly moved with
     focus, and it moved with exposure and gain. Here the noise is blurred away
     first, the sky is left out and the edges are divided by the object's brightness, so
-    the number follows focus and stays about the same at another exposure or gain. It
+    the number follows focus and stays about the same at another exposure or gain (while
+    nothing saturates). It
     still depends on the object and its size: compare on the same target and region.
     """
     height, width = image.shape
@@ -154,11 +158,15 @@ def _sharpness(image: NDArray[np.float32]) -> float:
         scale = (SHARPNESS_PIXELS / (width * height)) ** 0.5
         size = (max(8, round(width * scale)), max(8, round(height * scale)))
         image = np.asarray(cv2.resize(image, size, interpolation=cv2.INTER_AREA), np.float32)
-    # Each pixel's noise, from neighbours' differences (smooth light cancels out).
-    noise = float(np.median(np.abs(np.diff(image, axis=1)))) * 1.4826 / 2**0.5
+    # Each pixel's noise, from neighbours' differences (smooth light cancels out). On a
+    # quiet frame most differences are 0: their mean then gives it.
+    steps = np.abs(np.diff(image, axis=1))
+    noise = float(np.median(steps)) * 1.4826 / 2**0.5 or float(steps.mean()) * np.pi**0.5 / 2
     smooth = np.asarray(cv2.GaussianBlur(image, (0, 0), SHARPNESS_SMOOTH), np.float32)
     sky = float(np.percentile(smooth, 1))
-    top = float(np.percentile(smooth, 99.5)) - sky
+    flat = smooth.ravel()
+    rank = max(0, flat.size - SHARPNESS_TOP)
+    top = float(np.partition(flat, rank)[rank]) - sky
     if top <= 0 or top < SHARPNESS_SIGNAL * noise:
         return 0.0
     lit = smooth > sky + SHARPNESS_EDGE * top

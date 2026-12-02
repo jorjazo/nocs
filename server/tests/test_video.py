@@ -123,6 +123,26 @@ def test_no_sharpness_without_an_object() -> None:
     assert sharpness(sky) == 0
     assert sharpness(np.zeros((240, 320), np.uint8)) == 0
     assert sharpness(np.zeros((6, 6), np.uint8)) == 0
+    # A dark frame with less than an ADU of noise: most neighbours equal.
+    for spread in (0.2, 0.3, 0.5):
+        quiet = np.clip(np.round(3 + rng.normal(0, spread, (240, 320))), 0, 255)
+        assert sharpness(quiet.astype(np.uint8)) == 0, spread
+
+
+def test_sharpness_of_a_small_planet_in_a_large_region() -> None:
+    # Saturn in a 1600x1100 region: a few hundred of its 1.76 million pixels.
+    rng = np.random.default_rng(0)
+    large = np.clip(12 + rng.normal(0, 6, (1100, 1600)), 0, 255).astype(np.uint8)
+    values: list[float] = []
+    for blur in (0, 2, 4):
+        frame = large.copy()
+        small = np.zeros((60, 60), np.float32)
+        cv2.circle(small, (30, 30), 10, 1.0, -1)
+        if blur:
+            small = cv2.GaussianBlur(small, (0, 0), blur)
+        frame[500:560, 700:760] = np.clip(frame[500:560, 700:760] + 120 * small, 0, 255)
+        values.append(sharpness(frame))
+    assert all(a > 1.05 * b > 0 for a, b in itertools.pairwise(values)), values
 
 
 def test_the_sharpness_shown_is_the_last_seconds_mean(

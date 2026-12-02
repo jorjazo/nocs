@@ -1539,7 +1539,8 @@ class VideoFrame(StateModel):
     sharpness: float = Field(
         description="The object's edges relative to its brightness, the mean of the last"
         " second's previews (0 when nothing stands above the noise): grows as focus"
-        " improves, hardly changes with exposure and gain. Compare on the same target and"
+        " improves, hardly changes with exposure and gain while nothing saturates. Compare on"
+        " the same target and"
         " region."
     )
     time: str = Field(description="UTC, ISO 8601.")
