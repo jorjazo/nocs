@@ -773,7 +773,6 @@ class EquipmentService:
             return profile.model_copy(update={"devices": devices})
 
         await self._patch_active(profile_id, patch)
-        self._publish_profiles()
 
     async def _patch_active(self, profile_id: str, patch: Callable[[Profile], Profile]) -> None:
         """Change the active profile, in memory and on disk."""

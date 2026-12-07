@@ -196,7 +196,11 @@ class CalibrationService:
         frame = (camera.width, camera.height)
         needs = [n for n in found.chosen_needs(None) if n.setup.camera == camera.name]
         darks = [n for n in needs if n.kind != "flat" and at_size(n, frame)]
-        flats = [n for n in found.needs if n.kind == "flat" and n.setup.camera == camera.name]
+        flats = [
+            n
+            for n in found.needs
+            if n.kind == "flat" and n.setup.camera == camera.name and at_size(n, frame)
+        ]
         wanted_groups = [*flat_groups(flats), *dark_groups(darks)]
         found_sequence = self._sequence(sequence)
         template = found_sequence.template if found_sequence is not None else None

@@ -105,7 +105,7 @@ def at_size(need: Need, frame: tuple[int, int]) -> bool:
         return True
     binning = setup.binning or 1
     width, height = frame[0] // binning, frame[1] // binning
-    return 0 <= width - setup.width < 8 and 0 <= height - setup.height < 2
+    return -1 <= width - setup.width < 8 and -1 <= height - setup.height < 2
 
 
 def frames(template: Template | None) -> int:

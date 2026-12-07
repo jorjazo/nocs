@@ -448,23 +448,23 @@ class CaptureService:
             if not 1 <= settings.binning <= camera.max_binning:
                 raise ValueError(f"binning must be 1..{camera.max_binning}")
             await camera.set_binning(settings.binning)
-        if settings.crop is not None:
-            if role is not Role.MAIN_CAMERA:
-                raise ValueError("only the main camera has a crop")
-            offered = settings.crop is Crop.FULL or (
-                camera.can_crop and crop_region(settings.crop, camera.sensor) is not None
-            )
-            if not offered:
-                raise ValueError(f"{camera.name} has no {settings.crop.value} crop")
-            await self._equipment.keep_crop(settings.crop)
-            self._publish(role)
-            await self._apply_crop(role, camera)
+        if settings.crop is not None and role is not Role.MAIN_CAMERA:
+            raise ValueError("only the main camera has a crop")
         if settings.gain is not None:
             await camera.set_gain(settings.gain)
         if settings.offset is not None:
             await camera.set_offset(settings.offset)
         if settings.frame_type is not None:
             await camera.set_frame_type(settings.frame_type)
+        if settings.crop is not None:
+            # Last, and kept only once the camera reads it out.
+            region = crop_region(settings.crop, camera.sensor) if camera.can_crop else None
+            if region is None:
+                raise ValueError(f"{camera.name} has no {settings.crop.value} crop")
+            if not reads(camera.region, region, camera.binning[0]):
+                await camera.set_region(region)
+            await self._equipment.keep_crop(settings.crop)
+            self._publish(role)
 
     def crop(self, role: Role) -> Crop:
         """The crop ``role``'s exposures read out: the profile's, when the camera offers
@@ -491,7 +491,7 @@ class CaptureService:
 
     async def _apply_crop(self, role: Role, camera: Camera) -> None:
         """Have the main camera read out its crop, unless it does already."""
-        if role is not Role.MAIN_CAMERA or not camera.can_crop:
+        if role is not Role.MAIN_CAMERA or not camera.can_crop or camera.sensor.width <= 0:
             return
         wanted = self.frame_region(role)
         if not reads(camera.region, wanted, camera.binning[0]):
