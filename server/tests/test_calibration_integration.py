@@ -86,7 +86,7 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
             ),
         )
         settings_response = client.post(
-            "/api/cameras/main_camera/settings", json={"binning": 2, "region": "full"}
+            "/api/cameras/main_camera/settings", json={"binning": 2, "crop": "full"}
         )
         assert settings_response.status_code == 204, settings_response.text
         try:

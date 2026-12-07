@@ -74,7 +74,7 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
             assert client.post("/api/mount/unpark").status_code == 204
         response = client.post(
             "/api/cameras/main_camera/settings",
-            json={"region": "full", "binning": 1, "frame_type": "light"},
+            json={"crop": "full", "binning": 1, "frame_type": "light"},
         )
         assert response.status_code in (200, 202, 204), response.text
         try:

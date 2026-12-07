@@ -1858,7 +1858,7 @@
           "type": "string"
         },
         "left_out": {
-          "description": "Darks and bias it cannot take: another camera, or a region of the sensor.",
+          "description": "Darks and bias it cannot take: another camera, or another frame size than the camera's crop now.",
           "items": {
             "$ref": "#/$defs/CalibrationNeed"
           },
@@ -2062,6 +2062,18 @@
           ],
           "default": null
         },
+        "crop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Main camera only: the crop every exposure reads out, kept in the active profile; one of those the state's crops offers."
+        },
         "exposure": {
           "anyOf": [
             {
@@ -2108,22 +2120,6 @@
             }
           ],
           "default": null
-        },
-        "region": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Region"
-            },
-            {
-              "const": "full",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "A readout region, or \"full\" for the whole sensor."
         }
       },
       "title": "CameraSettingsRequest",
@@ -2177,6 +2173,24 @@
           ],
           "description": "As reported by the driver; units vary."
         },
+        "crop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Main camera: the crop its exposures read out (the profile's, when the camera offers it; full: the whole sensor). None: a camera without crops."
+        },
+        "crops": {
+          "description": "The crops the camera offers, the whole sensor first; empty for the guide camera and for a camera that cannot read out a region.",
+          "items": {
+            "$ref": "#/$defs/CropRegion"
+          },
+          "type": "array"
+        },
         "device": {
           "type": "string"
         },
@@ -2196,7 +2210,7 @@
               "type": "null"
             }
           ],
-          "description": "What a frame covers with the current binning and region; None without the role's optics in the profile or while the sensor is unknown."
+          "description": "What a frame covers with the current binning and crop; None without the role's optics in the profile or while the sensor is unknown."
         },
         "frame_type": {
           "$ref": "#/$defs/FrameTypeName"
@@ -2277,7 +2291,8 @@
           "description": "Cooling rate limit, \u00b0C/min; 0 = unlimited."
         },
         "region": {
-          "$ref": "#/$defs/Region"
+          "$ref": "#/$defs/Region",
+          "description": "What the driver reads out now."
         },
         "remaining": {
           "anyOf": [
@@ -2368,6 +2383,8 @@
         "binning",
         "max_binning",
         "region",
+        "crop",
+        "crops",
         "frame_type",
         "sensor",
         "bayer",
@@ -3230,6 +3247,53 @@
       "title": "CoolingRequest",
       "type": "object"
     },
+    "Crop": {
+      "enum": [
+        "full",
+        "full_frame",
+        "aps_c",
+        "four_thirds",
+        "one_inch",
+        "two_thirds_inch",
+        "half_inch"
+      ],
+      "title": "Crop",
+      "type": "string"
+    },
+    "CropRegion": {
+      "additionalProperties": false,
+      "description": "A crop the main camera offers, centred on its sensor.",
+      "properties": {
+        "height": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "$ref": "#/$defs/Crop"
+        },
+        "width": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "x": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height",
+        "name"
+      ],
+      "title": "CropRegion",
+      "type": "object"
+    },
     "CurrentStack": {
       "additionalProperties": false,
       "properties": {
@@ -3411,6 +3475,18 @@
     "DeviceConfig": {
       "additionalProperties": false,
       "properties": {
+        "crop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Main camera only: the part of the sensor every exposure reads out, centred (aps_c on a full frame sensor\u2026); None: the whole sensor."
+        },
         "device": {
           "anyOf": [
             {

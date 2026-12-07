@@ -11,10 +11,10 @@ from datetime import datetime
 
 from nocs.calibration.darks import (
     SEQUENCE_ID,
+    at_size,
     dark_groups,
     darks_template,
     flat_groups,
-    full_frame,
 )
 from nocs.calibration.library import Light, Need, Report, Setup, Wanted, lights_of, report
 from nocs.equipment import Role
@@ -36,6 +36,7 @@ class CameraFacts:
 
     name: str
     width: int
+    """Unbinned pixels the camera reads out: its crop."""
     height: int
     binning: int
     gain: float | None
@@ -162,7 +163,7 @@ class CalibrationService:
         built, left = darks_template(
             needs,
             camera=camera.name,
-            sensor=(camera.width, camera.height),
+            frame=(camera.width, camera.height),
             warm=warm,
             name=name,
         )
@@ -192,9 +193,9 @@ class CalibrationService:
         if camera is None:
             raise CalibrationError("connect the main camera to see what the sequence needs")
         found = self.for_sequence(sequence, wanted)
-        sensor = (camera.width, camera.height)
+        frame = (camera.width, camera.height)
         needs = [n for n in found.chosen_needs(None) if n.setup.camera == camera.name]
-        darks = [n for n in needs if n.kind != "flat" and full_frame(n, sensor)]
+        darks = [n for n in needs if n.kind != "flat" and at_size(n, frame)]
         flats = [n for n in found.needs if n.kind == "flat" and n.setup.camera == camera.name]
         wanted_groups = [*flat_groups(flats), *dark_groups(darks)]
         found_sequence = self._sequence(sequence)
@@ -257,12 +258,13 @@ def camera_facts(capture: Callable[[], CaptureService]) -> Callable[[], CameraFa
 
     def read() -> CameraFacts | None:
         try:
-            camera = capture().camera(Role.MAIN_CAMERA)
-            sensor = camera.sensor
+            service = capture()
+            camera = service.camera(Role.MAIN_CAMERA)
+            frame = service.frame_region(Role.MAIN_CAMERA)
             return CameraFacts(
                 camera.name,
-                sensor.width,
-                sensor.height,
+                frame.width,
+                frame.height,
                 camera.binning[0],
                 camera.gain,
                 camera.offset,

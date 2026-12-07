@@ -156,7 +156,7 @@ def test_darks_template_cools_takes_bias_then_darks_and_warms() -> None:
     template, left = darks_template(
         [*needs, other, region],
         camera=SETUP.camera,
-        sensor=(6248, 4176),
+        frame=(6248, 4176),
         warm=True,
         name="Darks",
     )
@@ -180,7 +180,7 @@ def test_darks_template_cools_takes_bias_then_darks_and_warms() -> None:
     assert [n.kind for n in sequence.end.children] == ["warm"]
     assert frames(template) == 30 + 20 + 30 + 10
     assert (
-        darks_template([other], camera=SETUP.camera, sensor=(6248, 4176), warm=True, name="x")[0]
+        darks_template([other], camera=SETUP.camera, frame=(6248, 4176), warm=True, name="x")[0]
         is None
     )
 
@@ -212,7 +212,7 @@ def test_dark_groups_leave_out_test_frames_and_warm_lights() -> None:
         ("flat", 20, None, None),
     ]
     template, _ = darks_template(
-        needs, camera=SETUP.camera, sensor=(6248, 4176), warm=True, name="Darks"
+        needs, camera=SETUP.camera, frame=(6248, 4176), warm=True, name="Darks"
     )
     assert frames(template) == 70
     assert duration(template) == pytest.approx(50 * 3.001 + 20 * 123)

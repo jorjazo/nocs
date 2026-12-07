@@ -276,6 +276,11 @@ class Camera(Device):
         )
 
     @property
+    def can_crop(self) -> bool:
+        """The driver reads out a region of the sensor (``CCD_FRAME``) that can be set."""
+        return self.has("CCD_FRAME") and self.prop("CCD_FRAME").perm is not Permission.READ_ONLY
+
+    @property
     def bayer_pattern(self) -> str | None:
         """Color filter array (e.g. ``RGGB``) of a color sensor; ``None`` for mono."""
         if not self.has("CCD_CFA"):

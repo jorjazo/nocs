@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from nocs.devices.crop import Crop
 from nocs.equipment import Role
 from nocs.forecast import ForecastHour, ForecastProvider
 from nocs.plan.model import NightPlan
@@ -173,6 +174,12 @@ class Region(StateModel):
     height: int = Field(ge=1)
 
 
+class CropRegion(Region):
+    """A crop the main camera offers, centred on its sensor."""
+
+    name: Crop
+
+
 class SensorInfo(StateModel):
     width: int
     height: int
@@ -273,12 +280,20 @@ class CameraState(StateModel):
     offset_range: ValueRange | None
     binning: list[int] = Field(min_length=2, max_length=2)
     max_binning: int
-    region: Region
+    region: Region = Field(description="What the driver reads out now.")
+    crop: Crop | None = Field(
+        description="Main camera: the crop its exposures read out (the profile's, when the "
+        "camera offers it; full: the whole sensor). None: a camera without crops."
+    )
+    crops: list[CropRegion] = Field(
+        description="The crops the camera offers, the whole sensor first; empty for the guide"
+        " camera and for a camera that cannot read out a region."
+    )
     frame_type: FrameTypeName
     sensor: SensorInfo
     bayer: str | None = Field(description="Color filter pattern (e.g. RGGB); None for mono.")
     field: CameraField | None = Field(
-        description="What a frame covers with the current binning and region; None without"
+        description="What a frame covers with the current binning and crop; None without"
         " the role's optics in the profile or while the sensor is unknown."
     )
     last_frame: FrameInfo | None
@@ -1787,8 +1802,10 @@ class CameraSettingsRequest(BaseModel):
     gain: float | None = None
     offset: float | None = None
     binning: int | None = Field(default=None, ge=1)
-    region: Region | Literal["full"] | None = Field(
-        default=None, description='A readout region, or "full" for the whole sensor.'
+    crop: Crop | None = Field(
+        default=None,
+        description="Main camera only: the crop every exposure reads out, kept in the active"
+        " profile; one of those the state's crops offers.",
     )
     frame_type: FrameTypeName | None = None
 
@@ -2514,7 +2531,8 @@ class CalibrationSequence(WireModel):
     frames: int
     seconds: float = Field(description="The frames' time, cooling not included.")
     left_out: list[CalibrationNeed] = Field(
-        description="Darks and bias it cannot take: another camera, or a region of the sensor."
+        description="Darks and bias it cannot take: another camera, or another frame size"
+        " than the camera's crop now."
     )
 
 

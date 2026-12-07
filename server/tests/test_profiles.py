@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from nocs.devices.crop import Crop
 from nocs.equipment import DeviceConfig, Optics, Profile, ProfileError, ProfileStore, Role
 
 
@@ -69,3 +70,10 @@ def test_unknown_roles_and_fields_are_rejected() -> None:
         Profile.model_validate({"name": "x", "devices": {"telescope": {"driver": "indi_x"}}})
     with pytest.raises(ValidationError):
         Profile.model_validate({"name": "x", "colour": "red"})
+
+
+def test_only_the_main_camera_has_a_crop() -> None:
+    camera = DeviceConfig(driver="indi_asi_ccd", crop=Crop.APS_C)
+    assert Profile(name="r", devices={Role.MAIN_CAMERA: camera}).devices[Role.MAIN_CAMERA].crop
+    with pytest.raises(ValidationError, match="only the main camera has a crop"):
+        Profile(name="r", devices={Role.GUIDE_CAMERA: camera})

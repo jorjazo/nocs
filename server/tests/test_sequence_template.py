@@ -310,7 +310,7 @@ async def test_an_aim_without_coordinates_skips_the_altitude() -> None:
 def test_an_estimate_of_the_groups() -> None:
     template = lrgb(Group(frame_type="bias", count=50), Group(frame_type="flat", count=20))
     now = datetime(2026, 11, 1, 1, tzinfo=UTC)  # 22:00 at the site: dark
-    found = estimate(template, sensor=(6248, 4176), place=DIAGUITAS, now=now)
+    found = estimate(template, frame=(6248, 4176), place=DIAGUITAS, now=now)
     assert found.frames == 140
     assert found.integration == pytest.approx(40 * 120 + 30 * 180 + 50 * 0.001 + 20 * 2)
     assert found.duration == pytest.approx(found.integration + 140 * 3)

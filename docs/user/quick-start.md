@@ -128,7 +128,9 @@ card opens and closes, and says how it stands when closed. Every time is the sit
 local time. **Explore**
 shows the latest image edge to edge, with its histogram and status, and the guiding,
 focuser and go to tools over it; take frames or loop, stack a few, and **Save** what
-is on screen (or **Download** its picture): nothing is saved until you do.
+is on screen (or **Download** its picture): nothing is saved until you do. A large
+sensor can be read as a smaller one: the **Crop** tile picks APS-C, 4/3, 1″ and other
+formats, centred, for every frame from then on (sequences, flats and darks too).
 **Sequences** takes the night's frames of what Explore left framed: groups of lights
 through each filter, then darks, bias and flats if you want them (**Configure** them,
 or **Add missing calibration**). It flips at the meridian, focuses and guides as you

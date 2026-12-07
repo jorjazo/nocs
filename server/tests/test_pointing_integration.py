@@ -196,7 +196,7 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
 def test_solve_measures_the_pointing_error_and_syncs(api: TestClient) -> None:
     api.post(
         "/api/cameras/main_camera/settings",
-        json={"region": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
+        json={"crop": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
     )
     goto(api, *FIELD)
     mount_model(api, INDEX_DEC, INDEX_HA)
@@ -286,7 +286,7 @@ def center(api: TestClient, **body: Any) -> dict[str, Any]:
 def test_center_corrects_the_pointing_error(api: TestClient, method: str) -> None:
     api.post(
         "/api/cameras/main_camera/settings",
-        json={"region": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
+        json={"crop": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
     )
     clear_alignment(api)
     # As 3.2's test does: the error appears when the index errors change once the mount
@@ -317,7 +317,7 @@ def test_solve_the_frame_on_screen(api: TestClient) -> None:
     """Live view's "Solve this frame": the frame behind the preview, without exposing."""
     api.post(
         "/api/cameras/main_camera/settings",
-        json={"region": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
+        json={"crop": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
     )
     goto(api, *FIELD)
     job: dict[str, Any] = {}

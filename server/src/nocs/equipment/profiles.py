@@ -26,6 +26,7 @@ from pydantic import (
     model_validator,
 )
 
+from nocs.devices.crop import Crop
 from nocs.forecast.model import ForecastProvider
 from nocs.indi.drivers import DRIVER_NAME
 
@@ -95,6 +96,11 @@ class DeviceConfig(ProfileModel):
         default=None,
         description="Power role only: what each output (dc:1, dew:2, variable:1…) is called "
         "and feeds.",
+    )
+    crop: Crop | None = Field(
+        default=None,
+        description="Main camera only: the part of the sensor every exposure reads out, "
+        "centred (aps_c on a full frame sensor…); None: the whole sensor.",
     )
 
 
@@ -181,6 +187,8 @@ class Profile(ProfileModel):
         for role, config in self.devices.items():
             if config.outputs is not None and role is not Role.POWER:
                 raise ValueError(f"only the power role has outputs, not {role.value}")
+            if config.crop is not None and role is not Role.MAIN_CAMERA:
+                raise ValueError(f"only the main camera has a crop, not {role.value}")
         return self
 
 

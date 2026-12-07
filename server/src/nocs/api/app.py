@@ -94,7 +94,6 @@ from nocs.calibration.service import CalibrationService, camera_facts
 from nocs.clock import Clock
 from nocs.config import Settings
 from nocs.devices import Coordinates, DeviceError, FilterWheel, Focuser, Location
-from nocs.devices.camera import Region
 from nocs.equipment import (
     Connection,
     DriverRestartError,
@@ -848,18 +847,12 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     async def camera_settings(  # pyright: ignore[reportUnusedFunction]
         role: CameraRoleName, request: CameraSettingsRequest
     ) -> Response:
-        region = request.region
         settings = CameraSettings(
             exposure=request.exposure,
             gain=request.gain,
             offset=request.offset,
             binning=request.binning,
-            region=(
-                Region(region.x, region.y, region.width, region.height)
-                if region is not None and region != "full"
-                else None
-            ),
-            full_frame=region == "full",
+            crop=request.crop,
             frame_type=FRAME_TYPES[request.frame_type] if request.frame_type else None,
         )
         with _camera_errors():
@@ -1233,6 +1226,8 @@ def _camera_errors() -> Generator[None]:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
     except CameraNotReadyError as e:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e)) from e
+    except ProfileError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
     except (DeviceError, ConnectionError) as e:

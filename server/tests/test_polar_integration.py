@@ -53,7 +53,7 @@ def test_polar_alignment_follows_the_knobs(misaligned: TestClient) -> None:
     api = misaligned
     api.post(
         "/api/cameras/main_camera/settings",
-        json={"region": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
+        json={"crop": "full", "binning": 1, "frame_type": "light", "exposure": EXPOSURE},
     )
     # The fields that solve with D05 lie around 0h -45° (test_pointing_integration):
     # start at 1h, turn 15° (1 h) twice, east or west, as the job picks.
