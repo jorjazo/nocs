@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Setting = "exposure" | "gain" | "offset" | "binning" | "frame" | "cooling";
+  export type Setting = "exposure" | "gain" | "offset" | "binning" | "crop" | "frame" | "cooling";
 </script>
 
 <script lang="ts">
@@ -17,7 +17,7 @@
   import { errorText } from "../../lib/errors";
   import { formatDecimal, formatSeconds, formatTemperature } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
-  import type { CameraRoleName, CameraSettingsRequest, CameraState, FrameTypeName } from "../../lib/types";
+  import type { CameraRoleName, CameraSettingsRequest, CameraState, Crop, FrameTypeName } from "../../lib/types";
 
   let {
     setting,
@@ -121,6 +121,15 @@
       options={Array.from({ length: camera.max_binning }, (_, i) => ({ value: String(i + 1), label: `${i + 1}×${i + 1}` }))}
       value={String(camera.binning[0])}
       onchange={(value) => void settings({ binning: Number(value) })} />
+  {:else if setting === "crop"}
+    {@const chosen = camera.crops.find((c) => c.name === camera.crop)}
+    <SegmentedControl
+      label={t.live.crop}
+      options={camera.crops.map((c) => ({ value: c.name, label: t.live.crops[c.name] }))}
+      value={camera.crop ?? "full"}
+      onchange={(value: Crop) => void settings({ crop: value })} />
+    {#if chosen}<p class="mono">{t.live.cropSize(chosen.width, chosen.height)}</p>{/if}
+    <p class="caption muted">{t.live.cropHint}</p>
   {:else if setting === "frame"}
     <SegmentedControl
       label={t.live.frame}

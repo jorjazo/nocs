@@ -4,10 +4,14 @@ State layout under ``("cameras",)``, one entry per connected camera role::
 
     {device, exposing, remaining, temperature, can_cool, cooler, cooler_power, target, ramp,
      exposure, gain, gain_range, offset, offset_range, binning, max_binning, region,
-     frame_type, sensor, bayer, field, last_frame, preview}
+     crop, crops, frame_type, sensor, bayer, field, last_frame, preview}
 
 ``field`` is what a frame covers with the role's optical train (the imaging train
 for the main camera, the guiding one for the guide camera), binning and region.
+
+The main camera reads out its profile's crop (``nocs.devices.crop``) for every
+exposure NOCS takes, whatever region it was left with (the Video view's), so lights,
+flats and darks always come at the same size.
 
 INDI has no exposure time to keep, only the one of each exposure: NOCS keeps it
 per role (the last one set or used), so every client shows the same.
@@ -47,6 +51,7 @@ import anyio
 from nocs.clock import Clock
 from nocs.devices import Camera, Coordinates, DeviceError, FilterWheel, Frame, FrameType, Mount
 from nocs.devices.camera import Region
+from nocs.devices.crop import Crop, crop_region, crops, reads, whole
 from nocs.equipment import EquipmentService, Role
 from nocs.equipment.service import IndiConnection
 from nocs.guiding import GuidingError, GuidingNotReadyError, Settle
@@ -119,8 +124,8 @@ class CameraSettings:
     gain: float | None = None
     offset: float | None = None
     binning: int | None = None
-    region: Region | None = None
-    full_frame: bool = False
+    crop: Crop | None = None
+    """Main camera only: kept in the active profile."""
     frame_type: FrameType | None = None
 
 
@@ -443,16 +448,55 @@ class CaptureService:
             if not 1 <= settings.binning <= camera.max_binning:
                 raise ValueError(f"binning must be 1..{camera.max_binning}")
             await camera.set_binning(settings.binning)
-        if settings.full_frame:
-            await camera.set_region(None)
-        elif settings.region is not None:
-            await camera.set_region(settings.region)
+        if settings.crop is not None and role is not Role.MAIN_CAMERA:
+            raise ValueError("only the main camera has a crop")
         if settings.gain is not None:
             await camera.set_gain(settings.gain)
         if settings.offset is not None:
             await camera.set_offset(settings.offset)
         if settings.frame_type is not None:
             await camera.set_frame_type(settings.frame_type)
+        if settings.crop is not None:
+            # Last, and kept only once the camera reads it out.
+            region = crop_region(settings.crop, camera.sensor) if camera.can_crop else None
+            if region is None:
+                raise ValueError(f"{camera.name} has no {settings.crop.value} crop")
+            if not reads(camera.region, region, camera.binning[0]):
+                await camera.set_region(region)
+            await self._equipment.keep_crop(settings.crop)
+            self._publish(role)
+
+    def crop(self, role: Role) -> Crop:
+        """The crop ``role``'s exposures read out: the profile's, when the camera offers
+        it; else the whole sensor."""
+        if role is not Role.MAIN_CAMERA:
+            return Crop.FULL
+        profile = self._equipment.active_profile
+        config = profile.devices.get(role) if profile is not None else None
+        crop = config.crop if config is not None else None
+        if crop is None or crop is Crop.FULL:
+            return Crop.FULL
+        camera = self.camera(role)
+        if not camera.can_crop or crop_region(crop, camera.sensor) is None:
+            return Crop.FULL
+        return crop
+
+    def frame_region(self, role: Role) -> Region:
+        """The part of the sensor ``role``'s exposures read out, in unbinned pixels: the
+        main camera's crop, or the region the guide camera has."""
+        camera = self.camera(role)
+        if role is not Role.MAIN_CAMERA or not camera.can_crop:
+            return camera.region
+        return crop_region(self.crop(role), camera.sensor) or whole(camera.sensor)
+
+    async def _apply_crop(self, role: Role, camera: Camera) -> None:
+        """Have the main camera read out its crop, unless it does already."""
+        if role is not Role.MAIN_CAMERA or not camera.can_crop or camera.sensor.width <= 0:
+            return
+        wanted = self.frame_region(role)
+        if not reads(camera.region, wanted, camera.binning[0]):
+            log.debug("%s: reading out %s", camera.name, wanted)
+            await camera.set_region(wanted)
 
     async def set_cooling(
         self, role: Role, on: bool, target: float | None = None, ramp: float | None = None
@@ -990,6 +1034,7 @@ class CaptureService:
                 case _:
                     pass
 
+        await self._apply_crop(role, camera)
         if uploads is not None:
             await anyio.to_thread.run_sync(self._clear_uploads, role)
         context.progress(0.0, f"{label}exposing {seconds:g} s")
@@ -1256,7 +1301,7 @@ class CaptureService:
             return None
         camera = self.camera(role)
         binning = max(1, camera.binning[0])
-        region = camera.region
+        region = self.frame_region(role)
         field = field_of_view(
             optics, camera.sensor, binning, (region.width // binning, region.height // binning)
         )
@@ -1269,6 +1314,17 @@ class CaptureService:
             "height": field.height,
         }
 
+    def _crops(self, role: Role) -> tuple[Json, Json]:
+        """The crop ``role`` reads out and those it could, for the state."""
+        camera = self.camera(role)
+        if role is not Role.MAIN_CAMERA or not camera.can_crop:
+            return None, []
+        offered: list[Json] = [
+            {"name": crop.value, "x": r.x, "y": r.y, "width": r.width, "height": r.height}
+            for crop, r in crops(camera.sensor)
+        ]
+        return self.crop(role).value, offered
+
     def _publish(self, role: Role) -> None:
         try:
             summary = camera_summary(self.camera(role))
@@ -1276,6 +1332,7 @@ class CaptureService:
             log.debug("camera %s not publishable yet: %s", role.value, e)
             return
         summary["target"] = self._targets.get(role)
+        summary["crop"], summary["crops"] = self._crops(role)
         summary["field"] = self._field(role)
         summary["exposure"] = self._exposures.get(role, EXPOSURE_DEFAULT)
         summary["last_frame"] = self._last_frames.get(role)

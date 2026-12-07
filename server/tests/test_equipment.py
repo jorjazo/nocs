@@ -9,12 +9,14 @@ from fakes import FakeClient, driver_info, number_property, switch_property
 
 from nocs.devices import DeviceInterface, DeviceUnresponsive, Focuser
 from nocs.devices import base as devices_base
+from nocs.devices.crop import Crop
 from nocs.equipment import (
     DeviceConfig,
     DriverRestartError,
     EquipmentBusyError,
     EquipmentService,
     Profile,
+    ProfileError,
     ProfileStore,
     Role,
 )
@@ -583,3 +585,37 @@ async def test_a_profile_connecting_while_listing_keeps_the_driver(
     service.disconnect()
     await until(store, lambda: equipment(store, "connection") == "disconnected")
     assert fifo.commands == [("start", POWER_DRIVER), ("stop", POWER_DRIVER)]
+
+
+async def test_keeps_the_main_cameras_crop_in_the_active_profile(
+    make_service: Factory, store: StateStore, profiles: ProfileStore, fifo: FakeFifo
+) -> None:
+    service = make_service(fifo)
+    with pytest.raises(ProfileError, match="no profile is active"):
+        await service.keep_crop(Crop.APS_C)
+    camera = DeviceConfig(driver="indi_fake_ccd")
+    profiles.put("cam", Profile(name="Camera", devices={Role.MAIN_CAMERA: camera}))
+    service.connect("cam")
+    await service.keep_crop(Crop.APS_C)
+    for kept in (service.active_profile, profiles.get("cam")):
+        assert kept is not None
+        assert kept.devices[Role.MAIN_CAMERA].crop is Crop.APS_C
+    # The whole sensor is the default, not written.
+    await service.keep_crop(Crop.FULL)
+    saved = profiles.get("cam")
+    assert saved is not None
+    assert saved.devices[Role.MAIN_CAMERA].crop is None
+    service.disconnect()
+    await until(store, lambda: equipment(store, "connection") == "disconnected")
+
+
+async def test_a_crop_needs_a_main_camera(
+    make_service: Factory, store: StateStore, bridge: FakeBridge, server: Server, fifo: FakeFifo
+) -> None:
+    server.run(FOCUSER_DRIVER)
+    server.run(POWER_DRIVER)
+    service = make_service(fifo)
+    service.connect("rig")
+    await connected(store)
+    with pytest.raises(ProfileError, match="no main camera"):
+        await service.keep_crop(Crop.APS_C)

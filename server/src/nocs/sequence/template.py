@@ -279,7 +279,7 @@ class Estimate:
     """Seconds the frames take, with ``FRAME_OVERHEAD`` each (no focusing, cooling or
     waiting for the user)."""
     bytes: int | None
-    """On disk, when the camera's sensor is known."""
+    """On disk, when the camera's frame size is known."""
     starts: datetime | None = None
     """When it would start: now, or at dusk when its first group is lights that wait for
     it (when the site is known)."""
@@ -290,18 +290,18 @@ class Estimate:
 def estimate(
     template: Template,
     *,
-    sensor: tuple[int, int] | None = None,
+    frame: tuple[int, int] | None = None,
     place: sky.Place | None = None,
     now: datetime | None = None,
 ) -> Estimate:
-    """What the groups cost."""
+    """What the groups cost, with frames of the unbinned ``frame`` size (the crop)."""
     groups = template.groups
     frames = sum(group.count for group in groups)
     integration = sum(group.count * group_exposure(group) for group in groups)
     duration = integration + frames * FRAME_OVERHEAD
     size = None
-    if sensor is not None:
-        width, height = sensor
+    if frame is not None:
+        width, height = frame
         size = sum(
             group.count * (width * height * 2 // (group.binning or 1) ** 2 + HEADER_BYTES)
             for group in groups

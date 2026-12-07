@@ -38,6 +38,8 @@ export type {
   ClockReport,
   ClockRequest,
   ClockState,
+  Crop,
+  CropRegion,
   ConnectionName,
   Container,
   ConnectRequest,

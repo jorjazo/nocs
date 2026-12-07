@@ -18,21 +18,21 @@ def darks_template(
     needs: list[Need],
     *,
     camera: str,
-    sensor: tuple[int, int],
+    frame: tuple[int, int],
     warm: bool,
     name: str,
 ) -> tuple[Template | None, list[Need]]:
     """The groups for the needs of ``camera`` (None when it needs none), and the needs it
     leaves out.
 
-    Left out: flats, other cameras' darks, and frame sizes other than the full
-    sensor (a region is not part of a sequence's groups). The run asks for the camera
-    to be covered first.
+    Left out: flats, other cameras' darks, and frame sizes other than ``frame`` (the
+    unbinned size the camera reads out now, its crop: a sequence's groups take that).
+    The run asks for the camera to be covered first.
     """
     taken = [
         n
         for n in needs
-        if n.kind in ("dark", "bias") and n.setup.camera == camera and full_frame(n, sensor)
+        if n.kind in ("dark", "bias") and n.setup.camera == camera and at_size(n, frame)
     ]
     left = [n for n in needs if n not in taken and n.kind != "flat"]
     if not taken:
@@ -97,13 +97,15 @@ def _group(need: Need, temperature: float | None) -> Group:
     )
 
 
-def full_frame(need: Need, sensor: tuple[int, int]) -> bool:
+def at_size(need: Need, frame: tuple[int, int]) -> bool:
+    """Whether ``need``'s frames are of the unbinned ``frame`` size, binned as theirs; a
+    driver may trim a binned frame (ZWO's: a width a multiple of 8, an even height)."""
     setup = need.setup
     if setup.width is None or setup.height is None:
         return True
     binning = setup.binning or 1
-    width, height = sensor[0] // binning, sensor[1] // binning
-    return abs(setup.width - width) <= 1 and abs(setup.height - height) <= 1
+    width, height = frame[0] // binning, frame[1] // binning
+    return -1 <= width - setup.width < 8 and -1 <= height - setup.height < 2
 
 
 def frames(template: Template | None) -> int:

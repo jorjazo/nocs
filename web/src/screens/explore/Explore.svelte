@@ -12,7 +12,7 @@
   import Icon from "../../components/Icon.svelte";
   import SegmentedControl from "../../components/SegmentedControl.svelte";
   import Tile from "../../components/Tile.svelte";
-  import { cancelJob, expose, loop, saveShown, saveStack, selectFilter, setCameraSettings, solve } from "../../lib/api";
+  import { cancelJob, expose, loop, saveShown, saveStack, selectFilter, solve } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import {
     CAMERA_ROLES,
@@ -31,6 +31,7 @@
   import { live } from "../../lib/live.svelte";
   import { ImageShare } from "../../lib/share.svelte";
   import { router } from "../../lib/router.svelte";
+  import type { CameraState } from "../../lib/types";
   import FilterWheelSheet from "../devices/FilterWheelSheet.svelte";
   import FocuserSheet from "../devices/FocuserSheet.svelte";
   import FocusTool from "./FocusTool.svelte";
@@ -238,12 +239,11 @@
     return site?.longitude ?? mount?.site?.longitude ?? null;
   });
 
-  const region = $derived(camera?.region ?? null);
-  const subframe = $derived(
-    camera !== null &&
-      region !== null &&
-      (region.width < camera.sensor.width || region.height < camera.sensor.height),
-  );
+  // The size the crop reads out, under its name.
+  function cropDetail(state: CameraState): string | undefined {
+    const chosen = state.crops.find((c) => c.name === state.crop);
+    return chosen ? `${chosen.width} × ${chosen.height}` : undefined;
+  }
   const coolerOn = $derived(camera ? (camera.cooler ?? camera.target !== null) : false);
 
   // Frames in a series, kept per device; the stepper's text may be invalid meanwhile.
@@ -490,6 +490,15 @@
           value="{camera.binning[0]}×{camera.binning[1]}"
           disabled={!owner || !!running || inUse || camera.max_binning <= 1}
           onclick={() => (editing = "binning")} />
+        {#if camera.crops.length > 1}
+          <Tile
+            label={t.live.crop}
+            value={t.live.crops[camera.crop ?? "full"]}
+            word
+            detail={cropDetail(camera)}
+            disabled={!owner || !!running || inUse}
+            onclick={() => (editing = "crop")} />
+        {/if}
         <Tile
           label={t.live.cooler}
           value={!camera.can_cool
@@ -505,17 +514,6 @@
           onclick={() => (editing = "cooling")} />
       </div>
 
-      {#if subframe && region}
-        <div class="region">
-          <span class="mono">{t.live.region(region.width, region.height)}</span>
-          <Button
-            variant="text"
-            disabled={!owner || !!running}
-            onclick={() => void act(() => setCameraSettings(role, { region: "full" }))}>
-            {t.live.fullFrame}
-          </Button>
-        </div>
-      {/if}
       {#if running && owner}<p class="caption muted">{t.live.locked}</p>{/if}
     {/snippet}
     {#snippet dock()}
@@ -633,13 +631,6 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-2);
-  }
-  .region {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    margin-top: calc(-1 * var(--space-2));
   }
   .actions {
     display: grid;

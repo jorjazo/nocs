@@ -147,13 +147,13 @@ class SequenceService:
         return sequence
 
     def estimate(self, template: Template) -> Estimate:
-        sensor = None
+        frame = None
         try:
-            camera = self._parts().capture.camera(Role.MAIN_CAMERA)
-            sensor = camera.sensor.width, camera.sensor.height
+            region = self._parts().capture.frame_region(Role.MAIN_CAMERA)
+            frame = region.width, region.height
         except Exception as e:  # no camera, or not ready: no size on disk
-            log.debug("no sensor for the estimate: %s", e)
-        return estimate(template, sensor=sensor, place=self._place(), now=self._clock.now())
+            log.debug("no frame size for the estimate: %s", e)
+        return estimate(template, frame=frame, place=self._place(), now=self._clock.now())
 
     def delete(self, sequence_id: str) -> bool:
         _not_the_plan(sequence_id)

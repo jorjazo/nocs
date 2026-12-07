@@ -174,6 +174,15 @@ and lets a crash be contained and restarted.
   framing and guiding.
 - **Device roles:** a device can serve one role in a profile (main camera,
   guide camera, mount, focuser, filter wheel, power box, weather sensor…).
+- **Crop:** the main camera reads out a centred crop of its sensor for every
+  exposure NOCS takes (Explore, sequences, the plan, focus, solving, flats and darks):
+  the whole sensor, or a common format smaller than it (full frame, APS-C, 4/3, 1″,
+  2/3″, 1/2″) sized from the pixel size and fitted to ZWO's rules (width a multiple
+  of 8, even height and corner). The profile keeps it; Explore changes it. Lights,
+  flats and darks therefore always come at one size, and the field of view (solving,
+  framing, the finder) is the crop's. It is set before each exposure only when the
+  camera reads something else (the Video view's region, a format change), allowing
+  for the driver trimming a binned frame.
 Profiles are stored server-side, exportable as files.
 
 - **Site:** latitude, longitude, elevation and horizon. Sites belong to the box,

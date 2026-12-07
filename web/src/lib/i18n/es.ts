@@ -697,8 +697,19 @@ export const es: Messages = {
       ramp: "Rampa",
       rampHint: "Grados por minuto como máximo; 0 = sin límite.",
     },
-    region: (width: number, height: number) => `Región ${width} × ${height}`,
-    fullFrame: "Usar el sensor completo",
+    crop: "Recorte",
+    crops: {
+      full: "Sensor",
+      full_frame: "Full frame",
+      aps_c: "APS-C",
+      four_thirds: "4/3",
+      one_inch: "1″",
+      two_thirds_inch: "2/3″",
+      half_inch: "1/2″",
+    },
+    cropSize: (width: number, height: number) => `${width} × ${height} px`,
+    cropHint:
+      "Cada toma lee solo esta parte del sensor, centrada: archivos más pequeños y un campo más estrecho. Lights, flats y darks la comparten; la guarda el perfil del equipo.",
     locked: "Los ajustes se bloquean mientras la cámara está ocupada.",
     loop: "Bucle",
     loopMax: (max: string) => `En bucle, la exposición puede ser de ${max} como máximo.`,
@@ -2298,7 +2309,7 @@ export const es: Messages = {
     start: "Empezar",
     confirm: "Está tapado: empezar",
     leftOut: (n: number) =>
-      n === 1 ? "1 grupo necesita otra cámara o una región del sensor: tómalo a mano." : `${n} grupos necesitan otra cámara o una región del sensor: tómalos a mano.`,
+      n === 1 ? "1 grupo necesita otra cámara u otro recorte: tómalo a mano." : `${n} grupos necesitan otra cámara u otro recorte: tómalos a mano.`,
   },
   flats: {
     title: "Flats",

@@ -19,6 +19,9 @@ the bias, then the darks, keeps a master of each group, and warms the camera at 
 end if you ask. A sequence can also take them itself after its lights: in
 **Sequences → Configure**, **Add missing calibration** adds what its lights lack.
 
+Darks and bias are taken at the camera's crop (Explore's **Crop** tile): lights taken
+with another crop are named apart, to take with that crop chosen again.
+
 The sheet lists the **lights to calibrate**: one switch per group of lights that
 share their darks (exposure, temperature, gain, offset, binning; any filter). Each
 says how many lights it has, their filters and targets, and the darks and bias it

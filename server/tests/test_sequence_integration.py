@@ -99,7 +99,7 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
                 and "main_camera" in s.get("cameras", {})
             ),
         )
-        client.post("/api/cameras/main_camera/settings", json={"binning": 1, "region": "full"})
+        client.post("/api/cameras/main_camera/settings", json={"binning": 1, "crop": "full"})
         response = client.post("/api/clock", json={"utc": now.isoformat(), "utc_offset": 0})
         assert response.status_code == 200, response.text
         wait(client, lambda s: s["mount"]["site_sent"] and s["mount"]["time_sent"])

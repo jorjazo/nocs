@@ -22,7 +22,7 @@ import anyio
 from nocs.calibration.flats import FlatFilter, FlatPlan, FlatsError
 from nocs.calibration.master import MasterKind
 from nocs.devices import Coordinates, DeviceError, FrameType
-from nocs.devices.camera import Range, SensorInfo
+from nocs.devices.camera import Range, Region, SensorInfo
 from nocs.equipment import Role
 from nocs.filters.service import FilterWheelNotReadyError
 from nocs.focus.autofocus import AutofocusError, AutofocusOptions
@@ -109,6 +109,7 @@ class CameraDevice(Protocol):
 
 class Capture(Protocol):
     def camera(self, role: Role) -> CameraDevice: ...
+    def frame_region(self, role: Role) -> Region: ...
     async def configure(
         self, role: Role, settings: CameraSettings, *, job: str | None = None
     ) -> None: ...

@@ -198,6 +198,11 @@ export type OutputId = string;
 export type DarknessName = "civil" | "nautical" | "astronomical";
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "Crop".
+ */
+export type Crop = "full" | "full_frame" | "aps_c" | "four_thirds" | "one_inch" | "two_thirds_inch" | "half_inch";
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "FrameTypeName".
  */
 export type FrameTypeName = "light" | "dark" | "bias" | "flat";
@@ -903,6 +908,14 @@ export interface CameraState {
    * As reported by the driver; units vary.
    */
   cooler_power: number | null;
+  /**
+   * Main camera: the crop its exposures read out (the profile's, when the camera offers it; full: the whole sensor). None: a camera without crops.
+   */
+  crop: Crop | null;
+  /**
+   * The crops the camera offers, the whole sensor first; empty for the guide camera and for a camera that cannot read out a region.
+   */
+  crops: CropRegion[];
   device: string;
   exposing: boolean;
   /**
@@ -910,7 +923,7 @@ export interface CameraState {
    */
   exposure: number;
   /**
-   * What a frame covers with the current binning and region; None without the role's optics in the profile or while the sensor is unknown.
+   * What a frame covers with the current binning and crop; None without the role's optics in the profile or while the sensor is unknown.
    */
   field: CameraField | null;
   frame_type: FrameTypeName;
@@ -958,6 +971,19 @@ export interface CameraState {
    * None: the driver streams no video (no SER recording).
    */
   video?: CameraVideo | null;
+}
+/**
+ * A crop the main camera offers, centred on its sensor.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "CropRegion".
+ */
+export interface CropRegion {
+  height: number;
+  name: Crop;
+  width: number;
+  x: number;
+  y: number;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -1124,10 +1150,7 @@ export interface PreviewStretch {
   shadows: number;
 }
 /**
- * Part of the sensor, in unbinned pixels.
- *
- * This interface was referenced by `NOCSAPI`'s JSON-Schema
- * via the `definition` "Region".
+ * What the driver reads out now.
  */
 export interface Region {
   height: number;
@@ -3879,7 +3902,7 @@ export interface VideoState {
   /**
    * Read out by the camera; None: the whole sensor.
    */
-  region: Region | null;
+  region: Region1 | null;
   streaming: boolean;
 }
 /**
@@ -4037,6 +4060,18 @@ export interface VideoRecording {
   stopped: ("file_limit" | "drive_full") | null;
   target: string | null;
   width: number | null;
+}
+/**
+ * Part of the sensor, in unbinned pixels.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "Region".
+ */
+export interface Region1 {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -4490,7 +4525,7 @@ export interface CalibrationSequence {
    */
   id: string;
   /**
-   * Darks and bias it cannot take: another camera, or a region of the sensor.
+   * Darks and bias it cannot take: another camera, or another frame size than the camera's crop now.
    */
   left_out: CalibrationNeed[];
   /**
@@ -4530,16 +4565,16 @@ export interface CalibrationSequenceRequest {
 export interface CameraSettingsRequest {
   binning?: number | null;
   /**
+   * Main camera only: the crop every exposure reads out, kept in the active profile; one of those the state's crops offers.
+   */
+  crop?: Crop | null;
+  /**
    * Seconds.
    */
   exposure?: number | null;
   frame_type?: FrameTypeName | null;
   gain?: number | null;
   offset?: number | null;
-  /**
-   * A readout region, or "full" for the whole sensor.
-   */
-  region?: Region | "full" | null;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -5152,6 +5187,10 @@ export interface DetectedPort {
  * via the `definition` "DeviceConfig".
  */
 export interface DeviceConfig {
+  /**
+   * Main camera only: the part of the sensor every exposure reads out, centred (aps_c on a full frame sensor…); None: the whole sensor.
+   */
+  crop?: Crop | null;
   /**
    * INDI device name. When omitted, the device of this driver that offers the role's interface is used; required when there are several.
    */
@@ -6965,7 +7004,7 @@ export interface VideoSettingsRequest {
   /**
    * Read out by the camera (fitted to its rules), or "full" for the sensor.
    */
-  region?: Region | "full" | null;
+  region?: Region1 | "full" | null;
 }
 /**
  * A Wi-Fi network in range (ADR 0028).

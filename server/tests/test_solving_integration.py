@@ -167,7 +167,7 @@ async def test_simulator_frames(api: tuple[TestClient, Path], astap: Astap) -> N
     client, data_dir = api
     client.post(
         "/api/cameras/main_camera/settings",
-        json={"region": "full", "binning": 1, "frame_type": "light"},
+        json={"crop": "full", "binning": 1, "frame_type": "light"},
     )
     field = state(client)["cameras"]["main_camera"]["field"]
     assert field["focal_length"] == 250

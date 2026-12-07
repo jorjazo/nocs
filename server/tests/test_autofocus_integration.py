@@ -108,7 +108,7 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
                 and "main_camera" in s.get("cameras", {})
             ),
         )
-        client.post("/api/cameras/main_camera/settings", json={"binning": 1, "region": "full"})
+        client.post("/api/cameras/main_camera/settings", json={"binning": 1, "crop": "full"})
         if state(client)["mount"]["parked"]:
             assert client.post("/api/mount/unpark").status_code == 204
         set_property(client, "Telescope Simulator", "ON_COORD_SET", {"TRACK": True})

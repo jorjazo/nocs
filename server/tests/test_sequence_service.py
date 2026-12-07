@@ -23,7 +23,7 @@ from nocs.calibration.master import MasterKind
 from nocs.clock import Clock
 from nocs.config import Settings
 from nocs.devices import Coordinates, DeviceError, FrameType
-from nocs.devices.camera import Range, SensorInfo
+from nocs.devices.camera import Range, Region, SensorInfo
 from nocs.equipment import Role
 from nocs.focus.autofocus import AutofocusOptions
 from nocs.guiding import Settle
@@ -96,6 +96,10 @@ class Rig:
     # capture
     def camera(self, role: Role) -> Camera:
         return self.sensor
+
+    def frame_region(self, role: Role) -> Region:
+        sensor = self.sensor.sensor
+        return Region(0, 0, sensor.width, sensor.height)
 
     async def configure(
         self, role: Role, settings: CameraSettings, *, job: str | None = None

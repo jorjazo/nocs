@@ -21,13 +21,16 @@ from sites import use_site
 from nocs.api import create_app
 from nocs.api.schemas import AppState
 from nocs.config import Settings
+from nocs.devices.camera import Region
+from nocs.devices.crop import reads
 
 pytestmark = pytest.mark.indi
 
 SIMULATORS = json.loads(
     (Path(__file__).parents[2] / "dev" / "profiles" / "simulators.json").read_text()
 )
-SMALL = {"x": 0, "y": 0, "width": 320, "height": 240}
+CROP = "half_inch"
+"""The simulator's 1280x1024 sensor of 5.2 µm offers only this crop."""
 SITE = {"name": "Lab", "latitude": -30.2, "longitude": -70.7, "elevation": 2400}
 _fits: Any = fits  # untyped library; see nocs.imaging.pipeline
 
@@ -45,6 +48,23 @@ def wait(api: TestClient, condition: Callable[[dict[str, Any]], bool], timeout: 
 
 def camera(api: TestClient, role: str = "main_camera") -> dict[str, Any]:
     return state(api)["cameras"][role]
+
+
+def cropped(api: TestClient) -> dict[str, Any]:
+    """The region of the main camera's crop ``CROP``, as the state offers it."""
+    offered = {c["name"]: c for c in camera(api)["crops"]}
+    return {k: offered[CROP][k] for k in ("x", "y", "width", "height")}
+
+
+def set_frame(api: TestClient, values: dict[str, float]) -> None:
+    path = "/api/indi/devices/CCD Simulator/properties/CCD_FRAME"
+    assert api.post(path, json={"values": values}).status_code == 202
+    wait(api, lambda s: s["cameras"]["main_camera"]["region"]["width"] == values["WIDTH"])
+
+
+def _same_size(read: dict[str, Any], wanted: dict[str, Any], *, binning: int) -> bool:
+    region = Region(read["x"], read["y"], read["width"], read["height"])
+    return reads(region, Region(**wanted), binning)
 
 
 def job(api: TestClient, job_id: str) -> dict[str, Any]:
@@ -116,7 +136,7 @@ def api(
             # Leave the shared simulator as other tests expect it.
             client.post(
                 "/api/cameras/main_camera/settings",
-                json={"exposure": 2, "binning": 1, "region": "full", "frame_type": "light"},
+                json={"exposure": 2, "binning": 1, "crop": "full", "frame_type": "light"},
             )
             client.post("/api/cameras/main_camera/cooling", json={"on": False})
 
@@ -156,12 +176,17 @@ def test_settings(api: TestClient) -> None:
             "gain": 120,
             "offset": 10,
             "binning": 2,
-            "region": SMALL,
+            "crop": CROP,
             "frame_type": "dark",
         },
     )
     assert response.status_code == 204, response.text
-    wait(api, lambda s: s["cameras"]["main_camera"]["region"] == SMALL)
+    # Read out at once, centred.
+    region = cropped(api)
+    assert region["x"] > 0
+    assert region["y"] > 0
+    wait(api, lambda s: _same_size(s["cameras"]["main_camera"]["region"], region, binning=2))
+    assert camera(api)["crop"] == CROP
     main = camera(api)
     assert (
         main["exposure"],
@@ -173,10 +198,11 @@ def test_settings(api: TestClient) -> None:
 
 
 def test_invalid_settings(api: TestClient) -> None:
-    too_big = {"x": 0, "y": 0, "width": 100000, "height": 10}
-    assert (
-        api.post("/api/cameras/main_camera/settings", json={"region": too_big}).status_code == 422
-    )
+    # The simulator's sensor is smaller than an APS-C; the guide camera has no crops.
+    assert api.post("/api/cameras/main_camera/settings", json={"crop": "aps_c"}).status_code == 422
+    assert api.post("/api/cameras/main_camera/settings", json={"crop": "huge"}).status_code == 422
+    assert api.post("/api/cameras/guide_camera/settings", json={"crop": CROP}).status_code == 422
+    assert camera(api, "guide_camera")["crops"] == []
     assert api.post("/api/cameras/main_camera/settings", json={"gain": 1e9}).status_code == 422
     assert api.post("/api/cameras/main_camera/settings", json={"binning": 99}).status_code == 422
     assert api.post("/api/cameras/main_camera/settings", json={"exposure": -1}).status_code == 422
@@ -184,7 +210,10 @@ def test_invalid_settings(api: TestClient) -> None:
 
 
 def test_expose_and_save(api: TestClient, data_dir: Path) -> None:
-    api.post("/api/cameras/main_camera/settings", json={"region": SMALL, "binning": 1})
+    api.post("/api/cameras/main_camera/settings", json={"crop": CROP, "binning": 1})
+    region = cropped(api)
+    # Whatever region the camera was left with (the Video view's), exposures read the crop.
+    set_frame(api, {"X": 0, "Y": 0, "WIDTH": 320, "HEIGHT": 240})
     assert api.put("/api/storage/target", json={"target": "M 31"}).status_code == 204
     response = api.post(
         "/api/cameras/main_camera/expose", json={"exposure": 1, "frame_type": "light"}
@@ -212,6 +241,7 @@ def test_expose_and_save(api: TestClient, data_dir: Path) -> None:
     with _fits.open(path) as hdus:
         header = hdus[0].header
         assert (header["OBJECT"], header["SITENAME"], header["FILTER"]) == ("M 31", "Lab", filter)
+        assert (header["NAXIS1"], header["NAXIS2"]) == (region["width"], region["height"])
         assert header["SWCREATE"].startswith("NOCS ")
         assert header["FOCALLEN"] == 250
         assert header["SITEELEV"] == SITE["elevation"]
@@ -229,7 +259,8 @@ def test_expose_and_save(api: TestClient, data_dir: Path) -> None:
     assert current["storage"]["target"] == "M 31"
     preview = camera(api)["preview"]
     assert (preview["exposure"], preview["frame_type"]) == (1, "light")
-    assert (preview["width"], preview["height"]) == (320, 240)
+    # Narrower than a preview: not scaled down.
+    assert (preview["width"], preview["height"]) == (region["width"], region["height"])
     assert len(preview["histogram"]) == 256
     assert preview["histogram_step"] >= 1
     assert preview["minimum"] <= preview["maximum"]
@@ -365,7 +396,7 @@ def test_cooling(api: TestClient) -> None:
 def test_loop_makes_previews_and_keeps_nothing(
     api: TestClient, data_dir: Path, transfer: Path | None
 ) -> None:
-    api.post("/api/cameras/main_camera/settings", json={"region": SMALL, "binning": 1})
+    api.post("/api/cameras/main_camera/settings", json={"crop": CROP, "binning": 1})
     before = camera(api)["preview"]
     saved = sorted((data_dir / "NOCS").rglob("*.fits"))
     response = api.post("/api/cameras/main_camera/loop", json={"exposure": 0.2})
@@ -408,14 +439,14 @@ def test_save_the_frame_on_screen(api: TestClient, data_dir: Path) -> None:
     """Explore's Save (ADR 0054): the frame behind the preview, after the fact."""
     api.post(
         "/api/cameras/main_camera/settings",
-        json={"region": SMALL, "binning": 1, "frame_type": "light"},
+        json={"crop": CROP, "binning": 1, "frame_type": "light"},
     )
     assert api.put("/api/storage/target", json={"target": "NGC 253"}).status_code == 204
     shown = api.post("/api/cameras/main_camera/expose", json={"exposure": 0.1, "save": False})
     wait(api, finished(shown.json()["job"]))
     wait(api, lambda s: s["cameras"]["main_camera"]["solvable"])
     preview = camera(api)["preview"]
-    assert (preview["binning"], preview["frame_width"]) == (1, SMALL["width"])
+    assert (preview["binning"], preview["frame_width"]) == (1, cropped(api)["width"])
     assert camera(api)["saved"] is False
     # Saved as it was when it arrived, whatever the gain is by then.
     gain = camera(api)["gain"]

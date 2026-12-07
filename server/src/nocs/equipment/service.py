@@ -46,6 +46,7 @@ from nocs.devices import (
     on_unresponsive,
 )
 from nocs.devices.base import device_interfaces, event_device
+from nocs.devices.crop import Crop
 from nocs.equipment.detect import connect as connect_serial
 from nocs.equipment.detect import find_port, set_port, uses_serial
 from nocs.equipment.ports import (
@@ -57,7 +58,7 @@ from nocs.equipment.ports import (
     stable_name,
     words,
 )
-from nocs.equipment.profiles import DeviceConfig, Profile, ProfileStore, Role
+from nocs.equipment.profiles import DeviceConfig, Profile, ProfileError, ProfileStore, Role
 from nocs.indi import IndiClient, IndiEvent, PropertyDeleted, PropertyUpdated, TextElement
 from nocs.indi.drivers import DriverControlError, DriverFifo
 from nocs.state import Json, Path, StateStore
@@ -749,6 +750,33 @@ class EquipmentService:
             }
             return profile.model_copy(update={"devices": devices})
 
+        await self._patch_active(profile_id, patch)
+        log.info("%s is on %s: kept in profile %s", name, port, profile_id)
+
+    async def keep_crop(self, crop: Crop) -> None:
+        """Make ``crop`` the main camera's in the active profile, kept on disk."""
+        profile_id = self._profile_id
+        if profile_id is None or self._profile is None:
+            raise ProfileError("no profile is active")
+        if Role.MAIN_CAMERA not in self._profile.devices:
+            raise ProfileError(f"profile {profile_id} has no main camera")
+        kept = None if crop is Crop.FULL else crop
+
+        def patch(profile: Profile) -> Profile:
+            config = profile.devices.get(Role.MAIN_CAMERA)
+            if config is None:
+                return profile
+            devices = {
+                **profile.devices,
+                Role.MAIN_CAMERA: config.model_copy(update={"crop": kept}),
+            }
+            return profile.model_copy(update={"devices": devices})
+
+        await self._patch_active(profile_id, patch)
+
+    async def _patch_active(self, profile_id: str, patch: Callable[[Profile], Profile]) -> None:
+        """Change the active profile, in memory and on disk."""
+
         def save() -> None:
             # What is on disk, which the owner may have edited since connecting.
             saved = self._profiles.get(profile_id)
@@ -760,7 +788,6 @@ class EquipmentService:
             if self._profile is not None:
                 self._profile = patch(self._profile)
             await anyio.to_thread.run_sync(save)
-        log.info("%s is on %s: kept in profile %s", name, port, profile_id)
 
     async def _configure_cameras(self, client: IndiClient, profile: Profile) -> None:
         """Point the cameras at the rig's other devices and optics, for their FITS headers.

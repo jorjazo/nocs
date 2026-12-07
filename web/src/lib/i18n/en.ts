@@ -6,6 +6,7 @@ import type {
   CatalogObject,
   CenteringState,
   ConnectionName,
+  Crop,
   DeviceStatusName,
   FailureKind,
   FinderState,
@@ -717,8 +718,19 @@ export const en = {
       ramp: "Ramp",
       rampHint: "Most degrees per minute; 0 = no limit.",
     },
-    region: (width: number, height: number) => `Region ${width} × ${height}`,
-    fullFrame: "Use full frame",
+    crop: "Crop",
+    crops: {
+      full: "Sensor",
+      full_frame: "Full frame",
+      aps_c: "APS-C",
+      four_thirds: "4/3",
+      one_inch: "1″",
+      two_thirds_inch: "2/3″",
+      half_inch: "1/2″",
+    } satisfies Record<Crop, string>,
+    cropSize: (width: number, height: number) => `${width} × ${height} px`,
+    cropHint:
+      "Every frame reads out only this part of the sensor, centred: smaller files and a narrower field. Lights, flats and darks share it; the rig's profile keeps it.",
     locked: "Settings are locked while the camera is busy.",
     loop: "Loop",
     loopMax: (max: string) => `Loop exposures can be at most ${max}.`,
@@ -2327,7 +2339,7 @@ export const en = {
     start: "Start",
     confirm: "It is covered: start",
     leftOut: (n: number) =>
-      n === 1 ? "1 set needs another camera or a region of the sensor: take it by hand." : `${n} sets need another camera or a region of the sensor: take them by hand.`,
+      n === 1 ? "1 set needs another camera or another crop: take it by hand." : `${n} sets need another camera or another crop: take them by hand.`,
   },
   flats: {
     title: "Flats",
