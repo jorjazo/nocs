@@ -2,12 +2,9 @@
   // Shell: decides from /api/auth whether to show first run, pairing or the
   // app, keeps the state channel open while allowed, and lays out the header.
   import Banner from "./components/Banner.svelte";
-  import Button from "./components/Button.svelte";
-  import EmptyState from "./components/EmptyState.svelte";
   import AppHeader from "./components/AppHeader.svelte";
   import { reportClock } from "./lib/api";
   import { auth } from "./lib/auth.svelte";
-  import { errorText } from "./lib/errors";
   import { formatDuration, setTimeZone } from "./lib/format";
   import { i18n } from "./lib/i18n";
   import { pageWidth } from "./lib/layout";
@@ -19,6 +16,7 @@
   import { keepAwake } from "./lib/wakelock";
   import AuthScreen from "./screens/AuthScreen.svelte";
   import BoxSetup from "./screens/BoxSetup.svelte";
+  import Connecting from "./screens/Connecting.svelte";
   import Dev from "./screens/dev/Dev.svelte";
   import Focus from "./screens/focus/Focus.svelte";
   import FocusCalibration from "./screens/focus/Calibration.svelte";
@@ -114,16 +112,8 @@
   });
 </script>
 
-{#if view === "loading"}
-  <p class="splash muted" role="status">{t.boot.loading}</p>
-{:else if view === "unreachable"}
-  <main class="standalone">
-    <EmptyState icon="offline" title={t.boot.unreachable} body={auth.error?.network ? t.boot.unreachableBody : errorText(auth.error, t)}>
-      {#snippet action()}
-        <Button variant="primary" onclick={() => auth.refresh()}>{t.boot.retry}</Button>
-      {/snippet}
-    </EmptyState>
-  </main>
+{#if view === "loading" || view === "unreachable"}
+  <Connecting unreachable={view === "unreachable"} />
 {:else if view === "setup" || view === "pair"}
   <AuthScreen mode={view} />
 {:else if setupBox}
@@ -205,14 +195,6 @@
 {/if}
 
 <style>
-  .splash {
-    display: grid;
-    place-items: center;
-    min-height: 100dvh;
-  }
-  .standalone {
-    padding: 0 var(--margin);
-  }
   .content {
     max-width: var(--page-width);
     margin: 0 auto;

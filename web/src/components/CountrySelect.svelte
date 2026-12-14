@@ -22,31 +22,27 @@
 
 <label class="select">
   <span class="label muted">{label}</span>
-  <select bind:value aria-describedby={hint ? `${id}-hint` : undefined}>
+  <select class="select-field" bind:value aria-describedby={hint ? `${id}-hint` : undefined}>
     <option value="" disabled>{t.wifi.chooseCountry}</option>
     {#each choices as choice (choice.code)}
       <option value={choice.code}>{choice.name}</option>
     {/each}
   </select>
-  {#if hint}<span class="caption muted" id="{id}-hint">{hint}</span>{/if}
+  {#if hint}<span class="hint muted" id="{id}-hint">{hint}</span>{/if}
 </label>
 
 <style>
+  /* Drawn like TextField. */
   .select {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-  }
-  .select .label {
-    font-size: 15px;
+    gap: 6px;
   }
   select {
-    min-height: var(--primary-height);
     width: 100%;
-    padding: 0 var(--space-4);
-    border: 1px solid var(--line);
-    background: var(--surface);
-    font-size: 17px;
-    text-overflow: ellipsis;
+  }
+  .hint {
+    font-size: 13px;
+    line-height: 18px;
   }
 </style>

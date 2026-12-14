@@ -2,6 +2,7 @@
 // site (its driver's GEOGRAPHIC_COORD, as the state publishes it), a USB GPS's fix
 // (gpsd, ADR 0029) or the device showing the app. Each source gives a position, or the reason it cannot.
 
+import { formatDecimal, formatPlain } from "./format.ts";
 import type { GpsState, MountState, Site } from "./types";
 
 export type Position = { latitude: number; longitude: number; elevation: number | null };
@@ -95,4 +96,18 @@ export function gpsSource(
   if (gps.fix === "none" || gps.latitude === null || gps.longitude === null) return { problem: "noFix" };
   const position = rounded(gps.latitude, gps.longitude, gps.fix === "3d" ? gps.elevation : null);
   return { position, near: nearestSite(saved, position, except) };
+}
+
+export type Letters = { north: string; south: string; east: string; west: string };
+
+// A position as people read it, "33.4372° S · 70.6506° W · 570 m": no sign, a letter;
+// a value never wraps away from its letter or unit.
+export function positionText(position: Position, letters: Letters, locale: string): string {
+  const { latitude, longitude, elevation } = position;
+  const parts = [
+    `${formatDecimal(Math.abs(latitude), locale, 4)}°\u00a0${latitude < 0 ? letters.south : letters.north}`,
+    `${formatDecimal(Math.abs(longitude), locale, 4)}°\u00a0${longitude < 0 ? letters.west : letters.east}`,
+  ];
+  if (elevation !== null) parts.push(`${formatPlain(elevation, locale)}\u00a0m`);
+  return parts.join(" · ");
 }
