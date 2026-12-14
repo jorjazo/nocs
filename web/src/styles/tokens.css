@@ -1,30 +1,47 @@
-/* Design tokens from docs/ux.md. Dusk is the default; Night is a separate
-   red-only palette, not a filter over Dusk. Corners are square: no radius tokens
-   (only dots, spinners and the shutter are round, with literal values). */
+/* Design tokens from docs/ux.md §3–5: a dark theme (the default) and a light one,
+   crimson for actions and selection, steel blue for information, pine teal for
+   what works. Each color has a container: a tinted background for chips, banners
+   and selected options, with its own text color on it. */
 :root {
-  /* Dusk: warm black and brass. */
-  --bg: #0d0b08;
-  --surface: #16130e;
-  --raised: #201b14;
-  --line: #352d21;
-  --text: #efe6d6;
-  --muted: #a8997f;
-  --accent: #d9ad62;
-  --on-accent: #140f07;
-  --ok: #9cc98a;
-  --warning: #f3d35c;
-  --error: #f07a5c;
-  --guide-ra: #d9ad62;
-  --guide-dec: #8fb8d8;
+  /* Dark */
+  --bg: #1c1011;
+  --surface: #211516;
+  --raised: #2a1c1d;
+  --high: #352627;
+  --line: #4a3536;
+  --text: #f6dddd;
+  --muted: #e0bec0;
+  --faint: #a7898b;
+  --accent: #ffb2b9;
+  --on-accent: #67001e;
+  --accent-container: #a61c3c;
+  --on-accent-container: #ffdadc;
+  --info: #97cbff;
+  --on-info: #003354;
+  --info-container: #005181;
+  --on-info-container: #d0e4ff;
+  --ok: #87d6b8;
+  --ok-container: #00624a;
+  --on-ok-container: #a9f2d4;
+  --warning: #f3c969;
+  --warning-container: #5c4300;
+  --on-warning-container: #ffdf9e;
+  --error: #ffb4ab;
+  --error-container: #93000a;
+  --on-error-container: #ffdad6;
+  --guide-ra: #ffb2b9;
+  --guide-dec: #97cbff;
   --channel-red: #ff7b72;
   --channel-green: #56d364;
   --channel-blue: #79b8ff;
-  /* How much a color tints a background (banners, danger buttons, selected or
-     pressed options); text on it stays above 4.5:1. */
+  /* How much a color tints a background (pressed options, selected rows); text on
+     it stays above 4.5:1. */
   --tint: 14%;
+  --shadow: 0 16px 48px rgb(0 0 0 / 0.45);
 
-  --font-sans: "Overpass", system-ui, sans-serif;
-  --font-mono: "Overpass Mono", ui-monospace, monospace;
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: "Geist Sans", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
 
   /* 4 px grid */
   --space-1: 4px;
@@ -34,55 +51,82 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;
-  --margin: 20px;
+  --margin: 16px;
 
-  --touch: 44px;
-  --primary-height: 52px;
-  --tabbar-height: 64px;
-  --rail-width: 96px;
+  /* Corners: inputs, buttons and segmented controls; cards and panels; sheets. */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --touch: 40px;
+  --primary-height: 44px;
+  --header-height: 60px;
 
   /* Page widths (docs/ux.md §5, "Breakpoints and page width"). Breakpoints cannot
-     be custom properties; they are 420 px (small phone), 768 px (rail instead of
-     the tab bar), 1000 px (tablet: two columns), 1200 px (PC: wide pages grow) and
-     1600 px (three columns). */
+     be custom properties; they are 420 px (small phone), 768 px (tablet), 1000 px
+     (two columns), 1200 px (PC: wide pages grow) and 1600 px (three columns). */
   --page-width: 760px;
+  --page-width-columns: 1280px;
   --page-width-wide: 2400px;
 
   color-scheme: dark;
 }
 
-:root[data-theme="night"] {
-  --bg: #000000;
-  --surface: #0e0303;
-  --raised: #170505;
-  --line: #3a0b0b;
-  --text: #ff6a5c;
-  --muted: #e0473b;
-  --accent: #ff6a5c;
-  --on-accent: #000000;
-  --ok: #e0473b;
-  --warning: #ff8a7a;
-  --error: #ffb0a6;
-  --guide-ra: #ff6a5c;
-  --guide-dec: #b8382e;
-  --channel-red: #ff6a5c;
-  --channel-green: #e0473b;
-  --channel-blue: #b8382e;
-  --tint: 6%;
+:root[data-theme="light"] {
+  --bg: #fff8f7;
+  --surface: #ffffff;
+  --raised: #fff0f0;
+  --high: #fce2e3;
+  --line: #e0bec0;
+  --text: #251819;
+  --muted: #594142;
+  --faint: #8c7072;
+  --accent: #820028;
+  --on-accent: #ffffff;
+  --accent-container: #ffd9dc;
+  --on-accent-container: #67001e;
+  --info: #216293;
+  --on-info: #ffffff;
+  --info-container: #d0e4ff;
+  --on-info-container: #003354;
+  --ok: #00624a;
+  --ok-container: #c7f0de;
+  --on-ok-container: #003829;
+  --warning: #7a5900;
+  --warning-container: #ffdf9e;
+  --on-warning-container: #3d2c00;
+  --error: #ba1a1a;
+  --error-container: #ffdad6;
+  --on-error-container: #93000a;
+  --guide-ra: #a61c3c;
+  --guide-dec: #216293;
+  --channel-red: #c62828;
+  --channel-green: #2e7d32;
+  --channel-blue: #1565c0;
+  --tint: 10%;
+  --shadow: 0 16px 48px rgb(37 24 25 / 0.18);
+
+  color-scheme: light;
 }
 
 /* Type scale (size / line-height, weight) */
 .display {
-  font-size: 32px;
-  line-height: 38px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: -0.25px;
 }
 .title {
+  font-family: var(--font-display);
   font-size: 22px;
   line-height: 28px;
   font-weight: 600;
+  letter-spacing: -0.25px;
 }
 .heading {
+  font-family: var(--font-display);
   font-size: 17px;
   line-height: 24px;
   font-weight: 600;
@@ -98,7 +142,7 @@
 }
 .readout {
   font-family: var(--font-mono);
-  font-size: 28px;
+  font-size: 26px;
   line-height: 32px;
   font-weight: 500;
 }
@@ -106,4 +150,11 @@
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+@media (min-width: 768px) {
+  .display {
+    font-size: 34px;
+    line-height: 40px;
+    letter-spacing: -0.5px;
+  }
 }

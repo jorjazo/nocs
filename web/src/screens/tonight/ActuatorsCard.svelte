@@ -75,7 +75,7 @@
   });
 </script>
 
-<Section scope="tonight" id="actuators" title={a.title} {summary} {status} {open} {ontoggle}>
+<Section id="actuators" title={a.title} {summary} {status} {open} {ontoggle}>
   {#if !power && !cooled}
     <p class="muted">{a.none}</p>
   {/if}

@@ -120,6 +120,19 @@ class ProfileSummary(StateModel):
     forecast: ForecastProvider | None = Field(
         description="Where tonight's forecast comes from, as saved (`forecast.provider`)."
     )
+    telescope: str | None = Field(default=None, description="The imaging train's telescope.")
+    focal_length: float | None = Field(
+        default=None, description="The imaging train's focal length with its reducer, mm."
+    )
+    focal_ratio: float | None = Field(
+        default=None, description="The imaging train's focal ratio, when its aperture is known."
+    )
+    camera: str | None = Field(
+        default=None, description="The main camera: its catalog model, else its device name."
+    )
+    mount: str | None = Field(
+        default=None, description="The mount: its catalog model, else its device name."
+    )
 
 
 class RoleState(StateModel):

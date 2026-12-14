@@ -77,7 +77,8 @@ If you gave Imager your home Wi-Fi, join that network instead and open
       elevation. A rough position is enough: a few kilometres off changes nothing,
       so the nearest town's coordinates from a map will do. **Paste a location**
       takes a Google Maps link or the coordinates Maps copies. Tonight's sky, go to
-      and polar alignment need it; you may also leave it for later, in Rig.
+      and polar alignment need it; you may also leave it for later, in System →
+      Sites.
    5. **Check and apply**: what the box will do. When you apply, it saves the site
       and makes it the active one, restarts its Wi-Fi with the new password (or
       leaves it for your home network), and the phone drops off it: follow it as
@@ -87,17 +88,18 @@ If you gave Imager your home Wi-Fi, join that network instead and open
 
 ## 4. Your equipment
 
-On **Rig**:
+Every view opens from the menu in the header at the top of the screen.
 
-1. **New profile**: pick the driver of each device (main camera, guide camera,
-   mount, focuser, filter wheel, power box): type its model or maker in the driver
-   field, e.g. `AM5`, and tap it in the list under the field. Leave the serial port
-   of the mount and the power box as it is: NOCS finds it when it connects and keeps
-   it (**Detect** finds it right away). Then the optics (focal length, aperture,
-   reducer).
-2. **Site**, unless you set it up in the first run: add the place where the rig
-   stands (latitude, longitude, elevation) and make it the active one. It belongs
-   to the box, not to the profile, and the mount gets it when it connects.
+1. **Profiles** → **New profile**: under **Devices and connection**, tap each
+   device's card (main camera, guide camera, mount, focuser, filter wheel, power
+   box) and pick its driver: type its model or maker in the driver field, e.g.
+   `AM5`, and tap it in the list under the field. Leave the serial port of the mount
+   and the power box as it is: NOCS finds it when it connects and keeps it
+   (**Detect** finds it right away). Then the optics under **Optical trains** (focal
+   length, aperture, reducer), and **Save profile**.
+2. **System** → **Sites**, unless you set the site up in the first run: add the place
+   where the rig stands (latitude, longitude, elevation) and make it the active one.
+   It belongs to the box, not to the profile, and the mount gets it when it connects.
    Tonight's sky and polar alignment need it, but only roughly: a few kilometres
    off changes nothing. **From the mount** fills it in from the site the connected
    mount already has (one set with its hand controller or its own app, say), and
@@ -107,7 +109,8 @@ On **Rig**:
    if the box has the internet; for a place by its name, drop a pin and share
    that), or coordinates in decimal degrees or degrees, minutes and seconds
    (`33°26'14"S 70°39'02"W`). The latitude and longitude fields take either form.
-3. **Connect**. Every device should end up ready; a device that fails says why, and
+3. Back on **Profiles**, **Connect** (or **Use this profile** on one that is not the
+   active one). Every device should end up ready; a device that fails says why, and
    the others carry on.
 
 The phone gives its time to the box and the mount every time it connects, so the
@@ -144,7 +147,7 @@ left off; stopped by you it leaves the rig as it is, and when it ends by itself 
 or every target done) it parks and warms the camera.
 While either runs, Explore waits; **Session** keeps the night's frames.
 **Visitors** is the night's image for the people around you: switch on **Let others
-watch** (Rig → Access) and anyone on the box's network who opens `nocs.local` sees
+watch** (System → Access) and anyone on the box's network who opens `nocs.local` sees
 only that, the stack or the last capture with what it is and how it was taken, and can
 download a full-size JPEG of it to share. While you film the Moon, the Sun or a
 planet in **Video**, they watch the live video instead. The box runs the
@@ -153,22 +156,22 @@ later.
 
 Frames go to `NOCS/<night>/<type>/<target>/<filter>/` on the USB drive (or the card),
 and you can download them from the app. At home, a computer can also open them as a
-network folder: switch on **File sharing** on Rig → Storage, then open `\\nocs.local\Internal`
+network folder: switch on **File sharing** on System → Storage, then open `\\nocs.local\Internal`
 in Windows' File Explorer or `smb://nocs.local` on a Mac (Finder → Go → Connect to
 Server) or on Linux. It is read-only and needs no password, so anyone on that network
 can read the frames while it is on; Windows 11 asks for a login: user `nocs`, password
 `nocs`.
 
 **From anywhere, with Tailscale.** With the box on your home Wi-Fi (it needs the
-internet for this), open Rig → Tailscale → **Join a tailnet**, open the link it shows
+internet for this), open System → Network → Tailscale → **Join a tailnet**, open the link it shows
 and sign in to your Tailscale account. From then on, your phone or laptop with
-Tailscale reaches the box at the address Rig shows (`http://nocs.<your tailnet>.ts.net`)
+Tailscale reaches the box at the address System → Network shows (`http://nocs.<your tailnet>.ts.net`)
 wherever both are online, and pairs with **Pair with Tailscale**, without the
 passphrase. Other people on your tailnet still need the passphrase.
 
-**HTTPS.** On Rig → Tailscale, **Turn HTTPS on** gives the box a certificate and the
+**HTTPS.** On System → Network → Tailscale, **Turn HTTPS on** gives the box a certificate and the
 address `https://nocs.<your tailnet>.ts.net`. Opened that way, the app can also share
-pictures, keep the phone's screen on (Rig → This screen), copy addresses with a tap and
+pictures, keep the phone's screen on (System → Preferences), copy addresses with a tap and
 take the phone's position for a new site. Your tailnet must allow it: in
 [Tailscale's admin console](https://login.tailscale.com/admin/dns), enable MagicDNS and
 HTTPS Certificates. The box's name and your tailnet's are then published for good in the
@@ -178,8 +181,8 @@ box's Wi-Fi and `http://nocs.local`.
 
 ## 6. At the end
 
-- **Eject** the USB drive on Rig, under Storage, before unplugging it.
-- **Shut down** on Rig, under The box → Status, and wait half a minute before you cut
+- **Eject** the USB drive on System → Storage before unplugging it.
+- **Shut down** on System → Status, and wait half a minute before you cut
   the power. Cutting it while the box writes can damage the card or the drive.
 
 When something does not work, see [troubleshooting](troubleshooting.md).

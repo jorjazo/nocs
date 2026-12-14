@@ -45,8 +45,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-4);
-    min-height: 64px;
-    padding: var(--space-3) 0;
+    min-height: 56px;
+    padding: var(--space-2) 0;
     border-bottom: 1px solid var(--line);
   }
   .open {
@@ -65,8 +65,9 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 48px;
-    height: 48px;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-md);
     background: var(--raised);
     color: var(--text);
   }
@@ -78,8 +79,8 @@
     gap: 2px;
   }
   .title {
-    font-size: 17px;
-    line-height: 24px;
+    font-size: 15px;
+    line-height: 22px;
     font-weight: 500;
     overflow-wrap: anywhere;
   }

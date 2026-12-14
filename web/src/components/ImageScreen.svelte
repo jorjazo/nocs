@@ -62,17 +62,12 @@
 </div>
 
 <style>
-  /* The screen's height without the tab bar (phones) or the rail (from 768 px). */
+  /* The screen's height under the header. */
   .screen {
-    --available: calc(100dvh - var(--tabbar-height) - env(safe-area-inset-bottom));
+    --available: calc(100dvh - var(--header-height) - 1px - env(safe-area-inset-top));
     display: flex;
     flex-direction: column;
     height: var(--available);
-  }
-  @media (min-width: 768px) {
-    .screen {
-      --available: 100dvh;
-    }
   }
   .screen.alone {
     --available: 100dvh;

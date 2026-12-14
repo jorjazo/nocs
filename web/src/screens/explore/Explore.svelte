@@ -334,7 +334,7 @@
   <div class="padded">
     <EmptyState icon="explore" title={t.live.noCamera} body={t.live.noCameraBody}>
       {#snippet action()}
-        <Button variant="primary" onclick={() => router.go({ screen: "rig" })}>{t.empty.openRig}</Button>
+        <Button variant="primary" onclick={() => router.go({ screen: "profiles" })}>{t.empty.openRig}</Button>
       {/snippet}
     </EmptyState>
   </div>

@@ -1,8 +1,12 @@
-/* Overpass and Overpass Mono (OFL-1.1), bundled into the build so the app works
-   without internet in the field. Latin covers English and Spanish. */
-@import "@fontsource/overpass/latin-400.css";
-@import "@fontsource/overpass/latin-500.css";
-@import "@fontsource/overpass/latin-600.css";
-@import "@fontsource/overpass-mono/latin-400.css";
-@import "@fontsource/overpass-mono/latin-500.css";
-@import "@fontsource/overpass-mono/latin-600.css";
+/* Space Grotesk (headings), Geist (interface) and Geist Mono (numbers), all
+   OFL-1.1, bundled into the build so the app works without internet in the field.
+   Latin covers English and Spanish. */
+@import "@fontsource/space-grotesk/latin-500.css";
+@import "@fontsource/space-grotesk/latin-600.css";
+@import "@fontsource/space-grotesk/latin-700.css";
+@import "@fontsource/geist-sans/latin-400.css";
+@import "@fontsource/geist-sans/latin-500.css";
+@import "@fontsource/geist-sans/latin-600.css";
+@import "@fontsource/geist-mono/latin-400.css";
+@import "@fontsource/geist-mono/latin-500.css";
+@import "@fontsource/geist-mono/latin-600.css";

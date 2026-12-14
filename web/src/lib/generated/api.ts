@@ -1428,14 +1428,34 @@ export interface RoleState {
  */
 export interface ProfileSummary {
   /**
+   * The main camera: its catalog model, else its device name.
+   */
+  camera?: string | null;
+  /**
+   * The imaging train's focal length with its reducer, mm.
+   */
+  focal_length?: number | null;
+  /**
+   * The imaging train's focal ratio, when its aperture is known.
+   */
+  focal_ratio?: number | null;
+  /**
    * Where tonight's forecast comes from, as saved (`forecast.provider`).
    */
   forecast: ForecastProvider | null;
+  /**
+   * The mount: its catalog model, else its device name.
+   */
+  mount?: string | null;
   name: string;
   /**
    * Seconds of the frames NOCS solves to point, as saved (`solving.exposure`).
    */
   solve_exposure: number;
+  /**
+   * The imaging train's telescope.
+   */
+  telescope?: string | null;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -6000,6 +6020,10 @@ export interface Optics {
    * Reducer or barlow factor.
    */
   reducer?: number;
+  /**
+   * The telescope's name (Askar FRA400), written to the frames' TELESCOP.
+   */
+  telescope?: string | null;
 }
 /**
  * dc and usb outputs take ``on``; dew heaters ``on`` and/or ``duty``; variable

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Rig → Storage → File sharing, where nocs-system runs it (the appliance, ADR 0039): the
+  // System → Storage → File sharing, where nocs-system runs it (the appliance, ADR 0039): the
   // read-only SMB share of the frames, its switch, how to open it from a computer,
   // the folders shared and the computers connected.
   import Banner from "../../components/Banner.svelte";
@@ -37,7 +37,7 @@
 {#if share}
   <div class="share">
     <div class="line">
-      <h4 class="label muted">{t.share.title}</h4>
+      <h3 class="label">{t.share.title}</h3>
       {#if share.on && share.running}<Chip tone="ok">{t.share.clients(share.clients)}</Chip>{/if}
     </div>
     {#if auth.owner}
@@ -83,9 +83,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    margin-top: var(--space-4);
+    margin-top: var(--space-2);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
   }
-  h4,
+  h3,
   h5 {
     margin: 0;
   }

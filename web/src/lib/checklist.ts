@@ -71,9 +71,9 @@ export function fixRoute(fix: Fix): Route {
     case "guiding":
       return { screen: "guiding" };
     case "rig":
-      return { screen: "rig" };
+      return { screen: "profiles" };
     case "chooseSite":
-      return { screen: "rig", section: "site" };
+      return { screen: "system", section: "site" };
   }
 }
 

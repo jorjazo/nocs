@@ -51,7 +51,9 @@
     position: relative;
     display: flex;
     gap: var(--space-1);
-    padding: var(--space-1);
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     background: var(--raised);
     overflow-x: auto;
     scrollbar-width: none;
@@ -59,12 +61,13 @@
   button {
     flex: 1 0 auto;
     min-width: var(--touch);
-    min-height: var(--touch);
+    min-height: 32px;
     padding: 0 var(--space-3);
     border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--muted);
-    font-size: 15px;
+    font-size: 13px;
     font-weight: 500;
     cursor: pointer;
   }

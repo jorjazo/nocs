@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { type Snippet, untrack } from "svelte";
-  import { prefs } from "../../lib/prefs.svelte";
+  import type { Snippet } from "svelte";
 
   // The preview image with pinch / wheel zoom, drag to pan and double tap to
-  // switch between fitting the frame and its pixels at full size. It is drawn
-  // on a canvas so Night mode can map it to red only (docs/ux.md §3): never
-  // white stars, whatever the image holds. The zoom survives new frames of the
+  // switch between fitting the frame and its pixels at full size, drawn on a
+  // canvas. The zoom survives new frames of the
   // same size, which is what focusing needs. The reticle marks the frame's
   // centre, for framing with the slew pad. A single tap (not the first of a double
   // one) is the screen's: Explore shows or hides what lies over the image.
@@ -44,7 +42,6 @@
   let panX = $state(0);
   let panY = $state(0);
 
-  const night = $derived(prefs.theme === "night");
   const fit = $derived(width > 0 && height > 0 && boxWidth > 0 ? Math.min(boxWidth / width, boxHeight / height) : 1);
   // At most four screen pixels per image pixel.
   const maxZoom = $derived(Math.max(2, 4 / fit));
@@ -77,35 +74,19 @@
       if (id <= drawn) return;
       drawn = id;
       image = loading;
-      draw(loading, untrack(() => night));
+      draw(loading);
       shown = true;
     };
     // A preview that cannot be loaded (replaced, server gone): keep the last one.
     loading.src = source;
   });
 
-  // The theme changed: draw the same image again.
-  $effect(() => {
-    const red = night;
-    if (image) draw(image, red);
-  });
-
-  function draw(image: HTMLImageElement, red: boolean): void {
-    const context = canvas?.getContext("2d", { willReadFrequently: true });
+  function draw(image: HTMLImageElement): void {
+    const context = canvas?.getContext("2d");
     if (!context) return;
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
     context.drawImage(image, 0, 0);
-    if (!red) return;
-    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-    const data = pixels.data;
-    // Luminance into the red channel only, slightly dimmed.
-    for (let i = 0; i < data.length; i += 4) {
-      data[i] = 0.18 * (data[i] ?? 0) + 0.6 * (data[i + 1] ?? 0) + 0.07 * (data[i + 2] ?? 0);
-      data[i + 1] = 0;
-      data[i + 2] = 0;
-    }
-    context.putImageData(pixels, 0, 0);
   }
 
   // -- Gestures -------------------------------------------------------------------

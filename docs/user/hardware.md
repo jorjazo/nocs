@@ -38,12 +38,12 @@ not, are welcome: send the diagnostics bundle (see [troubleshooting](troubleshoo
   down and when memory or the system disk runs low.
 - **Storage:** the microSD card works; a USB drive for the frames, even a USB 3 stick,
   is several times faster and keeps the system disk responsive. USB drives formatted
-  FAT, exFAT, NTFS, ext4, btrfs or XFS are mounted when plugged in; Format… on Rig
-  makes any USB drive exFAT, the best fit (no 4 GB limit, any computer reads it).
-- **Wi-Fi:** the Pi's own. A USB Wi-Fi adapter adds a second radio: on Rig → Network
+  FAT, exFAT, NTFS, ext4, btrfs or XFS are mounted when plugged in; Format… on System →
+  Storage makes any USB drive exFAT, the best fit (no 4 GB limit, any computer reads it).
+- **Wi-Fi:** the Pi's own. A USB Wi-Fi adapter adds a second radio: on System → Network
   one can be the box's access point and the other join your home Wi-Fi, so the phone
   on the access point stays there (with the home network's internet). The adapter
-  must support access point mode to be one (Rig disables it otherwise); a Realtek
+  must support access point mode to be one (NOCS disables it otherwise); a Realtek
   RTL8852BU one works. A USB hub with its own power helps when the camera, the
   guide camera, the focuser, the filter wheel and the mount all hang off the Pi.
 - **USB 3 next to the Pi** interferes with its Wi-Fi: USB 3 ports, cables and devices
@@ -54,7 +54,7 @@ not, are welcome: send the diagnostics bundle (see [troubleshooting](troubleshoo
   devices that do not need the speed (focuser, filter wheel, mount, power box, GPS),
   and use a cable or the home Wi-Fi where you can.
 - **USB GPS receivers** that gpsd reads (most NMEA ones, e.g. u-blox) give the box
-  its time and offer their position as the site (Rig → Site, or *From the GPS* in a
+  its time and offer their position as the site (System → Sites, or *From the GPS* in a
   new site). A mount's own site (set with its hand controller or app) fills a new
   site with *From the mount*.
 - **A PC** with Ubuntu 26.04 works too: see [installing on a PC](pc-install.md).

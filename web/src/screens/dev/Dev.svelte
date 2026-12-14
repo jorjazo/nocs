@@ -47,7 +47,7 @@
 </script>
 
 <div class="dev">
-  <a class="back" href={href({ screen: "rig" })}><Icon name="chevronLeft" />{i18n.t.tabs.rig}</a>
+  <a class="back" href={href({ screen: "system", section: "prefs" })}><Icon name="chevronLeft" />{i18n.t.tabs.system}</a>
   <h1 class="title">INDI properties</h1>
 
   {#if camera}

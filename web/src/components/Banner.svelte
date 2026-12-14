@@ -19,25 +19,32 @@
 
 <style>
   .banner {
-    --tone: var(--muted);
     display: flex;
     align-items: center;
     gap: var(--space-3);
     min-height: var(--touch);
-    padding: var(--space-1) var(--space-4);
-    border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
-    background: color-mix(in srgb, var(--tone) var(--tint), var(--surface));
-    color: var(--tone);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+    color: var(--muted);
   }
   .warning {
-    --tone: var(--warning);
+    border-color: transparent;
+    background: var(--warning-container);
+    color: var(--on-warning-container);
   }
   .error {
-    --tone: var(--error);
+    border-color: transparent;
+    background: var(--error-container);
+    color: var(--on-error-container);
   }
   .text {
     flex: 1;
     min-width: 0;
+    color: inherit;
+  }
+  .banner:not(.warning, .error) .text {
     color: var(--text);
   }
 </style>

@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  boxAttention,
   devicesAttention,
-  isOpen,
-  isRigSection,
+  isSystemSection,
   networkAttention,
   parseOpen,
-  rigAttention,
+  profilesAttention,
   siteAttention,
   storageAttention,
   systemAttention,
   updatesWorthIt,
-} from "./rigsections.ts";
+} from "./sections.ts";
 import type {
   AppState,
   EquipmentState,
@@ -78,16 +78,9 @@ function updates(packages: Partial<UpgradablePackage>[], reboot_required = false
   } as UpdatesState;
 }
 
-test("only known sections are sections", () => {
-  assert.ok(isRigSection("site"));
-  assert.ok(!isRigSection("profile"));
-});
-
-test("devices start open, the rest closed, until the browser says otherwise", () => {
-  assert.equal(isOpen({}, "devices"), true);
-  assert.equal(isOpen({}, "updates"), false);
-  assert.equal(isOpen({ devices: false, updates: true }, "devices"), false);
-  assert.equal(isOpen({ devices: false, updates: true }, "updates"), true);
+test("only System's cards are its sections", () => {
+  assert.ok(isSystemSection("site"));
+  assert.ok(!isSystemSection("profile"));
 });
 
 test("whatever the browser kept, the screen still opens", () => {
@@ -147,11 +140,18 @@ test("updates: a new NOCS or security fixes are worth a dot, plain system update
   assert.equal(updatesWorthIt(updates([], true)), true);
 });
 
-test("the Rig tab: problems first, then updates, these for the owner only", () => {
+test("System in the view menu: problems first, then updates, these for the owner only", () => {
   const app = { indi: { server }, storage, system: system(), updates: updates([{ kind: "nocs", name: "nocs" }]) } as AppState;
-  assert.equal(rigAttention(app, true), "updates");
-  assert.equal(rigAttention(app, false), null);
-  assert.equal(rigAttention({ ...app, system: system(["memory"]) }, true), "warning");
-  assert.equal(rigAttention({ ...app, storage: { ...storage, error: "full" } }, false), "problem");
-  assert.equal(rigAttention({ ...app, sites: { active: null, saved: {} } as unknown as SitesState }, false), "warning");
+  assert.equal(boxAttention(app, true), "updates");
+  assert.equal(boxAttention(app, false), null);
+  assert.equal(boxAttention({ ...app, system: system(["memory"]) }, true), "warning");
+  assert.equal(boxAttention({ ...app, storage: { ...storage, error: "full" } }, false), "problem");
+  assert.equal(boxAttention({ ...app, sites: { active: null, saved: {} } as unknown as SitesState }, false), "warning");
+});
+
+test("Profiles in the view menu: its devices and the INDI server", () => {
+  const app = { indi: { server }, equipment: equipment("connected", "ready", "error") } as AppState;
+  assert.equal(profilesAttention(app), "problem");
+  assert.equal(profilesAttention({ ...app, equipment: equipment("connected", "ready") }), null);
+  assert.equal(profilesAttention({ ...app, indi: { server: { ...server, responsive: false } } } as AppState), "problem");
 });

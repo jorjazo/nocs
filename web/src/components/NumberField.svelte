@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { formatPlain, parseNumber } from "../lib/format";
   import { i18n } from "../lib/i18n";
 
@@ -16,6 +17,7 @@
     placeholder,
     parse = parseNumber,
     inputmode = "decimal",
+    integer = false,
   }: {
     label: string;
     value: number | null;
@@ -27,6 +29,8 @@
     placeholder?: string;
     parse?: (text: string) => number | null;
     inputmode?: "decimal" | "text";
+    // Whole numbers only (steps, frames).
+    integer?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -36,7 +40,7 @@
   const error = $derived(
     text.trim() === ""
       ? ""
-      : parsed === null
+      : parsed === null || (integer && !Number.isInteger(parsed))
         ? t.live.invalid
         : parsed < min || parsed > max
           ? t.live.outOfRange(formatPlain(min, i18n.locale), formatPlain(max, i18n.locale))
@@ -46,6 +50,13 @@
   $effect(() => {
     valid = !error;
     value = error ? null : parsed;
+  });
+  // A value set from outside (a preset chosen, a position filled) shows in the field.
+  $effect(() => {
+    const given = value;
+    untrack(() => {
+      if (given !== (error ? null : parsed)) text = given === null ? "" : formatPlain(given, i18n.locale, 6);
+    });
   });
 </script>
 
@@ -70,21 +81,23 @@
   .field {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: 6px;
     min-width: 0;
   }
   .label {
     color: var(--muted);
-    font-size: 15px;
+    font-size: 13px;
+    line-height: 18px;
     font-weight: 500;
   }
   .control {
     display: flex;
     align-items: center;
-    min-height: var(--primary-height);
-    padding-right: var(--space-4);
+    min-height: var(--touch);
+    padding-right: var(--space-3);
     border: 1px solid var(--line);
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--raised);
   }
   .control:focus-within {
     border-color: var(--accent);
@@ -95,12 +108,12 @@
   input {
     flex: 1;
     min-width: 0;
-    min-height: var(--primary-height);
-    padding: 0 var(--space-4);
+    min-height: calc(var(--touch) - 2px);
+    padding: 0 var(--space-3);
     border: 0;
     background: transparent;
     font-family: var(--font-mono);
-    font-size: 17px;
+    font-size: 14px;
     outline: none;
   }
   .unit {

@@ -1,15 +1,28 @@
 <script lang="ts">
-  // A destructive action that needs a second tap within a few seconds. No
-  // browser dialog: it would flash white in Night mode.
+  // A destructive action that needs a second tap within a few seconds, in place,
+  // instead of a browser dialog.
   import Button from "./Button.svelte";
+  import Icon from "./Icon.svelte";
+  import type { IconName } from "./icons";
 
   let {
     label,
     confirmLabel,
     busy = false,
     disabled = false,
+    small = false,
+    icon,
     onconfirm,
-  }: { label: string; confirmLabel: string; busy?: boolean; disabled?: boolean; onconfirm: () => void } = $props();
+  }: {
+    label: string;
+    confirmLabel: string;
+    busy?: boolean;
+    disabled?: boolean;
+    small?: boolean;
+    // Shown alone (the label is its accessible name) until the first tap.
+    icon?: IconName;
+    onconfirm: () => void;
+  } = $props();
 
   let armed = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -29,7 +42,13 @@
 </script>
 
 <span aria-live="polite">
-  <Button variant={armed ? "danger" : "secondary"} {busy} {disabled} onclick={press}>
-    {armed ? confirmLabel : label}
+  <Button
+    variant={armed ? "danger" : "secondary"}
+    {busy}
+    {disabled}
+    {small}
+    label={icon && !armed ? label : undefined}
+    onclick={press}>
+    {#if icon && !armed}<Icon name={icon} size={18} />{:else}{armed ? confirmLabel : label}{/if}
   </Button>
 </span>
