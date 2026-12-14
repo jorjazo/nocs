@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { distance, gpsSource, mountSource, nearestSite } from "./sites.ts";
+import { distance, gpsSource, mountSource, nearestSite, positionText } from "./sites.ts";
 import type { GpsState, MountState, Site } from "./types.ts";
 
 const saved: Record<string, Site> = {
@@ -58,4 +58,13 @@ test("the GPS gives its fix: the elevation only with a 3D one", () => {
     position: { latitude: -33.45, longitude: -70.66, elevation: 570 },
     near: null,
   });
+});
+
+test("a position reads with letters, not signs", () => {
+  const letters = { north: "N", south: "S", east: "E", west: "O" };
+  assert.equal(
+    positionText({ latitude: -33.4372, longitude: -70.6506, elevation: 570 }, letters, "es"),
+    "33,4372°\u00a0S · 70,6506°\u00a0O · 570\u00a0m",
+  );
+  assert.equal(positionText({ latitude: 37.1773, longitude: 3.5986, elevation: null }, letters, "en"), "37.1773°\u00a0N · 3.5986°\u00a0E");
 });

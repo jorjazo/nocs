@@ -13,11 +13,11 @@
   import { activateSite, useGpsSite } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
-  import { formatDecimal, formatPlain } from "../../lib/format";
+  import { formatPlain } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
   import { router } from "../../lib/router.svelte";
-  import { distance } from "../../lib/sites";
+  import { distance, positionText } from "../../lib/sites";
   import type { Site } from "../../lib/types";
 
   const t = $derived(i18n.t);
@@ -32,12 +32,7 @@
 
   // "33.4372° S · 70.6506° W · 570 m"
   function position(latitude: number, longitude: number, elevation: number | null): string {
-    const parts = [
-      `${formatDecimal(Math.abs(latitude), locale, 4)}° ${latitude < 0 ? t.boxView.south : t.boxView.north}`,
-      `${formatDecimal(Math.abs(longitude), locale, 4)}° ${longitude < 0 ? t.boxView.west : t.boxView.east}`,
-    ];
-    if (elevation !== null) parts.push(`${formatPlain(elevation, locale)} m`);
-    return parts.join(" · ");
+    return positionText({ latitude, longitude, elevation }, t.boxView, locale);
   }
   const where = (site: Site) => position(site.latitude, site.longitude, site.elevation ?? 0);
 

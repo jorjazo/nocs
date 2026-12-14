@@ -323,7 +323,7 @@
   {:else if sheet === "join"}
     <Sheet title={t.network.join} onclose={closeSheet}>
       <form class="form" onsubmit={join}>
-        <WifiPicker label={t.network.ssid} bind:value={ssid} bind:open={openNetwork} />
+        <WifiPicker label={t.wifi.found} bind:value={ssid} bind:open={openNetwork} />
         {#if !openNetwork}
           <TextField
             label={t.network.password}

@@ -1,11 +1,12 @@
 <script lang="ts">
   // First run (create the owner passphrase, which also pairs this device) and
-  // pairing with that passphrase: the same full-screen form (ADR 0014). When
-  // Tailscale says this is the owner's device, pairing needs no passphrase.
+  // pairing with that passphrase: the same full-screen card. When Tailscale says
+  // this is the owner's device, pairing needs no passphrase.
   import Banner from "../components/Banner.svelte";
   import Button from "../components/Button.svelte";
-  import Icon from "../components/Icon.svelte";
+  import Chip from "../components/Chip.svelte";
   import SegmentedControl from "../components/SegmentedControl.svelte";
+  import SetupFrame from "../components/SetupFrame.svelte";
   import TextField from "../components/TextField.svelte";
   import ThemeButton from "../components/ThemeButton.svelte";
   import { ApiError } from "../lib/api";
@@ -90,130 +91,119 @@
   }
 </script>
 
-<div class="screen">
-  <header class="top">
-    <span class="brand"><Icon name="logo" size={40} /><span class="wordmark">NOCS</span></span>
-    <span class="prefs">
-      <SegmentedControl
-        label={t.language.label}
-        options={LOCALES.map((locale) => ({ value: locale, label: locale.toUpperCase() }))}
-        value={prefs.locale}
-        onchange={(locale) => prefs.setLocale(locale)} />
-      <ThemeButton />
-    </span>
-  </header>
+<SetupFrame>
+  {#snippet aside()}
+    <SegmentedControl
+      label={t.language.label}
+      options={LOCALES.map((locale) => ({ value: locale, label: locale.toUpperCase() }))}
+      value={prefs.locale}
+      onchange={(locale) => prefs.setLocale(locale)} />
+    <ThemeButton />
+  {/snippet}
 
-  <form class="form" onsubmit={submit} novalidate>
-    <div class="intro">
+  <article class="setup-card">
+    <header>
+      {#if !setup}<span class="eyebrow"><Chip tone="accent">{t.pair.eyebrow}</Chip></span>{/if}
       <h1 class="display">{setup ? t.firstRun.title : t.pair.title}</h1>
-      <p class="body">{setup ? t.firstRun.body : t.pair.body}</p>
-    </div>
+      <p class="lead">{setup ? t.firstRun.body : t.pair.body}</p>
+    </header>
 
     {#if auth.revoked && !setup}
       <Banner icon="alert" tone="warning">{t.pair.revoked}</Banner>
     {/if}
 
-    <TextField label={t.device.name} hint={t.device.nameHint} bind:value={name} required maxlength={64} />
-    {#if tailscale}
-      <div class="tailscale">
-        <p class="body">{t.pair.tailscale(tailscale.login)}</p>
-        <Button variant="primary" wide busy={tailscaleBusy} disabled={!name.trim() || busy} onclick={pairWithTailscale}>
-          {t.pair.tailscaleSubmit}
-        </Button>
-        <p class="label muted or">{t.pair.orPassphrase}</p>
-      </div>
-    {/if}
-    <TextField
-      label={t.passphrase.label}
-      hint={setup ? t.firstRun.passphraseHint : undefined}
-      error={passphraseError || (lockedFor ? t.passphrase.locked(lockedFor) : undefined)}
-      type="password"
-      autocomplete={setup ? "new-password" : "current-password"}
-      bind:value={passphrase}
-      required
-      minlength={8} />
+    <form class="form" onsubmit={submit} novalidate>
+      {#snippet passphraseField()}
+        <TextField
+          label={t.passphrase.label}
+          hint={setup ? t.firstRun.passphraseHint : undefined}
+          error={passphraseError || undefined}
+          placeholder={setup ? t.passphrase.placeholder : undefined}
+          type="password"
+          autocomplete={setup ? "new-password" : "current-password"}
+          bind:value={passphrase}
+          required
+          minlength={8} />
+      {/snippet}
 
-    {#if error}<Banner icon="alert" tone="error">{error}</Banner>{/if}
-
-    <div class="actions">
-      <Button
-        variant={tailscale ? "secondary" : "primary"}
-        type="submit"
-        wide
-        {busy}
-        disabled={!name.trim() || lockedFor > 0 || tailscaleBusy}>
-        {setup ? t.firstRun.submit : t.pair.submit}
-      </Button>
-      {#if !setup && auth.status?.observer}
-        <Button variant="text" wide onclick={() => (auth.wantsPair = false)}>{t.pair.watch}</Button>
+      {#if setup}{@render passphraseField()}{/if}
+      <TextField label={t.device.name} hint={t.device.nameHint} bind:value={name} required maxlength={64} />
+      {#if tailscale}
+        <div class="tailscale">
+          <p>{t.pair.tailscale(tailscale.login)}</p>
+          <Button variant="primary" wide busy={tailscaleBusy} disabled={!name.trim() || busy} onclick={pairWithTailscale}>
+            {t.pair.tailscaleSubmit}
+          </Button>
+        </div>
+        <p class="or label muted"><span>{t.pair.orPassphrase}</span></p>
       {/if}
-    </div>
-  </form>
-</div>
+      {#if !setup}{@render passphraseField()}{/if}
+
+      {#if error}<Banner icon="alert" tone="error">{error}</Banner>{/if}
+
+      <div class="actions">
+        <Button
+          variant={tailscale ? "secondary" : "primary"}
+          type="submit"
+          wide
+          {busy}
+          disabled={!name.trim() || lockedFor > 0 || tailscaleBusy}>
+          {setup ? t.firstRun.submit : t.pair.submit}
+        </Button>
+        {#if lockedFor}<p class="caption locked" role="status">{t.passphrase.locked(lockedFor)}</p>{/if}
+        {#if !setup && auth.status?.observer}
+          <Button variant="text" wide onclick={() => (auth.wantsPair = false)}>{t.pair.watch}</Button>
+        {/if}
+      </div>
+    </form>
+
+    {#if !setup}<p class="caption muted forgot">{t.pair.forgot}</p>{/if}
+  </article>
+</SetupFrame>
 
 <style>
-  .screen {
+  .eyebrow {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-8);
-    max-width: 520px;
-    min-height: 100dvh;
-    margin: 0 auto;
-    padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--margin)
-      calc(var(--space-6) + env(safe-area-inset-bottom));
-  }
-  .top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    color: var(--accent);
-  }
-  .wordmark {
-    color: var(--text);
-    font-size: 22px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-  }
-  .prefs {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    margin-bottom: var(--space-2);
   }
   .form {
-    flex: 1;
     display: flex;
     flex-direction: column;
-    gap: var(--space-6);
-  }
-  .intro {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  .body {
-    color: var(--muted);
-    font-size: 17px;
-    line-height: 26px;
+    gap: var(--space-4);
   }
   .tailscale {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
   }
   .or {
-    margin-top: var(--space-3);
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .or::before,
+  .or::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
   }
   .actions {
-    margin-top: auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+  }
+  .locked {
+    color: var(--error);
+    text-align: center;
+  }
+  .forgot {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
   }
 </style>

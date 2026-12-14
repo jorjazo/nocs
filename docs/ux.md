@@ -172,6 +172,18 @@ Icons: 24 px, 1.8 px stroke, round caps and joins, drawn in-house.
 - First run asks for this device's name instead of a rig name, and leaves the
   phone's time and location to the mount stage (the location needs HTTPS: the site's
   editor offers it). The hotspot name waits for nocs-system.
+- The screens before the app (2026-12-14) share one frame: the logo at the top left,
+  something at the right, and one card in the middle of the page (512 px at most; the
+  whole width on a phone). *Connecting* fades in only if the box takes a moment to
+  answer, with the address it is reaching; *Can't reach the box* (an "Offline" chip)
+  lists what to check (this device on the box's Wi-Fi or the same network; the box on
+  and NOCS running) and Try again. *Welcome* (first run) asks for the owner passphrase
+  first, then this device's name; *Pair this device* (a "Pair" chip) asks for the name,
+  Tailscale's offer when there is one, then the passphrase, with "Watch without
+  pairing" under the button when observers may watch, too many attempts said under
+  the button, and a footnote: paired devices keep working when the passphrase is
+  forgotten, and clearing it takes SSH. Both carry the language and theme switches.
+  Spanish says "contraseña del dueño", "dueño" and "desemparejar" throughout.
 
 Profiles and System (2026-12-13) replaced Rig, which held both in one column of
 sections that opened and closed:
@@ -852,7 +864,9 @@ Appliance (phase 6):
 
 - On the appliance, the first run continues after pairing with "Set up this box"
   (full screen, before anything else, until nocs-system records it), in steps with
-  a step indicator and Back/Next: the access point (country, its own password, and
+  a step indicator above the card ("Step 2 of 5 · Home Wi-Fi", the access point's
+  name or an "Optional" chip at its right, a bar per step) and Back/Next at the card's
+  foot: the access point (country, its own password, and
   a warning to leave USB devices unplugged: USB 3 drowns out its 2.4 GHz Wi-Fi), a
   home network (optional), the box's name (where nocs-system may rename it), the
   site (optional, ADR 0042: a saved one, or a new one typed in or filled from a
@@ -861,7 +875,11 @@ Appliance (phase 6):
   which saves the site first, so the phone loses the access point only once the
   instructions for following the box (join the access point again, or switch to the
   home network, and open `http://<name>.local`, pairing again after a new name) are
-  on screen; they stay there after applying. A later step is one more entry in
+  on screen; they stay there after applying, as numbered steps (the network to join,
+  the address to open). Home Wi-Fi lists the networks in range as rows (signal,
+  padlock or "open", strongest first; "Other…" types a name), as System's Join does;
+  the site step chooses between a saved site (rows, the active one marked) and a new
+  one; the review lists the four choices and a "What happens next" note. A later step is one more entry in
   `lib/boxsetup.ts` and its own section of the screen.
 - System has "Status" (health, restart, shut down, diagnostics) and "Network"
   (the box's name, where the box is, known networks, its Wi-Fi interfaces, the Pi's

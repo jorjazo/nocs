@@ -1,15 +1,18 @@
 <script lang="ts">
-  // The appliance's first run (ADR 0028), right after the owner pairs: in steps, the
-  // access point's country and own password, maybe a home network, the box's name,
-  // maybe its site (ADR 0042), and a last look at what will happen. Nothing is sent
+  // The appliance's first run, right after the owner pairs: in steps, the access
+  // point's country and own password, maybe a home network, the box's name, maybe its
+  // site, and a last look at what will happen. Nothing is sent
   // before that last step: the access point restarts (and this phone drops off it)
   // only once its instructions are on screen. Full screen, before anything else.
   import Banner from "../components/Banner.svelte";
+  import Chip from "../components/Chip.svelte";
   import Button from "../components/Button.svelte";
   import CountrySelect from "../components/CountrySelect.svelte";
   import Icon from "../components/Icon.svelte";
   import TextField from "../components/TextField.svelte";
   import SitePosition from "../components/SitePosition.svelte";
+  import SegmentedControl from "../components/SegmentedControl.svelte";
+  import SetupFrame from "../components/SetupFrame.svelte";
   import ThemeButton from "../components/ThemeButton.svelte";
   import Toggle from "../components/Toggle.svelte";
   import WifiPicker from "../components/WifiPicker.svelte";
@@ -25,10 +28,11 @@
   import { activateSite, addSite, putSite, setUpNetwork } from "../lib/api";
   import { isCountry } from "../lib/countries";
   import { errorText } from "../lib/errors";
-  import { formatDecimal } from "../lib/format";
   import { i18n } from "../lib/i18n";
   import { live } from "../lib/live.svelte";
   import { onAir } from "../lib/network";
+  import { radioKeydown } from "../lib/radiogroup";
+  import { positionText } from "../lib/sites";
   import { boxSetup, guessCountry } from "../lib/setup.svelte";
 
   const t = $derived(i18n.t);
@@ -86,24 +90,31 @@
     if (siteChoice !== null && !("saved" in siteChoice && siteChoice.saved !== created)) return null;
     return sites?.saved[created]?.name || t.sites.unnamed;
   });
+  // The new site's or the saved one's name and position, for the review.
   const siteSummary = $derived.by(() => {
-    if (siteChoice === null) return t.boxSetup.noSite;
+    if (siteChoice === null) return null;
     const site = "saved" in siteChoice ? sites?.saved[siteChoice.saved] : siteChoice.new;
-    if (!site || site.latitude === null || site.longitude === null) return t.boxSetup.noSite;
-    return t.boxSetup.siteValue(
-      (site.name ?? "").trim() || t.sites.unnamed,
-      `${formatDecimal(site.latitude, i18n.locale, 4)}°`,
-      `${formatDecimal(site.longitude, i18n.locale, 4)}°`,
-    );
+    if (!site || site.latitude === null || site.longitude === null) return null;
+    return {
+      name: (site.name ?? "").trim() || t.sites.unnamed,
+      // A new site without an elevation is saved at 0 m.
+      where: where(site.latitude, site.longitude, site.elevation ?? 0),
+    };
   });
+  const where = (latitude: number, longitude: number, elevation: number | null) =>
+    positionText({ latitude, longitude, elevation }, t.boxView, i18n.locale);
+  // What the step shows follows what it would save.
+  const siteMode = $derived(siteChoice !== null && "saved" in siteChoice ? "saved" : "new");
+  let siteGroup = $state<HTMLDivElement>();
 
   let busy = $state(false);
   let error = $state("");
   let fieldError = $state("");
 
-  const countryName = $derived(
-    new Intl.DisplayNames([i18n.locale], { type: "region" }).of(country) ?? country,
-  );
+  const countryName = $derived.by(() => {
+    const name = new Intl.DisplayNames([i18n.locale], { type: "region" }).of(country) ?? country;
+    return name === country ? country : `${country} — ${name}`;
+  });
 
   function passwordProblem(value: string): string {
     const problem = checkWifiPassword(value);
@@ -193,65 +204,96 @@
   }
 </script>
 
-<div class="screen">
-  <header class="top">
-    <span class="brand"><Icon name="logo" size={32} /><span class="wordmark">NOCS</span></span>
+<SetupFrame>
+  {#snippet aside()}
+    {#if boxSetup.done}
+      <Chip tone="ok">{t.boxSetup.doneEyebrow}</Chip>
+    {:else}
+      <span class="label muted aside">{t.boxSetup.title}</span>
+    {/if}
     <ThemeButton />
-  </header>
+  {/snippet}
 
   {#if boxSetup.done}
     {@const done = boxSetup.done}
-    <div class="intro">
-      <h1 class="display">{t.boxSetup.doneTitle}</h1>
-      <p class="body">
-        {done.ssid
-          ? t.boxSetup.doneJoin(done.ssid, done.accessPoint, done.host)
-          : done.onAp
-            ? t.boxSetup.doneAp(done.accessPoint, done.host)
-            : t.boxSetup.doneKeep(done.accessPoint, done.host)}
-      </p>
-      {#if done.renamed}<p class="body">{t.boxSetup.pairAgain}</p>{/if}
-    </div>
-    <div class="actions">
-      <Button variant="primary" wide onclick={() => (boxSetup.done = null)}>{t.boxSetup.continue}</Button>
-    </div>
-  {:else}
-    <form class="form" onsubmit={next} novalidate>
-      <div class="progress">
-        <p class="caption muted">
-          {t.boxSetup.stepOf(index + 1, steps.length)} · {t.boxSetup.title}
-        </p>
-        <ol class="steps" style:grid-template-columns="repeat({steps.length}, 1fr)">
-          {#each steps as s, i (s)}
-            <li class:done={i < index} class:current={i === index} aria-current={i === index ? "step" : undefined}>
-              <span class="visually-hidden">{t.boxSetup.steps[s]}</span>
-            </li>
-          {/each}
-        </ol>
+    <article class="setup-card">
+      <div class="done-head">
+        <span class="badge"><Icon name="check" /></span>
+        <header>
+          <h1 class="display">{t.boxSetup.doneTitle}</h1>
+          <p class="lead">
+            {done.ssid ? t.boxSetup.doneJoinBody : done.onAp ? t.boxSetup.doneApBody : t.boxSetup.doneKeepBody}
+          </p>
+        </header>
       </div>
-
-      <div class="intro">
-        <h1 class="display" tabindex="-1" bind:this={heading}>{t.boxSetup.steps[step]}</h1>
+      <ol class="todo">
+        {#if done.ssid || done.onAp}
+          <li>
+            <span class="label muted">{done.ssid ? t.boxSetup.doneConnect : t.boxSetup.doneReconnect}</span>
+            <span class="mono value">{done.ssid ?? done.accessPoint}</span>
+          </li>
+        {/if}
+        <li>
+          <span class="label muted">{t.boxSetup.doneOpen}</span>
+          <span class="mono value">http://{done.host}.local</span>
+        </li>
+      </ol>
+      {#if done.ssid}
+        <p class="caption muted">{t.boxSetup.doneFallback(done.ssid, done.accessPoint)}</p>
+      {:else if !done.onAp}
+        <p class="caption muted">{t.boxSetup.doneKeepNote(done.accessPoint)}</p>
+      {/if}
+      {#if done.renamed}<p class="caption muted">{t.boxSetup.pairAgain}</p>{/if}
+      <footer class="actions end">
+        <Button variant="primary" onclick={() => (boxSetup.done = null)}>{t.boxSetup.continue}</Button>
+      </footer>
+    </article>
+  {:else}
+    <div class="progress">
+      <div class="progress-line">
+        <span class="label step">{t.boxSetup.stepOf(index + 1, steps.length)} · {t.boxSetup.steps[step]}</span>
         {#if step === "accessPoint"}
-          <p class="body">{t.boxSetup.body(ap)}</p>
-        {:else if step === "wifi"}
-          <p class="body">{t.boxSetup.wifiBody}</p>
-        {:else if step === "name"}
-          <p class="body">{t.boxSetup.nameBody}</p>
-        {:else if step === "site"}
-          <p class="body">{t.boxSetup.siteBody}</p>
-        {:else}
-          <p class="body">{t.boxSetup.reviewBody}</p>
+          <span class="mono muted">{ap}</span>
+        {:else if step === "wifi" || step === "site"}
+          <Chip>{t.boxSetup.optional}</Chip>
         {/if}
       </div>
+      <ol class="steps" style:grid-template-columns="repeat({steps.length}, 1fr)">
+        {#each steps as s, i (s)}
+          <li class:reached={i <= index} aria-current={i === index ? "step" : undefined}>
+            <span class="visually-hidden">{t.boxSetup.steps[s]}</span>
+          </li>
+        {/each}
+      </ol>
+    </div>
+
+    <form class="setup-card" onsubmit={next} novalidate>
+      <header>
+        <h1 class="title" tabindex="-1" bind:this={heading}>{t.boxSetup.titles[step]}</h1>
+        {#if step === "accessPoint"}
+          <p class="lead">{t.boxSetup.body}</p>
+        {:else if step === "wifi"}
+          <p class="lead">{t.boxSetup.wifiBody}</p>
+        {:else if step === "name"}
+          <p class="lead">{t.boxSetup.nameBody}</p>
+        {:else if step === "site"}
+          <p class="lead">{t.boxSetup.siteBody}</p>
+        {:else}
+          <p class="lead">{t.boxSetup.reviewBody}</p>
+        {/if}
+      </header>
 
       {#if step === "accessPoint"}
-        <Banner icon="alert" tone="warning">{t.boxSetup.usb}</Banner>
+        <div class="note info" role="note">
+          <Icon name="usb" size={20} />
+          <p>{t.boxSetup.usb}</p>
+        </div>
         <CountrySelect label={t.boxSetup.country} hint={t.boxSetup.countryHint} bind:value={country} />
         <TextField
           label={t.boxSetup.password}
           hint={t.boxSetup.passwordHint}
           error={fieldError || undefined}
+          placeholder={t.boxSetup.passwordPlaceholder}
           type="password"
           autocomplete="new-password"
           bind:value={password}
@@ -268,26 +310,33 @@
             fieldError = "";
           }} />
         {#if joining}
-          <WifiPicker label={t.boxSetup.ssid} bind:value={ssid} bind:open={openNetwork} />
+          <WifiPicker label={t.wifi.found} bind:value={ssid} bind:open={openNetwork} />
           {#if !openNetwork}
             <TextField
               label={t.boxSetup.wifiPassword}
+              placeholder={ssid.trim() ? t.boxSetup.wifiPasswordFor(ssid.trim()) : undefined}
               type="password"
               autocomplete="off"
               bind:value={wifiPassword}
               maxlength={63} />
           {/if}
           {#if fieldError}<Banner icon="alert" tone="error">{fieldError}</Banner>{/if}
+        {:else}
+          <p class="note">{t.boxSetup.wifiSkipped}</p>
         {/if}
       {:else if step === "name"}
         <TextField
           label={t.boxSetup.name}
-          hint={t.boxSetup.nameHint(hostName(nameShown) ?? "…")}
+          hint={t.boxSetup.nameHint}
           error={fieldError || undefined}
           autocomplete="off"
           bind:value={() => nameShown, (v) => (name = v)}
           required
           maxlength={63} />
+        <div class="note address">
+          <span class="label muted">{t.boxSetup.resultingAddress}</span>
+          <span class="mono value">http://{hostName(nameShown) ?? "…"}.local</span>
+        </div>
       {:else if step === "site"}
         <Toggle
           label={t.boxSetup.siteToggle}
@@ -299,17 +348,43 @@
           }} />
         {#if siteNow}
           {#if savedSites.length > 0}
-            <label class="select">
-              <span class="label muted">{t.boxSetup.site}</span>
-              <select value={siteSelected} onchange={(event) => (sitePick = event.currentTarget.value)}>
-                {#each savedSites as [id, site] (id)}
-                  <option value={id}>{site.name || t.sites.unnamed}</option>
-                {/each}
-                <option value="new">{t.sites.newSite}</option>
-              </select>
-            </label>
+            <SegmentedControl
+              label={t.boxSetup.site}
+              options={[
+                { value: "saved", label: t.boxSetup.siteSaved },
+                { value: "new", label: t.boxSetup.siteNew },
+              ]}
+              value={siteMode}
+              onchange={(mode) => {
+                fieldError = "";
+                sitePick = mode === "new" ? "new" : (sites?.active ?? savedSites[0]?.[0] ?? "new");
+              }} />
           {/if}
-          {#if siteChoice !== null && "new" in siteChoice}
+          {#if siteMode === "saved"}
+            <div
+              class="sites"
+              role="radiogroup"
+              tabindex="-1"
+              aria-label={t.boxSetup.siteSaved}
+              bind:this={siteGroup}
+              onkeydown={(event) => radioKeydown(event, siteGroup)}>
+              {#each savedSites as [id, site] (id)}
+                <button
+                  type="button"
+                  class="site"
+                  role="radio"
+                  aria-checked={siteSelected === id}
+                  tabindex={siteSelected === id ? 0 : -1}
+                  onclick={() => (sitePick = id)}>
+                  <span class="site-text">
+                    <span class="heading">{site.name || t.sites.unnamed}</span>
+                    <span class="mono muted">{where(site.latitude, site.longitude, site.elevation ?? null)}</span>
+                  </span>
+                  {#if id === sites?.active}<Chip tone="ok">{t.boxSetup.active}</Chip>{/if}
+                </button>
+              {/each}
+            </div>
+          {:else}
             <TextField
               label={t.sites.name}
               bind:value={siteName}
@@ -318,16 +393,18 @@
             <SitePosition bind:latitude bind:longitude bind:elevation bind:valid={positionValid} available />
           {/if}
           {#if fieldError}<Banner icon="alert" tone="error">{fieldError}</Banner>{/if}
+        {:else}
+          <p class="note">{t.boxSetup.siteSkipped}</p>
         {/if}
       {:else}
         <dl class="summary">
           <div>
             <dt class="label muted">{t.boxSetup.accessPoint}</dt>
-            <dd>{t.boxSetup.accessPointValue(ap, countryName)}</dd>
+            <dd><span class="mono">{ap}</span> · {t.boxSetup.accessPointValue(countryName)}</dd>
           </div>
           <div>
             <dt class="label muted">{t.boxSetup.homeWifi}</dt>
-            <dd>{join ?? t.boxSetup.noWifi}</dd>
+            <dd class:mono={join !== null}>{join ?? t.boxSetup.noWifi}</dd>
           </div>
           <div>
             <dt class="label muted">{t.boxSetup.address}</dt>
@@ -335,162 +412,241 @@
           </div>
           <div>
             <dt class="label muted">{t.boxSetup.site}</dt>
-            <dd>{siteSummary}</dd>
-            {#if createdLeft !== null}<dd class="caption muted">{t.boxSetup.siteKept(createdLeft)}</dd>{/if}
+            <dd>
+              {#if siteSummary}
+                {siteSummary.name} · <span class="mono">{siteSummary.where}</span>
+              {:else}
+                {t.boxSetup.noSite}
+              {/if}
+              {#if createdLeft !== null}<span class="caption muted kept">{t.boxSetup.siteKept(createdLeft)}</span>{/if}
+            </dd>
           </div>
         </dl>
-        <p class="body note">
-          {join
-            ? t.boxSetup.afterJoin(join, ap, host)
-            : onAp
-              ? t.boxSetup.afterAp(ap, host)
-              : t.boxSetup.afterKeep(ap, host)}
-          {#if host !== current}{t.boxSetup.pairAgain}{/if}
-        </p>
+        <div class="note info after" role="note">
+          <span class="after-title"><Icon name="info" size={20} /><span class="label">{t.boxSetup.after}</span></span>
+          <ul>
+            {#if join}
+              <li>{t.boxSetup.afterJoin(join, host)}</li>
+              <li>{t.boxSetup.afterFallback}</li>
+            {:else if onAp}
+              <li>{t.boxSetup.afterAp(ap, host)}</li>
+            {:else}
+              <li>{t.boxSetup.afterKeep(ap, host)}</li>
+            {/if}
+            {#if host !== current}<li>{t.boxSetup.pairAgain}</li>{/if}
+          </ul>
+        </div>
       {/if}
 
       {#if error}<Banner icon="alert" tone="error">{error}</Banner>{/if}
 
-      <div class="actions">
-        {#if index > 0}
-          <Button variant="secondary" disabled={busy} onclick={() => go(index - 1)}>
-            <Icon name="chevronLeft" size={20} />{t.boxSetup.back}
-          </Button>
-        {/if}
-        <span class="primary">
-          <Button
-            variant="primary"
-            type="submit"
-            wide
-            {busy}
-            disabled={step === "accessPoint" && !isCountry(country)}>
-            {step === "review" ? t.boxSetup.submit : t.boxSetup.next}
-          </Button>
-        </span>
-      </div>
+      <footer class="actions">
+        <Button variant="secondary" disabled={busy || index === 0} onclick={() => go(index - 1)}>
+          {t.boxSetup.back}
+        </Button>
+        <Button variant="primary" type="submit" {busy} disabled={step === "accessPoint" && !isCountry(country)}>
+          {step === "review" ? t.boxSetup.submit : t.boxSetup.next}
+        </Button>
+      </footer>
     </form>
   {/if}
-</div>
+</SetupFrame>
 
 <style>
-  .screen {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-6);
-    max-width: 520px;
-    min-height: 100dvh;
-    margin: 0 auto;
-    padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--margin)
-      calc(var(--space-6) + env(safe-area-inset-bottom));
-  }
-  .top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    color: var(--accent);
-  }
-  .wordmark {
-    color: var(--text);
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-  }
-  .form {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-6);
+  .aside {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .progress {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
   }
+  .progress-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: 24px;
+  }
+  .step {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
   .steps {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-1);
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .steps li {
-    height: 4px;
-    background: var(--line);
+    height: 6px;
+    border-radius: 3px;
+    background: var(--high);
   }
-  .steps .done {
-    background: var(--muted);
-  }
-  .steps .current {
+  .steps .reached {
     background: var(--accent);
   }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .note {
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+    color: var(--muted);
   }
-  .intro {
+  .info {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    border-color: var(--info);
+    background: color-mix(in srgb, var(--info-container) 30%, transparent);
+    color: var(--text);
+  }
+  .info > :global(svg),
+  .after-title :global(svg) {
+    flex-shrink: 0;
+    color: var(--info);
+  }
+  .address {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: var(--space-1);
   }
-  .intro h1:focus {
-    outline: none;
-  }
-  .body {
-    color: var(--muted);
-    font-size: 17px;
-    line-height: 26px;
-  }
-  .note {
+  .value {
+    color: var(--text);
     font-size: 15px;
-    line-height: 22px;
+    overflow-wrap: anywhere;
   }
-  .select {
+  .sites {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
   }
-  .select .label {
-    font-size: 15px;
-  }
-  select {
-    min-height: var(--primary-height);
-    width: 100%;
-    padding: 0 var(--space-4);
+  .site {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
     border: 1px solid var(--line);
-    background: var(--surface);
-    font-size: 17px;
-    text-overflow: ellipsis;
+    border-radius: var(--radius);
+    background: var(--raised);
+    text-align: left;
+    cursor: pointer;
+  }
+  .site[aria-checked="true"] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) var(--tint), var(--raised));
+  }
+  .site-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .site-text .mono {
+    font-size: 12px;
   }
   .summary {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
     margin: 0;
   }
   .summary div {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .summary div:first-child {
+    padding-top: 0;
   }
   .summary dd {
     margin: 0;
     overflow-wrap: anywhere;
   }
-  .actions {
-    margin-top: auto;
-    display: flex;
-    gap: var(--space-3);
+  .kept {
+    display: block;
+    margin-top: var(--space-1);
   }
-  .primary {
-    flex: 1;
+  .after {
+    flex-direction: column;
+  }
+  .after-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .after ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding-left: var(--space-6);
+  }
+  .done-head {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-4);
+  }
+  .done-head header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .badge {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--ok-container);
+    color: var(--on-ok-container);
+  }
+  .todo {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: todo;
+  }
+  .todo li {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+    counter-increment: todo;
+  }
+  .todo li .label::before {
+    content: counter(todo) ". ";
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+  .actions.end {
+    justify-content: flex-end;
+  }
+  @media (max-width: 420px) {
+    .summary div {
+      grid-template-columns: 1fr;
+      gap: var(--space-1);
+    }
+    .actions.end :global(.button) {
+      flex: 1;
+    }
   }
 </style>
