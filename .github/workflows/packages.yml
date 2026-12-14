@@ -1,7 +1,8 @@
 name: Packages
 
-# Builds the nocs .deb natively on each architecture, and nocs-appliance, and
-# installs them on a clean Ubuntu 26.04 with systemd running (ADR 0025). Pushes to
+# Builds the nocs .deb natively on each architecture (with the Android app the box
+# offers, android.yml), and nocs-appliance, and installs them on a clean Ubuntu 26.04
+# with systemd running (ADR 0025). Pushes to
 # main go to the apt repository's testing suite, tags to stable and testing, with a
 # GitHub release (ADR 0035); without the repository's variable and secrets they stay
 # artifacts.
@@ -16,7 +17,12 @@ on:
   workflow_dispatch:
 
 jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
   deb:
+    needs: android
     strategy:
       fail-fast: false
       matrix:
@@ -39,8 +45,14 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      - name: The Android app
+        uses: actions/download-artifact@v4
+        continue-on-error: true  # none without the signing key
+        with:
+          name: nocs-android
+          path: android-apk
       - name: Build
-        run: packaging/deb/build.sh
+        run: ANDROID_APK=$(ls android-apk/*.apk 2>/dev/null | head -1 || true) packaging/deb/build.sh
       # PHD2's GTK loads icons through glycin, which sandboxes its loaders with
       # bwrap in a user namespace. The runner's AppArmor allows that only to its own
       # bwrap and glycin binaries, not to the container's, and PHD2 aborts. A Pi
@@ -104,4 +116,5 @@ jobs:
           [[ -n $start ]] && notes+=(--notes-start-tag "$start")
           gh release create "$GITHUB_REF_NAME" --verify-tag "${notes[@]}" "${prerelease[@]}" \
             || true  # the Image workflow may have made it first
-          gh release upload "$GITHUB_REF_NAME" --clobber debs/nocs-amd64/*.deb debs/nocs-arm64/nocs_*_arm64.deb
+          gh release upload "$GITHUB_REF_NAME" --clobber debs/nocs-amd64/*.deb debs/nocs-arm64/nocs_*_arm64.deb \
+            $(ls debs/nocs-android/*.apk 2>/dev/null || true)

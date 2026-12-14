@@ -1,10 +1,17 @@
-// Keeps the screen on while the page is in view (HTTPS only). The browser takes the
-// lock away whenever the page is hidden: it is asked for again when it comes back.
+// Keeps the screen on while the page is in view (HTTPS only, or in the Android app).
+// The browser takes the lock away whenever the page is hidden: it is asked for again
+// when it comes back.
 
-import { canKeepAwake } from "./secure";
+import { androidApp } from "./android.ts";
+import { canKeepAwake } from "./secure.ts";
 
 // Until the returned function is called.
 export function keepAwake(): () => void {
+  const app = androidApp();
+  if (app) {
+    app.keepScreenOn(true);
+    return () => app.keepScreenOn(false);
+  }
   if (!canKeepAwake()) return () => {};
   let lock: WakeLockSentinel | null = null;
   let stopped = false;

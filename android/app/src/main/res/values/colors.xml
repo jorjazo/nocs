@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dusk, as web/src/styles/tokens.css has it. -->
+<resources>
+    <color name="bg">#0D0B08</color>
+    <color name="surface">#16130E</color>
+    <color name="raised">#201B14</color>
+    <color name="line">#352D21</color>
+    <color name="text">#EFE6D6</color>
+    <color name="muted">#A8997F</color>
+    <color name="accent">#D9AD62</color>
+    <color name="on_accent">#140F07</color>
+    <color name="accent_dim">#5A4626</color>
+    <color name="error">#F07A5C</color>
+    <color name="icon_bg">#15110D</color>
+</resources>

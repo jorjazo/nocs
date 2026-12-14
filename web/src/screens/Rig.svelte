@@ -22,6 +22,7 @@
   import { href, router } from "../lib/router.svelte";
   import { canKeepAwake } from "../lib/secure";
   import AccessSection from "./rig/AccessSection.svelte";
+  import AndroidSection from "./rig/AndroidSection.svelte";
   import DevicesSection from "./rig/DevicesSection.svelte";
   import NetworkSection from "./rig/NetworkSection.svelte";
   import TailscaleSection from "./rig/TailscaleSection.svelte";
@@ -189,6 +190,7 @@
         <Toggle label={t.prefs.awake} hint={t.prefs.awakeHint} checked={prefs.awake} onchange={(on) => prefs.setAwake(on)} />
       {/if}
     </Section>
+    <AndroidSection />
     <a class="advanced" href={href({ screen: "dev" })}>
       <span class="text">
         <span class="heading">{t.rig.advanced}</span>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Nocs" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/on_accent</item>
+        <item name="colorPrimaryContainer">@color/accent_dim</item>
+        <item name="colorOnPrimaryContainer">@color/text</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="colorSecondaryContainer">@color/accent_dim</item>
+        <item name="colorOnSecondaryContainer">@color/text</item>
+        <item name="colorTertiary">@color/accent</item>
+        <item name="colorTertiaryContainer">@color/accent_dim</item>
+        <item name="colorOnTertiaryContainer">@color/text</item>
+        <item name="colorOnSecondary">@color/on_accent</item>
+        <item name="colorError">@color/error</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="colorSurface">@color/bg</item>
+        <item name="colorSurfaceContainer">@color/surface</item>
+        <item name="colorSurfaceContainerHigh">@color/raised</item>
+        <item name="colorSurfaceContainerHighest">@color/raised</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="colorOnSurfaceVariant">@color/muted</item>
+        <item name="colorOutline">@color/line</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <!-- Square corners, as the web app's (docs/ux.md). -->
+        <item name="shapeAppearanceSmallComponent">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceMediumComponent">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceLargeComponent">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceCornerExtraSmall">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceCornerSmall">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceCornerMedium">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceCornerLarge">@style/Shape.Nocs.Square</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/Shape.Nocs.Square</item>
+        <item name="materialButtonStyle">@style/Widget.Nocs.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.Nocs.Button.Outlined</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
+    </style>
+
+    <style name="Theme.Nocs.Box" />
+
+    <style name="Widget.Nocs.Button" parent="Widget.Material3.Button">
+        <item name="shapeAppearance">@style/Shape.Nocs.Square</item>
+    </style>
+
+    <style name="Widget.Nocs.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="shapeAppearance">@style/Shape.Nocs.Square</item>
+    </style>
+
+    <style name="Shape.Nocs.Square" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">0dp</item>
+    </style>
+</resources>

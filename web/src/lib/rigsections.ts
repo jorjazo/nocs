@@ -26,6 +26,7 @@ export const RIG_SECTIONS = [
   "updates",
   "access",
   "screen",
+  "android",
 ] as const;
 export type RigSection = (typeof RIG_SECTIONS)[number];
 

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">NOCS</string>
+
+    <!-- The boxes -->
+    <string name="boxes_found">On this network</string>
+    <string name="boxes_known">Boxes you opened</string>
+    <string name="boxes_looking">Looking for boxes…</string>
+    <string name="boxes_none_found">No box answers on this network. Is the phone on the box\'s Wi-Fi (NOCS-…) or on the network the box joined?</string>
+    <string name="box_not_seen">Not seen now</string>
+    <string name="box_add">Add by address</string>
+    <string name="box_add_title">Box address</string>
+    <string name="box_add_hint">nocs.local, 192.168.1.20 or 10.42.0.1</string>
+    <string name="box_add_checking">Checking…</string>
+    <string name="box_add_failed">No NOCS box answers at %1$s.</string>
+    <string name="box_add_invalid">That is not an address.</string>
+    <string name="box_forget">Forget %1$s?</string>
+    <string name="box_forget_confirm">Forget</string>
+    <string name="cancel">Cancel</string>
+    <string name="add">Add</string>
+    <string name="settings">Settings</string>
+
+    <!-- The box's page -->
+    <string name="box_unreachable">%1$s does not answer</string>
+    <string name="box_unreachable_body">Is the box on, and the phone on its network?</string>
+    <string name="retry">Retry</string>
+    <string name="other_boxes">Other boxes</string>
+    <string name="download_started">Downloading %1$s</string>
+    <string name="download_saved">%1$s saved in Downloads</string>
+    <string name="download_failed">Could not save %1$s</string>
+    <string name="no_app_for_link">No app opens that link.</string>
+
+    <!-- Asking for what watching needs -->
+    <string name="battery_title">Watch with the phone asleep</string>
+    <string name="battery_body">To tell you that guiding was lost or the night is over with the phone locked, NOCS stays connected to the box. Android may cut that connection to save battery unless NOCS may run in the background.</string>
+    <string name="battery_allow">Allow</string>
+    <string name="battery_later">Not now</string>
+
+    <!-- Watching -->
+    <string name="channel_watch">Watching the box</string>
+    <string name="channel_watch_description">While NOCS watches a box in the background.</string>
+    <string name="channel_alerts">Problems</string>
+    <string name="channel_alerts_description">Guiding lost, a device gone, the disk full, a failure, the box out of reach.</string>
+    <string name="channel_events">The night</string>
+    <string name="channel_events_description">An exposure, a group, a sequence or the plan done, and dawn.</string>
+    <string name="watch_title">Watching %1$s</string>
+    <string name="watch_idle">Nothing running</string>
+    <string name="watch_connecting">Reaching the box…</string>
+    <string name="watch_unpaired">Not paired: open the app to pair this phone</string>
+    <string name="watch_stop">Stop watching</string>
+    <string name="activity_sequence">a sequence</string>
+    <string name="activity_plan">the plan</string>
+    <string name="activity_guiding">guiding</string>
+    <string name="activity_exposure">an exposure</string>
+    <string name="watch_running">Running: %1$s</string>
+
+    <!-- Notices -->
+    <string name="notice_exposure_done">Exposure done</string>
+    <string name="notice_exposure_failed">Exposure failed</string>
+    <string name="notice_group_done">Group done</string>
+    <string name="notice_sequence_completed">Sequence complete</string>
+    <string name="notice_sequence_failed">Sequence failed</string>
+    <string name="notice_plan_completed">The plan is done</string>
+    <string name="notice_plan_failed">The plan failed</string>
+    <string name="notice_at_dawn">%1$s · ended at dawn</string>
+    <string name="notice_guiding_lost">Guiding lost the star</string>
+    <string name="notice_guiding_lost_body">PHD2 has been looking for it for half a minute.</string>
+    <string name="notice_device_lost">Lost: %1$s</string>
+    <string name="notice_indi_lost">The drivers stopped answering</string>
+    <string name="notice_indi_lost_body">indiserver went away: no device answers.</string>
+    <string name="notice_storage_low">Disk almost full</string>
+    <string name="notice_storage_low_body">%1$s: %2$s free</string>
+    <string name="notice_storage_error">Frames cannot be saved</string>
+    <string name="notice_dawn">Dawn</string>
+    <string name="notice_dawn_body">The night is over at the site.</string>
+    <string name="notice_contact_lost">Lost contact with %1$s</string>
+    <string name="notice_contact_lost_body">No answer for a minute. Is the box on, and the phone on its network?</string>
+    <string name="notice_contact_back">Back in contact with %1$s</string>
+    <string name="frames_of">%1$d × %2$s</string>
+    <string name="seconds">%1$s s</string>
+    <string name="gigabytes">%1$.1f GB</string>
+    <string name="frame_dark">Darks</string>
+    <string name="frame_flat">Flats</string>
+    <string name="frame_bias">Bias</string>
+    <string name="role_main_camera">Main camera</string>
+    <string name="role_guide_camera">Guide camera</string>
+    <string name="role_mount">Mount</string>
+    <string name="role_focuser">Focuser</string>
+    <string name="role_filter_wheel">Filter wheel</string>
+    <string name="role_power">Power box</string>
+    <string name="role_weather">Weather sensor</string>
+
+    <!-- Settings -->
+    <string name="pref_notices">Notices with the phone locked</string>
+    <string name="pref_exposure_done">An exposure ends</string>
+    <string name="pref_exposure_done_summary">Explore\'s exposures and series.</string>
+    <string name="pref_group_done">A group ends</string>
+    <string name="pref_group_done_summary">The last frame of a group of a sequence or the plan.</string>
+    <string name="pref_sequence_ended">A sequence ends</string>
+    <string name="pref_sequence_ended_summary">Complete, failed, or at dawn; not when you stop it.</string>
+    <string name="pref_plan_ended">The plan ends</string>
+    <string name="pref_plan_ended_summary">Complete, failed, or at dawn; not when you stop it.</string>
+    <string name="pref_guiding_lost">Guiding loses the star</string>
+    <string name="pref_guiding_lost_summary">When PHD2 has not found it again for half a minute.</string>
+    <string name="pref_device_lost">A device goes away</string>
+    <string name="pref_device_lost_summary">An error, disconnected, or it stopped answering.</string>
+    <string name="pref_storage">Storage</string>
+    <string name="pref_storage_summary">The disk almost full, or frames that cannot be saved.</string>
+    <string name="pref_dawn">Dawn</string>
+    <string name="pref_dawn_summary">Astronomical dawn at the box\'s site.</string>
+    <string name="pref_contact">Contact with the box lost</string>
+    <string name="pref_contact_summary">While something runs, after a minute without an answer.</string>
+    <string name="pref_background">In the background</string>
+    <string name="pref_battery">Watch with the phone asleep</string>
+    <string name="pref_battery_on">Allowed</string>
+    <string name="pref_battery_off">Android may cut the connection to save battery: tap to allow</string>
+    <string name="pref_boxes">Boxes</string>
+    <string name="pref_forget">Forget the boxes</string>
+    <string name="pref_forget_summary">The boxes you opened; the pairings stay on each box.</string>
+    <string name="pref_forgotten">Forgotten</string>
+    <string name="pref_version">Version</string>
+</resources>

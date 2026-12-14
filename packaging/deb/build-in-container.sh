@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs inside packaging/deb/Containerfile (see build.sh): builds nocs_<version>_<arch>.deb
 # from the repository mounted read-only at /src, with the web app built in
-# $WEB_DIST, into /out.
+# $WEB_DIST (and the Android app at $ANDROID_APK, if any), into /out.
 set -euo pipefail
 
 : "${VERSION:?}" "${WEB_DIST:?}"
@@ -26,6 +26,10 @@ rm -rf /opt/nocs/python/.lock /opt/nocs/python/.temp /opt/nocs/python/.cache
 mkdir -p "$stage/opt" "$stage/DEBIAN"
 cp -a /opt/nocs "$stage/opt/"
 cp -a "$WEB_DIST" "$stage/opt/nocs/web"
+# The Android app the box offers its owner's phone (GET /api/android.apk), when built.
+if [[ -n ${ANDROID_APK:-} ]]; then
+    install -D -m 644 "$ANDROID_APK" "$stage/opt/nocs/android/nocs.apk"
+fi
 install -D -m 755 /src/dev/phd2/entrypoint.sh "$stage/opt/nocs/libexec/nocs-phd2"
 (cd /src/packaging/deb/root && find . -type f) | while read -r file; do
     install -D -m 644 "/src/packaging/deb/root/$file" "$stage/$file"

@@ -40,6 +40,7 @@ import type {
   GpsSiteRequest,
   GuideRequest,
   GuideSteps,
+  Health,
   HorizontalGoto,
   MountMoveRequest,
   HostnameRequest,
@@ -167,6 +168,10 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   }
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export function getHealth(): Promise<Health> {
+  return request("GET", "/api/health");
 }
 
 // -- Authentication (ADR 0014) ------------------------------------------------

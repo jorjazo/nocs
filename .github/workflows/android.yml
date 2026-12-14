@@ -1,0 +1,35 @@
+name: Android app
+
+# The signed release APK, for the packages and the image to put in the box (which
+# offers it to its owner's phone) and for the GitHub release. Called by those
+# workflows; the key is the repository's (docs/user/android.md). Without it there is
+# no APK, and the packages are built without the app.
+on:
+  workflow_call:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the version code counts commits
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the signed APK
+        env:
+          NOCS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          NOCS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NOCS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NOCS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: android/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nocs-android
+          path: packaging/out/*.apk
+          if-no-files-found: ignore
+          retention-days: 14

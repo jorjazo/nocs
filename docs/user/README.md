@@ -5,6 +5,7 @@
 - [The Sun and the Moon](sun-and-moon.md): finding and following them, and the Sun's
   safety.
 - [Video](video.md): recording the Moon, the Sun and the planets (lucky imaging).
+- [The Android app](android.md): finding the box, and notices with the phone locked.
 - [Supported hardware](hardware.md): what has been tested, and what INDI supports.
 - [Troubleshooting](troubleshooting.md): reaching the box, warnings, devices, updates.
 - [Installing on a PC](pc-install.md): Ubuntu 26.04 instead of the Pi image.

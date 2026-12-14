@@ -1,0 +1,11 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- The Android app finds boxes by _nocs._tcp, named after the hostname: the app
+     opens the box by its mDNS name, <hostname>.local, which its pairing belongs to. -->
+<service-group>
+  <name replace-wildcards="yes">%h</name>
+  <service>
+    <type>_nocs._tcp</type>
+    <port>80</port>
+  </service>
+</service-group>
