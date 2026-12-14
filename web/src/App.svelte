@@ -1,10 +1,10 @@
 <script lang="ts">
   // Shell: decides from /api/auth whether to show first run, pairing or the
-  // app, keeps the state channel open while allowed, and lays out the tabs.
+  // app, keeps the state channel open while allowed, and lays out the header.
   import Banner from "./components/Banner.svelte";
   import Button from "./components/Button.svelte";
   import EmptyState from "./components/EmptyState.svelte";
-  import NavBar from "./components/NavBar.svelte";
+  import AppHeader from "./components/AppHeader.svelte";
   import { reportClock } from "./lib/api";
   import { auth } from "./lib/auth.svelte";
   import { errorText } from "./lib/errors";
@@ -34,9 +34,8 @@
   import SequenceEditor from "./screens/sequence/SequenceEditor.svelte";
   import SequenceScreen from "./screens/sequence/Sequence.svelte";
   import TargetDetail from "./screens/plan/TargetDetail.svelte";
-  import ProfileEditor from "./screens/ProfileEditor.svelte";
-  import Rig from "./screens/Rig.svelte";
-  import SiteEditor from "./screens/SiteEditor.svelte";
+  import Profiles from "./screens/profiles/Profiles.svelte";
+  import System from "./screens/system/System.svelte";
   import Report from "./screens/session/Report.svelte";
   import Session from "./screens/session/Session.svelte";
   import Tonight from "./screens/tonight/Tonight.svelte";
@@ -141,7 +140,7 @@
         <Visits />
       </main>
     {:else if router.route.screen === "focus"}
-      <!-- Guided flows take the whole screen, without the tabs (docs/ux.md §1). -->
+      <!-- Guided flows take the whole screen, without the header (docs/ux.md §1). -->
       <Focus {offline} />
     {:else if router.route.screen === "focus-calibration"}
       <FocusCalibration {offline} />
@@ -152,8 +151,8 @@
     {:else if router.route.screen === "flats"}
       <Flats {offline} night={router.route.night} />
     {:else}
-      <NavBar />
-      <main class="content" class:full={width === "full"} class:wide={width === "wide"}>
+      <AppHeader />
+      <main class="content" class:full={width === "full"} class:wide={width === "wide"} class:columns={width === "columns"}>
         {#if offline}
           <div class="banner"><Banner icon="offline" tone="warning">{t.link.offline}</Banner></div>
         {/if}
@@ -164,8 +163,10 @@
             </Banner>
           </div>
         {/if}
-        {#if router.route.screen === "rig"}
-          <Rig />
+        {#if router.route.screen === "profiles"}
+          <Profiles id={router.route.id} />
+        {:else if router.route.screen === "system" || router.route.screen === "site"}
+          <System />
         {:else if router.route.screen === "explore"}
           <Explore />
         {:else if router.route.screen === "video"}
@@ -196,10 +197,6 @@
           {#key router.route.id}<TargetDetail object={router.route.id} />{/key}
         {:else if router.route.screen === "plan-target"}
           {#key router.route.id}<TargetDetail target={router.route.id} />{/key}
-        {:else if router.route.screen === "profile"}
-          {#key router.route.id}<ProfileEditor id={router.route.id} />{/key}
-        {:else if router.route.screen === "site"}
-          {#key router.route.id}<SiteEditor id={router.route.id} />{/key}
         {/if}
       </main>
     {/if}
@@ -219,17 +216,17 @@
   .content {
     max-width: var(--page-width);
     margin: 0 auto;
-    padding: env(safe-area-inset-top) var(--margin) calc(var(--tabbar-height) + env(safe-area-inset-bottom) + var(--space-6));
+    padding: 0 var(--margin) calc(env(safe-area-inset-bottom) + var(--space-8));
   }
   .banner {
     position: sticky;
-    top: var(--space-2);
+    top: calc(var(--header-height) + var(--space-2));
     z-index: 5;
     margin-top: var(--space-3);
   }
   .full {
     max-width: none;
-    padding: 0 0 calc(var(--tabbar-height) + env(safe-area-inset-bottom));
+    padding: 0;
   }
   .full .banner {
     margin: 0;
@@ -239,24 +236,17 @@
     padding: 0;
   }
   @media (min-width: 768px) {
-    .content.alone {
-      margin-left: 0;
+    .content:not(.full) {
+      padding: 0 var(--space-6) var(--space-8);
     }
-    .content {
-      padding: var(--space-4) var(--space-8) var(--space-8);
-      margin-left: max(var(--rail-width), calc((100vw - var(--page-width)) / 2));
-      margin-right: auto;
-    }
-    .full {
-      padding: 0;
-      margin-left: var(--rail-width);
+    .columns {
+      max-width: var(--page-width-columns);
     }
   }
   /* A PC's screen: screens laid out in columns take its width (docs/ux.md §5). */
   @media (min-width: 1200px) {
     .wide {
       max-width: var(--page-width-wide);
-      margin-left: max(var(--rail-width), calc((100vw - var(--page-width-wide)) / 2));
     }
   }
 </style>

@@ -47,7 +47,7 @@
   const stage = $derived(!shown ? 1 : running ? 2 : 3);
 
   function close(): void {
-    router.back({ screen: "rig" });
+    router.back({ screen: "profiles" });
   }
 
   // -- Start ------------------------------------------------------------------------

@@ -117,6 +117,8 @@
   // What was pasted, read as it changes; a short link waits for the box to expand it,
   // and only the latest one counts.
   let pasted = $state("");
+  // The paste field shows once asked for.
+  let pasteOpen = $state(false);
   type PasteNote = { kind: "busy" | "read" | "error"; text: string };
   let pasteNote = $state<PasteNote | null>(null);
   let pasteToken = 0;
@@ -193,32 +195,42 @@
   }
 </script>
 
-{#if shown.length > 0 || canLocate()}
-  <div class="sources">
-    {#each shown as { key, label, name, source } (key)}
-      <div class="source">
-        <Button disabled={!("position" in source)} describedby="{id}-{key}" onclick={() => {
-            forgetPlace();
-            fill(source);
-          }}>{label}</Button>
-        <span class="caption muted" id="{id}-{key}">{describe(name, source)}</span>
-      </div>
-    {/each}
-    {#if canLocate()}
-      <div class="source">
-        <Button busy={place.kind === "busy"} describedby="{id}-device" onclick={locate}>{t.sites.fromDevice}</Button>
-        <span class="caption muted" id="{id}-device" aria-live="polite">{describePlace()}</span>
-      </div>
-    {/if}
+{#snippet source(key: string, label: string, disabled: boolean, busy: boolean, note: string, onclick: () => void)}
+  <div class="source">
+    <Button small {disabled} {busy} describedby="{id}-{key}" {onclick}>{label}</Button>
+    <span class="caption muted" id="{id}-{key}" aria-live="polite">{note}</span>
+  </div>
+{/snippet}
+
+<div class="sources" role="group" aria-label={t.sites.position}>
+  {#each shown as { key, label, name, source: from } (key)}
+    {@render source(key, label, !("position" in from), false, describe(name, from), () => {
+      forgetPlace();
+      fill(from);
+    })}
+  {/each}
+  {#if canLocate()}
+    {@render source("device", t.sites.fromDevice, false, place.kind === "busy", describePlace(), locate)}
+  {:else if !available}
+    {@render source("device", t.sites.fromDevice, true, false, t.sites.deviceNeedsHttps, () => {})}
+  {/if}
+  <div class="source">
+    <Button small describedby="{id}-paste" onclick={() => (pasteOpen = !pasteOpen)}>
+      <span aria-hidden="true">{pasteOpen ? "−" : "+"}</span>{t.sites.paste}
+    </Button>
+  </div>
+</div>
+{#if pasteOpen}
+  <div class="paste">
+    <TextField
+      label={t.sites.paste}
+      bind:value={pasted}
+      autocomplete="off"
+      placeholder={t.sites.pastePlaceholder}
+      error={pasteNote?.kind === "error" ? pasteNote.text : undefined}
+      hint={pasteNote && pasteNote.kind !== "error" ? pasteNote.text : t.sites.pasteHint} />
   </div>
 {/if}
-<TextField
-  label={t.sites.paste}
-  bind:value={pasted}
-  autocomplete="off"
-  placeholder={t.sites.pastePlaceholder}
-  error={pasteNote?.kind === "error" ? pasteNote.text : undefined}
-  hint={pasteNote && pasteNote.kind !== "error" ? pasteNote.text : t.sites.pasteHint} />
 {#key fills}
   <div class="grid">
     <NumberField
@@ -229,7 +241,7 @@
       max={90}
       parse={(text) => parseAngle(text, "latitude")}
       inputmode="text"
-      unit="°"
+      unit={latitude === null ? "°" : latitude < 0 ? "° S" : "° N"}
       hint={t.sites.latitudeHint} />
     <NumberField
       label={t.sites.longitude}
@@ -239,7 +251,7 @@
       max={180}
       parse={(text) => parseAngle(text, "longitude")}
       inputmode="text"
-      unit="°"
+      unit={longitude === null ? "°" : longitude < 0 ? `° ${t.sites.westLetter}` : "° E"}
       hint={t.sites.longitudeHint} />
     <NumberField
       label={t.sites.elevation}
@@ -253,19 +265,28 @@
 
 <style>
   .sources {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: var(--space-3);
   }
   .source {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-3);
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .source :global(.button) {
+    width: 100%;
+  }
+  .paste {
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     gap: var(--space-3);
   }
 </style>

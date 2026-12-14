@@ -71,7 +71,7 @@
   });
 </script>
 
-<Section scope="tonight" id="weather" title={t.weather.title} {summary} {status} {open} {ontoggle}>
+<Section id="weather" title={t.weather.title} {summary} {status} {open} {ontoggle}>
   {#if weather}
     <div class="readouts">
       <div>

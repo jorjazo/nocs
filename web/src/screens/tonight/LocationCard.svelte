@@ -52,7 +52,7 @@
   const status = $derived(trouble && site ? { tone: "warning" as const, text: l.check } : null);
 </script>
 
-<Section scope="tonight" id="location" title={l.title} {summary} {status} {open} {ontoggle}>
+<Section id="location" title={l.title} {summary} {status} {open} {ontoggle}>
   <div class="group">
     <h3 class="label">{l.site}</h3>
     {#if site}
@@ -109,7 +109,7 @@
   {/if}
 
   {#if trouble}
-    <a class="fix" href={href({ screen: "rig", section: "site" })}>{l.fix}</a>
+    <a class="fix" href={href({ screen: "system", section: "site" })}>{l.fix}</a>
   {/if}
 </Section>
 

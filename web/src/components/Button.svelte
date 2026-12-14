@@ -10,6 +10,7 @@
     disabled = false,
     busy = false,
     wide = false,
+    small = false,
     label,
     describedby,
     onclick,
@@ -21,6 +22,8 @@
     // Waiting for the server: shows a spinner and refuses more presses.
     busy?: boolean;
     wide?: boolean;
+    // A compact button among others (a card's header, a row).
+    small?: boolean;
     // Accessible name when the visible content is not enough.
     label?: string;
     // The id of the text that explains it (why it is disabled, say).
@@ -33,6 +36,7 @@
 <button
   class="button {variant}"
   class:wide
+  class:small
   {type}
   disabled={disabled || busy}
   aria-busy={busy}
@@ -53,33 +57,49 @@
     min-width: var(--touch);
     padding: 0 var(--space-4);
     border: 1px solid transparent;
-    font-size: 15px;
+    border-radius: var(--radius);
+    font-size: 14px;
     line-height: 20px;
     font-weight: 600;
     text-align: center;
+    white-space: nowrap;
     cursor: pointer;
-    transition: filter 120ms;
+    transition:
+      filter 100ms ease-out,
+      background-color 100ms ease-out;
   }
   .button:disabled {
     cursor: default;
-    opacity: 0.55;
+    opacity: 0.5;
   }
   .button:active:not(:disabled) {
-    filter: brightness(1.15);
+    filter: brightness(1.12);
   }
   .wide {
     width: 100%;
+  }
+  .small {
+    min-height: 30px;
+    min-width: 30px;
+    padding: 0 var(--space-3);
+    font-size: 13px;
+    font-weight: 500;
   }
   .primary {
     min-height: var(--primary-height);
     background: var(--accent);
     color: var(--on-accent);
-    font-size: 17px;
+  }
+  .primary.small {
+    min-height: 30px;
   }
   .secondary {
-    background: var(--raised);
+    background: transparent;
     border-color: var(--line);
     color: var(--text);
+  }
+  .secondary:hover:not(:disabled) {
+    background: var(--raised);
   }
   .text {
     background: transparent;
@@ -87,8 +107,8 @@
     padding: 0 var(--space-2);
   }
   .danger {
-    background: color-mix(in srgb, var(--error) var(--tint), var(--surface));
-    border-color: color-mix(in srgb, var(--error) 55%, transparent);
+    background: transparent;
+    border-color: color-mix(in srgb, var(--error) 60%, transparent);
     color: var(--error);
   }
   .spinner {

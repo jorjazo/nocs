@@ -1,19 +1,19 @@
 // Per-device preferences: theme, language, whether the framing chart may fetch
-// survey images from the internet, whether the screen stays on, and which of Rig's and Tonight's sections are
-// open. They are about this screen, not the rig, so they live in the browser
-// rather than on the server.
+// survey images from the internet, whether the screen stays on, and which of
+// Tonight's sections are open. They are about this screen, not the rig, so they
+// live in the browser rather than on the server.
 
-import { isOpen, parseOpen, type OpenSections, type RigSection } from "./rigsections";
+import { parseOpen, type OpenSections } from "./sections";
 import * as tonight from "./tonightsections";
 
-export type Theme = "dusk" | "night";
+export type Theme = "dark" | "light";
 export type Locale = "en" | "es";
 
-export const THEMES: readonly Theme[] = ["dusk", "night"];
+export const THEMES: readonly Theme[] = ["dark", "light"];
 export const LOCALES: readonly Locale[] = ["en", "es"];
 
 // The browser's top bar follows the theme (Android Chrome, Safari).
-const THEME_COLOR: Record<Theme, string> = { dusk: "#0D0B08", night: "#000000" };
+const THEME_COLOR: Record<Theme, string> = { dark: "#1C1011", light: "#FFF8F7" };
 
 function read<T extends string>(key: string, allowed: readonly T[]): T | null {
   try {
@@ -50,7 +50,7 @@ function browserLocale(): Locale {
 }
 
 class Prefs {
-  theme: Theme = $state(read("nocs.theme", THEMES) ?? "dusk");
+  theme: Theme = $state(read("nocs.theme", THEMES) ?? "dark");
   locale: Locale = $state(read("nocs.locale", LOCALES) ?? browserLocale());
   // Off until the user turns it on: the rig is often offline, and it asks IRSA, ESA or CDS.
   survey: boolean = $state(read("nocs.survey", ["on"] as const) === "on");
@@ -58,7 +58,6 @@ class Prefs {
   ownFrames: boolean = $state(read("nocs.ownFrames", ["off"] as const) !== "off");
   // Keep the screen on while the app is in view (where the browser can, over HTTPS).
   awake: boolean = $state(read("nocs.awake", ["on"] as const) === "on");
-  #sections: OpenSections = $state(parseOpen(readRaw("nocs.rigSections")));
   #tonight: OpenSections = $state(parseOpen(readRaw("nocs.tonightSections")));
 
   constructor() {
@@ -72,7 +71,7 @@ class Prefs {
   }
 
   toggleTheme(): void {
-    this.setTheme(this.theme === "night" ? "dusk" : "night");
+    this.setTheme(this.theme === "dark" ? "light" : "dark");
   }
 
   setLocale(locale: Locale): void {
@@ -94,15 +93,6 @@ class Prefs {
   setOwnFrames(on: boolean): void {
     this.ownFrames = on;
     write("nocs.ownFrames", on ? "on" : "off");
-  }
-
-  sectionOpen(section: RigSection): boolean {
-    return isOpen(this.#sections, section);
-  }
-
-  setSectionOpen(section: RigSection, open: boolean): void {
-    this.#sections = { ...this.#sections, [section]: open };
-    write("nocs.rigSections", JSON.stringify(this.#sections));
   }
 
   tonightOpen(section: tonight.TonightSection): boolean {

@@ -73,19 +73,21 @@
   .field {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: 6px;
   }
   .label {
     color: var(--muted);
-    font-size: 15px;
+    font-size: 13px;
+    line-height: 18px;
     font-weight: 500;
   }
   .control {
     display: flex;
     align-items: center;
-    min-height: var(--primary-height);
+    min-height: var(--touch);
     border: 1px solid var(--line);
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--raised);
   }
   .control:focus-within {
     border-color: var(--accent);
@@ -96,18 +98,18 @@
   input {
     flex: 1;
     min-width: 0;
-    min-height: var(--primary-height);
-    padding: 0 var(--space-4);
+    min-height: calc(var(--touch) - 2px);
+    padding: 0 var(--space-3);
     border: 0;
     background: transparent;
-    font-size: 17px;
+    font-size: 14px;
     outline: none;
   }
   .reveal {
     display: grid;
     place-items: center;
-    width: var(--primary-height);
-    height: var(--primary-height);
+    width: var(--touch);
+    height: calc(var(--touch) - 2px);
     border: 0;
     background: transparent;
     color: var(--muted);

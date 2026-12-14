@@ -23,7 +23,7 @@
     open: boolean;
     ontoggle: () => void;
     // How the tool stands, as a dot on the folded icon, said in words for screen readers.
-    tone?: "ok" | "accent" | "warning" | "error" | null;
+    tone?: "ok" | "accent" | "info" | "warning" | "error" | null;
     toneText?: string;
     // Which edge of the image it sits on: it folds towards it.
     side?: "left" | "right";
@@ -130,6 +130,9 @@
   }
   .ok {
     background: var(--ok);
+  }
+  .info {
+    background: var(--info);
   }
   .accent {
     background: var(--accent);

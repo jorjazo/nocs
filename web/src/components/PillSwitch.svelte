@@ -36,8 +36,10 @@
     padding: 2px;
     background: color-mix(in srgb, var(--surface) 88%, transparent);
     border: 1px solid var(--line);
+    border-radius: var(--radius);
   }
   button {
+    border-radius: var(--radius-sm);
     min-height: var(--touch);
     padding: 0 12px;
     border: 0;

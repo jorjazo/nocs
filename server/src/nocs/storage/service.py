@@ -537,9 +537,13 @@ class StorageService:
             cards.append(
                 Card("CLOCKCOR", round(facts.clock_correction, 3), "s added to the system clock")
             )
-        header.apply(
-            cards, overwrite=OWNED_KEYWORDS | ({"DATE-OBS"} if corrected else frozenset[str]())
-        )
+        owned = set(OWNED_KEYWORDS)
+        if corrected:
+            owned.add("DATE-OBS")
+        if facts.optics is not None and facts.optics.telescope:
+            # The driver writes the mount's name there; the profile names the telescope.
+            owned.add("TELESCOP")
+        header.apply(cards, overwrite=frozenset(owned))
         for attempt in range(1, 1000):
             name = f"{stem}{f'_{attempt}' if attempt > 1 else ''}{suffix}"
             try:
@@ -944,6 +948,8 @@ def _cards(facts: FrameFacts, target: str | None) -> list[Card]:
         cards.append(Card("SITEELEV", site.elevation, "Elevation of the imaging site in metres"))
     optics = facts.optics
     if optics is not None:
+        if optics.telescope:
+            cards.append(Card("TELESCOP", optics.telescope, "Telescope"))
         focal_length = optics.focal_length * optics.reducer
         cards.append(Card("FOCALLEN", focal_length, "Focal length in mm"))
         if optics.aperture is not None:

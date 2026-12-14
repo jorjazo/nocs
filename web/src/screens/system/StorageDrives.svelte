@@ -1,14 +1,15 @@
 <script lang="ts">
-  // Rig's USB drives: the mounted ones with Eject where nocs-system can eject
-  // them, and the ones plugged in but not mounted, with the reason (ADR 0027).
-  // Format erases a whole drive into exFAT, from a sheet that says what is lost.
+  // System → Storage's destinations: the internal storage and each mounted drive,
+  // with how full it is, the one frames go to and Use on the others (or Automatic);
+  // Eject where nocs-system can eject a drive, and the drives plugged in but not
+  // mounted, with the reason (ADR 0027). Format erases a whole drive into exFAT, from a
+  // sheet that says what is lost.
   import Button from "../../components/Button.svelte";
   import Chip from "../../components/Chip.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
-  import DeviceRow from "../../components/DeviceRow.svelte";
   import Sheet from "../../components/Sheet.svelte";
   import TextField from "../../components/TextField.svelte";
-  import { ApiError, ejectDrive, formatDrive } from "../../lib/api";
+  import { ApiError, chooseDestination, ejectDrive, formatDrive } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
   import { formatBytes } from "../../lib/format";
@@ -20,7 +21,8 @@
   const locale = $derived(i18n.locale);
 
   const storage = $derived(live.app.storage ?? null);
-  const drives = $derived((storage?.destinations ?? []).filter((d) => d.removable));
+  const destinations = $derived(storage?.destinations ?? []);
+  const drives = $derived(destinations.filter((d) => d.removable));
   const unmounted = $derived(storage?.unmounted ?? []);
   // Where NOCS mounts drives itself, one that is not mounted and has no error
   // was ejected and is still plugged in.
@@ -47,6 +49,28 @@
     } finally {
       busy = null;
     }
+  }
+
+  async function choose(destination: string): Promise<void> {
+    busy = `use:${destination}`;
+    error = "";
+    try {
+      await chooseDestination(destination);
+    } catch (e) {
+      error = errorText(e, t);
+    } finally {
+      busy = null;
+    }
+  }
+
+  function kind(destination: (typeof destinations)[number]): string {
+    const parts = [
+      destination.sd ? t.rig.storageSd : destination.internal ? t.rig.storageInternal : null,
+      destination.system && !destination.internal ? t.rig.storageSystem : null,
+      destination.fs,
+      destination.writable ? null : t.rig.storageReadOnly,
+    ];
+    return parts.filter((part) => part !== null).join(" · ");
   }
 
   // exFAT labels hold 11 characters; a drive without a name of its own gets NOCS.
@@ -91,51 +115,83 @@
   }
 </script>
 
-{#if drives.length > 0 || unmounted.length > 0}
-  <h4 class="label muted subsection">{t.drives.title}</h4>
-  <ul class="rows">
-    {#each drives as drive (drive.id)}
-      <DeviceRow icon="storage" title={drive.label} subtitle="{drive.fs} · {formatBytes(drive.free, locale)}">
-        {#snippet trailing()}
-          {#if drive.formattable && drive.disk && auth.owner}
-            {@const disk = drive.disk}
-            <Button variant="text" busy={busy === disk} onclick={() => openFormat(disk, drive.label, drive.label !== drive.id)}>
+<ul class="destinations">
+  {#each destinations as destination (destination.id)}
+    {@const current = destination.id === storage?.destination}
+    {@const used = destination.total > 0 ? 1 - destination.free / destination.total : 0}
+    <li class="destination" class:current>
+      <div class="line">
+        <span class="name">{destination.label}</span>
+        <span class="mono caption muted">{kind(destination)}</span>
+        {#if current}
+          <Chip tone="ok">{storage?.choice === "auto" ? t.boxView.activeAuto : t.sites.active}</Chip>
+        {/if}
+        <span class="buttons">
+          {#if !current && auth.owner && destination.writable}
+            <Button small busy={busy === `use:${destination.id}`} onclick={() => choose(destination.id)}>{t.sites.use}</Button>
+          {/if}
+          {#if destination.ejectable && auth.owner}
+            {#if refused === destination.id}
+              <ConfirmButton
+                small
+                label={t.drives.ejectAnyway}
+                confirmLabel={t.drives.confirmEject}
+                busy={busy === destination.id}
+                onconfirm={() => eject(destination.id, destination.label, true)} />
+            {:else}
+              <Button small busy={busy === destination.id} onclick={() => eject(destination.id, destination.label)}>
+                {t.drives.eject}
+              </Button>
+            {/if}
+          {/if}
+          {#if destination.formattable && destination.disk && auth.owner}
+            {@const disk = destination.disk}
+            <Button small variant="text" busy={busy === disk} onclick={() => openFormat(disk, destination.label, destination.label !== destination.id)}>
               {t.drives.format}
             </Button>
           {/if}
-          {#if drive.ejectable && auth.owner}
-            {#if refused === drive.id}
-              <ConfirmButton
-                label={t.drives.ejectAnyway}
-                confirmLabel={t.drives.confirmEject}
-                busy={busy === drive.id}
-                onconfirm={() => eject(drive.id, drive.label, true)} />
-            {:else}
-              <Button busy={busy === drive.id} onclick={() => eject(drive.id, drive.label)}>{t.drives.eject}</Button>
-            {/if}
-          {/if}
-        {/snippet}
-      </DeviceRow>
-    {/each}
-    {#each unmounted as drive (drive.device)}
-      <DeviceRow
-        icon="storage"
-        title={drive.label}
-        subtitle={drive.error ? (drive.fs ? undefined : t.drives.formatBlank) : automount ? t.drives.unplug : drive.fs || undefined}
-        error={drive.error}>
-        {#snippet trailing()}
+        </span>
+      </div>
+      <div
+        class="meter"
+        role="meter"
+        aria-label={destination.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(used * 100)}>
+        <span style:width="{Math.round(used * 100)}%"></span>
+      </div>
+      <span class="mono caption muted">
+        {t.rig.storageFree(formatBytes(destination.free, locale), formatBytes(destination.total, locale))}
+      </span>
+    </li>
+  {/each}
+  {#each unmounted as drive (drive.device)}
+    <li class="destination">
+      <div class="line">
+        <span class="name">{drive.label}</span>
+        <span class="caption muted">
+          {drive.error ? (drive.fs ? "" : t.drives.formatBlank) : automount ? t.drives.unplug : drive.fs}
+        </span>
+        <span class="buttons">
           <!-- An ejected drive (no error) is powered off: it is not formatted. -->
           {#if drive.formattable && drive.error && auth.owner}
-            <Button variant="text" busy={busy === drive.disk} onclick={() => openFormat(drive.disk, drive.label, false)}>
+            <Button small variant="text" busy={busy === drive.disk} onclick={() => openFormat(drive.disk, drive.label, false)}>
               {t.drives.format}
             </Button>
           {:else}
             <Chip>{t.drives.notMounted}</Chip>
           {/if}
-        {/snippet}
-      </DeviceRow>
-    {/each}
-  </ul>
+        </span>
+      </div>
+      {#if drive.error}<p class="error caption">{drive.error}</p>{/if}
+    </li>
+  {/each}
+</ul>
+{#if storage && storage.choice !== "auto" && auth.owner}
+  <div>
+    <Button small variant="text" busy={busy === "use:auto"} onclick={() => choose("auto")}>{t.boxView.chooseAuto}</Button>
+  </div>
 {/if}
 <!-- Outside the list: a drive ejected, or lost while being formatted, may leave it empty. -->
 {#if error}<p class="error">{error}</p>{/if}
@@ -165,13 +221,52 @@
 {/if}
 
 <style>
-  .subsection {
-    margin: var(--space-4) 0 0;
-  }
-  .rows {
+  .destinations {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .destination {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .destination.current {
+    border-color: var(--accent);
+  }
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .name {
+    font-weight: 600;
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-left: auto;
+  }
+  .meter {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--high);
+    overflow: hidden;
+  }
+  .meter span {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--info);
   }
   .form {
     display: flex;

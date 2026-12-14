@@ -80,7 +80,8 @@
   }
   .label {
     color: var(--muted);
-    font-size: 15px;
+    font-size: 13px;
+    line-height: 18px;
     font-weight: 500;
   }
   .control {
@@ -88,7 +89,8 @@
     align-items: center;
     min-height: var(--primary-height);
     border: 1px solid var(--line);
-    background: var(--bg);
+    border-radius: var(--radius);
+    background: var(--raised);
   }
   .control:focus-within {
     border-color: var(--accent);

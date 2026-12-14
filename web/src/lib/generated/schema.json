@@ -8621,6 +8621,20 @@
           "description": "Reducer or barlow factor.",
           "exclusiveMinimum": 0,
           "type": "number"
+        },
+        "telescope": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The telescope's name (Askar FRA400), written to the frames' TELESCOP."
         }
       },
       "required": [
@@ -10290,6 +10304,42 @@
     "ProfileSummary": {
       "additionalProperties": false,
       "properties": {
+        "camera": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The main camera: its catalog model, else its device name."
+        },
+        "focal_length": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The imaging train's focal length with its reducer, mm."
+        },
+        "focal_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The imaging train's focal ratio, when its aperture is known."
+        },
         "forecast": {
           "anyOf": [
             {
@@ -10301,12 +10351,36 @@
           ],
           "description": "Where tonight's forecast comes from, as saved (`forecast.provider`)."
         },
+        "mount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The mount: its catalog model, else its device name."
+        },
         "name": {
           "type": "string"
         },
         "solve_exposure": {
           "description": "Seconds of the frames NOCS solves to point, as saved (`solving.exposure`).",
           "type": "number"
+        },
+        "telescope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The imaging train's telescope."
         }
       },
       "required": [

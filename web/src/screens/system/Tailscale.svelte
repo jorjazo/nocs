@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Rig → Tailscale, where Tailscale runs on the box: the tailnet it is on, and on the
+  // System → Network → Tailscale, where Tailscale runs on the box: the tailnet it is on, and on the
   // appliance (nocs-system's tailscale group) joining and leaving it, and HTTPS there.
   // The owner's devices on that tailnet pair without the passphrase. Observers do not
   // get it.
@@ -7,7 +7,6 @@
   import Button from "../../components/Button.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
   import CopyButton from "../../components/CopyButton.svelte";
-  import Section from "../../components/Section.svelte";
   import { ApiError, setTailscaleHttps, tailscaleLogin, tailscaleLogout } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
@@ -68,8 +67,12 @@
 </script>
 
 {#if tailscale && auth.owner}
-  <Section id="tailscale" title={t.tailscale.title} {summary}>
-    <p class="where">{t.tailscale.states[tailscale.state]}</p>
+  <div class="tailscale">
+    <div class="head">
+      <h3 class="label">{t.tailscale.title}</h3>
+      <span class="caption muted">{summary}</span>
+    </div>
+    {#if tailscale.state !== "running"}<p class="where">{t.tailscale.states[tailscale.state]}</p>{/if}
 
     {#if tailscale.state === "running"}
       <dl class="facts">
@@ -148,12 +151,28 @@
       {/if}
     </div>
     {#if error}<p class="error">{error}</p>{/if}
-  </Section>
+  </div>
 {/if}
 
 <style>
-  .where {
-    font-size: 17px;
+  .tailscale {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .head h3 {
+    margin: 0;
   }
   .facts {
     display: grid;
