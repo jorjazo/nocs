@@ -193,6 +193,11 @@ export type WifiCountry =
 export type OutputId = string;
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "ActivityName".
+ */
+export type ActivityName = "sequence" | "plan" | "guiding" | "exposure";
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "DarknessName".
  */
 export type DarknessName = "civil" | "nautical" | "astronomical";
@@ -371,6 +376,20 @@ export type FailureKind = "device" | "clouds" | "guiding" | "focus" | "solve" | 
  */
 export type SavedFrameTypeName =
   "light" | "dark" | "bias" | "flat" | "stack" | "master_dark" | "master_bias" | "master_flat";
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "NoticeKind".
+ */
+export type NoticeKind =
+  | "exposure_done"
+  | "group_done"
+  | "sequence_ended"
+  | "plan_ended"
+  | "guiding_lost"
+  | "device_lost"
+  | "storage_low"
+  | "storage_error"
+  | "dawn";
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "PreparationReason".
@@ -5740,7 +5759,15 @@ export interface GuidingLoopRequest {
  * via the `definition` "Health".
  */
 export interface Health {
+  /**
+   * The box serves the Android app (``GET /api/android.apk``).
+   */
+  android_app: boolean;
   indi_connected: boolean;
+  /**
+   * The box's hostname, its mDNS name without .local.
+   */
+  name: string;
   status: "ok";
   version: string;
 }
@@ -5971,6 +5998,98 @@ export interface NightInfo {
    * All its frames as one zip (add ?type=&target=&filter=).
    */
   zip_url: string;
+}
+/**
+ * Something worth telling the owner whose phone is locked (``nocs.notices``).
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "Notice".
+ */
+export interface Notice {
+  /**
+   * Frames: the group's, or the series' taken.
+   */
+  count: number | null;
+  /**
+   * *_ended: the night's end ended its lights.
+   */
+  dawn: boolean;
+  /**
+   * What failed: an exposure, a run, a device, storage.
+   */
+  error: string | null;
+  /**
+   * Seconds; None: a bias, or unknown.
+   */
+  exposure: number | null;
+  filter: string | null;
+  /**
+   * group_done: light, dark, flat or bias.
+   */
+  frame_type: string | null;
+  /**
+   * storage_low: bytes free.
+   */
+  free: number | null;
+  /**
+   * From 1, increasing for the life of nocsd (its ``boot``).
+   */
+  id: number;
+  kind: NoticeKind;
+  /**
+   * The run's name (group_done, *_ended), the device's (device_lost), the destination's label (storage_low).
+   */
+  name: string | null;
+  /**
+   * *_ended.
+   */
+  outcome: ("completed" | "failed") | null;
+  /**
+   * device_lost: the profile's role; None: indiserver.
+   */
+  role: string | null;
+  /**
+   * group_done: what the frames are named after.
+   */
+  target: string | null;
+  /**
+   * UTC, ISO 8601.
+   */
+  time: string;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "NoticeMessage".
+ */
+export interface NoticeMessage {
+  notice: Notice;
+  type: "notice";
+}
+/**
+ * First client message: the boot and the last notice it holds, if any. Notices
+ * after it are sent again; after another boot, those of the last few minutes.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "NoticesHello".
+ */
+export interface NoticesHello {
+  after?: number | null;
+  boot?: string | null;
+  type?: "hello";
+}
+/**
+ * Sent first, and whenever the activity changes.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "NoticesStatusMessage".
+ */
+export interface NoticesStatusMessage {
+  /**
+   * What runs now that is worth watching; empty: nothing.
+   */
+  activity: ActivityName[];
+  boot: string;
+  type: "status";
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema

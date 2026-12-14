@@ -221,6 +221,15 @@
       "title": "ActiveSiteRequest",
       "type": "object"
     },
+    "ActivityName": {
+      "enum": [
+        "sequence",
+        "plan",
+        "guiding",
+        "exposure"
+      ],
+      "type": "string"
+    },
     "Aim": {
       "additionalProperties": false,
       "description": "Take what the camera has framed as the target of the containers that name none:\nwhere the frame was solved (or the mount points), named after the last go to or the\ncatalog object nearest it. Once per run: a run resumed after a restart keeps it.",
@@ -7095,8 +7104,16 @@
     },
     "Health": {
       "properties": {
+        "android_app": {
+          "description": "The box serves the Android app (``GET /api/android.apk``).",
+          "type": "boolean"
+        },
         "indi_connected": {
           "type": "boolean"
+        },
+        "name": {
+          "description": "The box's hostname, its mDNS name without .local.",
+          "type": "string"
         },
         "status": {
           "const": "ok",
@@ -7110,7 +7127,9 @@
       "required": [
         "status",
         "version",
-        "indi_connected"
+        "indi_connected",
+        "name",
+        "android_app"
       ],
       "title": "Health",
       "type": "object"
@@ -8569,6 +8588,250 @@
         "south"
       ],
       "type": "string"
+    },
+    "Notice": {
+      "description": "Something worth telling the owner whose phone is locked (``nocs.notices``).",
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Frames: the group's, or the series' taken."
+        },
+        "dawn": {
+          "description": "*_ended: the night's end ended its lights.",
+          "type": "boolean"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What failed: an exposure, a run, a device, storage."
+        },
+        "exposure": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Seconds; None: a bias, or unknown."
+        },
+        "filter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frame_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "group_done: light, dark, flat or bias."
+        },
+        "free": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "storage_low: bytes free."
+        },
+        "id": {
+          "description": "From 1, increasing for the life of nocsd (its ``boot``).",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/NoticeKind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's name (group_done, *_ended), the device's (device_lost), the destination's label (storage_low)."
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "enum": [
+                "completed",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "*_ended."
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "device_lost: the profile's role; None: indiserver."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "group_done: what the frames are named after."
+        },
+        "time": {
+          "description": "UTC, ISO 8601.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "time",
+        "kind",
+        "name",
+        "role",
+        "target",
+        "frame_type",
+        "filter",
+        "exposure",
+        "count",
+        "outcome",
+        "dawn",
+        "error",
+        "free"
+      ],
+      "title": "Notice",
+      "type": "object"
+    },
+    "NoticeKind": {
+      "enum": [
+        "exposure_done",
+        "group_done",
+        "sequence_ended",
+        "plan_ended",
+        "guiding_lost",
+        "device_lost",
+        "storage_low",
+        "storage_error",
+        "dawn"
+      ],
+      "type": "string"
+    },
+    "NoticeMessage": {
+      "properties": {
+        "notice": {
+          "$ref": "#/$defs/Notice"
+        },
+        "type": {
+          "const": "notice",
+          "default": "notice",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "notice"
+      ],
+      "title": "NoticeMessage",
+      "type": "object"
+    },
+    "NoticesHello": {
+      "description": "First client message: the boot and the last notice it holds, if any. Notices\nafter it are sent again; after another boot, those of the last few minutes.",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "boot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "const": "hello",
+          "default": "hello",
+          "type": "string"
+        }
+      },
+      "title": "NoticesHello",
+      "type": "object"
+    },
+    "NoticesStatusMessage": {
+      "description": "Sent first, and whenever the activity changes.",
+      "properties": {
+        "activity": {
+          "description": "What runs now that is worth watching; empty: nothing.",
+          "items": {
+            "$ref": "#/$defs/ActivityName"
+          },
+          "type": "array"
+        },
+        "boot": {
+          "type": "string"
+        },
+        "type": {
+          "const": "status",
+          "default": "status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "boot",
+        "activity"
+      ],
+      "title": "NoticesStatusMessage",
+      "type": "object"
     },
     "ObserverRequest": {
       "additionalProperties": false,

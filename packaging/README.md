@@ -28,6 +28,7 @@ What it installs:
 |---|---|
 | `/opt/nocs/python`, `/opt/nocs/venv` | nocsd and its own Python |
 | `/opt/nocs/web` | the web app |
+| `/opt/nocs/android/nocs.apk` | the Android app the box offers (`android/release.sh`; only where CI has the signing key) |
 | `/opt/nocs/libexec/nocs-phd2` | PHD2's entrypoint ([dev/phd2/entrypoint.sh](../dev/phd2/entrypoint.sh)) |
 | `nocsd.service`, `nocs-indiserver.service`, `nocs-phd2.service` | run as the system user `nocs`; nocsd starts the other two |
 | `nocs-system.service` | the privileged helper, as root, on `/run/nocs-system/socket` ([ADR 0027](../docs/adr/0027-nocs-system.md)) |
@@ -93,7 +94,7 @@ updating ([ADR 0025](../docs/adr/0025-packaging-and-updates.md)).
 | unattended-upgrades only downloads, needrestart only lists | `/etc/apt/apt.conf.d/52nocs-unattended-upgrades`, `/etc/needrestart/conf.d/nocs.conf` |
 | A USB GPS as chrony's reference clock ([ADR 0029](../docs/adr/0029-system-time-and-site.md)) | a drop-in for `gpsd.service`, `/etc/chrony/conf.d/nocs-gps.conf` |
 | The hardware watchdog ([ADR 0030](../docs/adr/0030-supervision.md)) | `/usr/lib/systemd/system.conf.d/nocs-appliance-watchdog.conf` |
-| `_http._tcp` over mDNS; SSH with keys only | `/etc/avahi/services/nocs.service`, `/etc/ssh/sshd_config.d/50-nocs.conf` |
+| `_http._tcp` and the Android app's `_nocs._tcp` over mDNS; SSH with keys only | `/etc/avahi/services/nocs.service`, `/etc/avahi/services/nocs-app.service`, `/etc/ssh/sshd_config.d/50-nocs.conf` |
 
 Network changes take effect at the next boot, so installing it never cuts off
 whoever is connected. `test.sh` installs it after `nocs` when given its path.

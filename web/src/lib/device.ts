@@ -12,8 +12,10 @@ const SYSTEMS: [RegExp, string][] = [
   [/Linux/, "Linux"],
 ];
 
-// Order matters: Edge and Samsung Internet also say Chrome, Chrome says Safari.
+// Order matters: the Android app (its WebView), Edge and Samsung Internet also say
+// Chrome, Chrome says Safari.
 const BROWSERS: [RegExp, string][] = [
+  [/NOCS-Android\//, "NOCS"],
   [/Edg\//, "Edge"],
   [/SamsungBrowser\//, "Samsung Internet"],
   [/Firefox\/|FxiOS\//, "Firefox"],

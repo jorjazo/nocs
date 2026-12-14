@@ -233,6 +233,16 @@ export const es: Messages = {
     others: (n) => (n === 0 ? "Solo este dispositivo" : n === 1 ? "1 dispositivo más" : `${n} dispositivos más`),
     watching: "Otros pueden mirar",
   },
+  android: {
+    title: "App para Android",
+    summary: "Para teléfonos Android",
+    body: "NOCS como app: encuentra sola las cajas de la red, deja la pantalla encendida y te avisa con el teléfono bloqueado cuando se pierde el guiado, se desconecta un equipo, se llena el disco, termina una exposición, un grupo, una secuencia o el plan, y al amanecer.",
+    download: "Descargar la app (APK)",
+    downloadHint: "Abre el archivo en el teléfono para instalarla; Android pide antes permitir instalar desde el navegador.",
+    inApp: "Avisos y cajas",
+    inAppBody: "Qué avisos muestra la app con el teléfono bloqueado, y las cajas que conoce.",
+    settings: "Ajustes de la app",
+  },
   prefs: {
     title: "Esta pantalla",
     awake: "Dejar la pantalla encendida",

@@ -23,7 +23,13 @@ on:
         default: false
 
 jobs:
+  android:
+    if: ${{ !inputs.republish }}
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
   pi5:
+    needs: android
     if: ${{ !inputs.republish }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
@@ -50,8 +56,14 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      - name: The Android app
+        uses: actions/download-artifact@v4
+        continue-on-error: true  # none without the signing key
+        with:
+          name: nocs-android
+          path: android-apk
       - name: Build the nocs package
-        run: packaging/deb/build.sh
+        run: ANDROID_APK=$(ls android-apk/*.apk 2>/dev/null | head -1 || true) packaging/deb/build.sh
       - name: Tools
         run: |
           sudo apt-get update

@@ -172,8 +172,8 @@ Rig (2026-11-14):
   **Optics and devices** (Optical trains; Devices, with the INDI and PHD2 services and
   their restarts; without a profile, only the services), **Site** (Saved sites),
   **The box** (Status; Storage, with USB drives and file
-  sharing; Network; Tailscale; Updates) and **Settings** (Access; This screen, the language; the
-  INDI properties as a row that leads to their screen). The theme is not repeated
+  sharing; Network; Tailscale; Updates) and **Settings** (Access; This screen, the language;
+  Android app; the INDI properties as a row that leads to their screen). The theme is not repeated
   there: its button is in every screen's header.
 - Each section opens and closes on its own from its header (a button with a chevron
   and `aria-expanded`); this browser keeps which are open (`prefs`), like the theme.
@@ -803,6 +803,31 @@ Live stacking (ADR 0040, after v1.0):
   its own copy while it is open (a second tap must not undo the first before the
   server answers), and shows its own errors.
 - Observers see the stack in Visitors (an outreach night), not this card.
+
+Android app (`android/`, docs/design.md §4.3.1):
+
+- Rig → Settings → **Android app**: in a browser, where the box has the app, what it
+  adds (finding boxes, the screen kept on, notices with the phone locked) and
+  "Download the app (APK)" with how to install it; in the app, "App settings", which
+  opens its native settings. Without the app on the box, the section is left out.
+- The app opens straight on the last box, full screen: the web client as in a
+  browser, with "Keep the screen on" in This screen (the app keeps it on itself,
+  without HTTPS). Back leaves the box's pages for the list of boxes.
+- The list of boxes, in the web's Dusk colors and square corners: "On this network"
+  (what mDNS finds, with "Looking for boxes…", and after a few seconds without one,
+  a hint to join the box's Wi-Fi), "Boxes you opened" (a long press forgets one), and
+  "Add by address", which checks that NOCS answers there before opening it. A box
+  that does not answer shows its name, Retry and Other boxes.
+- On the first box it asks for notifications, then, once, explains why it should run
+  in the background before Android's own question.
+- While watching, an ongoing silent notification says "Watching <box>" and what runs
+  ("Running: a sequence, guiding", "Nothing running", "Reaching the box…", or that
+  this phone is not paired), with "Stop watching". Problems (guiding lost, a device
+  lost, the disk, a failure, the box out of reach) ring as alerts; the night's events
+  (an exposure, a group, a run done, dawn) as ordinary notifications. One
+  notification per kind: the latest replaces the one before. A tap opens the box.
+- Its settings: a switch per kind of notice, "Watch with the phone asleep" (until
+  allowed), "Forget the boxes" and the version.
 
 ## 8. Open UX questions
 

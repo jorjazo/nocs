@@ -256,6 +256,16 @@ export const en = {
     others: (n: number) => (n === 0 ? "Only this device" : n === 1 ? "1 other device" : `${n} other devices`),
     watching: "Others may watch",
   },
+  android: {
+    title: "Android app",
+    summary: "For Android phones",
+    body: "NOCS as an app: it finds the boxes on the network by itself, keeps the screen on, and tells you with the phone locked when guiding is lost, a device goes away, the disk fills up, an exposure, a group, a sequence or the plan ends, and at dawn.",
+    download: "Download the app (APK)",
+    downloadHint: "Open the file on the phone to install it; Android asks to allow installing from the browser first.",
+    inApp: "Notices and boxes",
+    inAppBody: "Which notices the app shows with the phone locked, and the boxes it knows.",
+    settings: "App settings",
+  },
   prefs: {
     title: "This screen",
     awake: "Keep the screen on",

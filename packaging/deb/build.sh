@@ -6,6 +6,7 @@
 # Environment (defaults in brackets):
 #   OUT [packaging/out]  VERSION [from server/pyproject.toml and git]
 #   WEB_DIST [build web/ with pnpm]  PLATFORM [this machine's, e.g. linux/arm64]
+#   ANDROID_APK [none]: the Android app the box offers its owner (android/release.sh)
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -40,11 +41,17 @@ fi
 web=$(realpath "$WEB_DIST")
 [[ -f $web/index.html ]] || { echo "error: no web app in $web" >&2; exit 1; }
 
+apk=()
+if [[ -n ${ANDROID_APK:-} ]]; then
+    [[ -f $ANDROID_APK ]] || { echo "error: no Android app at $ANDROID_APK" >&2; exit 1; }
+    apk=(-v "$(realpath "$ANDROID_APK"):/android/nocs.apk:ro" -e ANDROID_APK=/android/nocs.apk)
+fi
+
 platform=()
 [[ -n ${PLATFORM:-} ]] && platform=(--platform "$PLATFORM")
 docker build "${platform[@]}" -t nocs-deb-builder -f "$repo/packaging/deb/Containerfile" "$repo/packaging/deb"
 docker run --rm "${platform[@]}" \
-    -v "$repo:/src:ro" -v "$web:/web:ro" -v "$(realpath "$out"):/out" \
+    -v "$repo:/src:ro" -v "$web:/web:ro" -v "$(realpath "$out"):/out" "${apk[@]}" \
     -v nocs-deb-uv-cache:/root/.cache/uv \
     -e VERSION="$VERSION" -e WEB_DIST=/web -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     nocs-deb-builder /src/packaging/deb/build-in-container.sh

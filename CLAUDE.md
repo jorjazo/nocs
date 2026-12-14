@@ -86,12 +86,15 @@ server/   Python package `nocs` (nocsd): indi/ (protocol + async client, driver
           stars for the framing chart),
           plan/ (the plan's targets and lines, run as a sequence whose
           schedule asks it for the first target up),
+          notices/ (what the Android app tells with the phone locked),
           system/ (nocs-system, the root helper: stdlib + anyio only),
           state/ (versioned store), services/ (indi_bridge), api/ (FastAPI
           REST + WebSocket, schemas, schema export)
 web/      Svelte 5 + TypeScript PWA: styles/ (tokens), lib/ (api, live state,
           auth, router, i18n/ with en.ts as the source, prefs), components/,
           screens/ (rig/ holds Rig's sections; dev/ is the old INDI property browser at #/dev)
+android/  the Android app (Kotlin): a WebView on the box's web client, mDNS discovery,
+          notices with the phone locked (server's notices/: /api/notices); README.md
 dev/      compose.yaml (INDI simulators + GSC catalog + driver FIFO in dev/.run,
           headless PHD2), astap/ (solver install), profiles/ (simulator rig),
           catalog/ (builds the bundled target catalog),
@@ -116,6 +119,7 @@ NOCS_TEST_INDI=localhost:7624 NOCS_TEST_INDI_FIFO=../dev/.run/fifo \
 # (NOCS_TEST_ASTAP_DB=<dir>): D05 fails dense Milky Way fields
 cd web && pnpm install && pnpm check && pnpm test && pnpm build
 pnpm gen:types        # after changing server/src/nocs/api/schemas.py (CI checks)
+cd android && ./gradlew lint testDebugUnitTest assembleDebug   # JDK 21, Android SDK 36
 NOCS_WEB_DIR=web/dist NOCS_INDI_FIFO=dev/.run/fifo NOCS_INDI_DRIVERS_DIR=dev/.run/drivers \
   NOCS_INDI_UPLOAD_DIR=/run/indi/uploads NOCS_INDI_UPLOAD_DIR_LOCAL=dev/.run/uploads \
   NOCS_PHD2_SETTINGS=dev/.run/phd2.phd NOCS_PHD2_INDI_HOST=indi \

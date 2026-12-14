@@ -1699,6 +1699,10 @@ class Health(WireModel):
     status: Literal["ok"] = "ok"
     version: str
     indi_connected: bool
+    name: str = Field(description="The box's hostname, its mDNS name without .local.")
+    android_app: bool = Field(
+        description="The box serves the Android app (``GET /api/android.apk``)."
+    )
 
 
 class StateSnapshot(WireModel):
@@ -2884,6 +2888,71 @@ class PingMessage(WireModel):
 
 
 type ServerMessage = SnapshotMessage | PatchMessage | PingMessage
+
+
+# -- Notices WebSocket (/api/notices, the Android app) ------------------------------
+
+type NoticeKind = Literal[
+    "exposure_done",
+    "group_done",
+    "sequence_ended",
+    "plan_ended",
+    "guiding_lost",
+    "device_lost",
+    "storage_low",
+    "storage_error",
+    "dawn",
+]
+type ActivityName = Literal["sequence", "plan", "guiding", "exposure"]
+
+
+class Notice(WireModel):
+    """Something worth telling the owner whose phone is locked (``nocs.notices``)."""
+
+    id: int = Field(description="From 1, increasing for the life of nocsd (its ``boot``).")
+    time: str = Field(description="UTC, ISO 8601.")
+    kind: NoticeKind
+    name: str | None = Field(
+        description="The run's name (group_done, *_ended), the device's (device_lost), the"
+        " destination's label (storage_low)."
+    )
+    role: str | None = Field(description="device_lost: the profile's role; None: indiserver.")
+    target: str | None = Field(description="group_done: what the frames are named after.")
+    frame_type: str | None = Field(description="group_done: light, dark, flat or bias.")
+    filter: str | None
+    exposure: float | None = Field(description="Seconds; None: a bias, or unknown.")
+    count: int | None = Field(description="Frames: the group's, or the series' taken.")
+    outcome: Literal["completed", "failed"] | None = Field(description="*_ended.")
+    dawn: bool = Field(description="*_ended: the night's end ended its lights.")
+    error: str | None = Field(description="What failed: an exposure, a run, a device, storage.")
+    free: int | None = Field(description="storage_low: bytes free.")
+
+
+class NoticesHello(BaseModel):
+    """First client message: the boot and the last notice it holds, if any. Notices
+    after it are sent again; after another boot, those of the last few minutes."""
+
+    type: Literal["hello"] = "hello"
+    boot: str | None = None
+    after: int | None = None
+
+
+class NoticesStatusMessage(WireModel):
+    """Sent first, and whenever the activity changes."""
+
+    type: Literal["status"] = "status"
+    boot: str
+    activity: list[ActivityName] = Field(
+        description="What runs now that is worth watching; empty: nothing."
+    )
+
+
+class NoticeMessage(WireModel):
+    type: Literal["notice"] = "notice"
+    notice: Notice
+
+
+type NoticesServerMessage = NoticesStatusMessage | NoticeMessage | PingMessage
 
 
 # -- Slew pad WebSocket (/api/mount/pad, ADR 0015) -------------------------------
