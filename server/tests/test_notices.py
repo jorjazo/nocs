@@ -333,7 +333,13 @@ def test_the_notices_websocket_sends_the_activity_then_notices(
         notice = next(m for m in messages if m["type"] == "notice")["notice"]
         assert (notice["id"], notice["kind"], notice["count"]) == (1, "exposure_done", 1)
 
-    # Connecting again: what came after the last notice the app holds.
+    # Connecting again: what came after the last notice the app holds; holding none
+    # of this boot, nothing (not every notice kept, as new).
+    with client.websocket_connect("/api/notices") as ws:
+        ws.send_text(json.dumps({"type": "hello", "boot": boot, "after": None}))
+        assert ws.receive_json()["type"] == "status"
+        client.portal.call(lambda: store.set(("jobs",), {"j2": job("running")}))
+        assert ws.receive_json()["type"] == "status"
     with client.websocket_connect("/api/notices") as ws:
         ws.send_text(json.dumps({"type": "hello", "boot": boot, "after": 0}))
         assert ws.receive_json()["type"] == "status"

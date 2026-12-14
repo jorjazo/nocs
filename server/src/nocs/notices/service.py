@@ -40,7 +40,7 @@ import anyio
 from nocs.equipment import Role
 from nocs.plan import PLAN_ID
 from nocs.sequence import sky
-from nocs.state import Json, StateStore
+from nocs.state import Json, Patch, Path, StateStore
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,16 @@ DAWN_LATE = 600.0
 """Seconds after dawn past which it is not told (the box slept, or the clock jumped)."""
 TICK = 5.0
 """Seconds between looks at the time when the state does not change."""
+WATCHED: tuple[Path, ...] = (
+    ("jobs",),
+    ("sequence",),
+    ("guiding", "app_state"),
+    ("equipment",),
+    ("indi", "server"),
+    ("storage",),
+)
+"""The state the notices follow: a change under (or above) one of these paths. The
+INDI mirror's updates, many a second, are not among them."""
 DEVICE_STATUS_LOST = frozenset({"error", "disconnected", "unresponsive"})
 GUIDING_STATES = frozenset({"Guiding", "LostLock", "Calibrating"})
 
@@ -191,10 +201,17 @@ class NoticeService:
         """Follow the state, and the time, until cancelled."""
         subscription = self._store.subscribe()
         try:
+            self._check_logged()
             while True:
-                self._check_logged()
+                patch = None
                 with anyio.move_on_after(TICK):
-                    await subscription.get()
+                    patch = await subscription.get()
+                if (
+                    patch is None
+                    or not isinstance(patch, Patch)
+                    or any(_watched(op.path) for op in patch.ops)
+                ):
+                    self._check_logged()
         finally:
             subscription.close()
 
@@ -421,6 +438,10 @@ def _next_dawn(place: sky.Place, now: datetime) -> datetime:
     if dawn <= now:
         dawn = sky.dawn(place, now + timedelta(hours=13), "astronomical")
     return dawn
+
+
+def _watched(path: Path) -> bool:
+    return any(w[: len(path)] == path or path[: len(w)] == w for w in WATCHED)
 
 
 def _ended_at_dawn(event: Json) -> bool:

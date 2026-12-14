@@ -29,6 +29,17 @@ object Address {
         return if (port == 80) "http://$name" else "http://$name:$port"
     }
 
+    /** `scheme://host[:port]` of any address on a box (a page, a redirect's target). */
+    fun origin(url: String): String? = try {
+        val uri = URI(url)
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        if ((scheme != "http" && scheme != "https") || host == null) null
+        else "$scheme://$host" + if (uri.port != -1) ":${uri.port}" else ""
+    } catch (_: URISyntaxException) {
+        null
+    }
+
     fun host(url: String): String? = try {
         URI(url).host?.removePrefix("[")?.removeSuffix("]")
     } catch (_: URISyntaxException) {

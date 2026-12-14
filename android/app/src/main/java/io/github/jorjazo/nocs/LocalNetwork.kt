@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import okhttp3.OkHttpClient
 
 /**
  * Sends the app's connections to a box on the local network over Wi-Fi.
@@ -31,14 +32,38 @@ object LocalNetwork {
                 }
 
                 override fun onLost(network: Network) {
-                    synchronized(this@LocalNetwork) { wifi.remove(network) }
+                    synchronized(this@LocalNetwork) {
+                        wifi.remove(network)
+                        clients.remove(network)
+                    }
                     bind()
                 }
             },
         )
     }
 
-    /** The box the app talks to now (its address), or null for none. */
+    /**
+     * A client for `url` that goes over Wi-Fi when it is a local box, whatever the
+     * process is bound to: the watch, the boxes' checks and the downloads use it
+     * (Android's download manager would go over mobile data, outside the process).
+     */
+    fun client(url: String): OkHttpClient {
+        val local = Address.host(url)?.let { Address.isLocal(it) } == true
+        val network = synchronized(this) { if (local) wifi.lastOrNull() else null } ?: return Http.client
+        synchronized(this) {
+            clients[network]?.let { return it }
+            val client = Http.client.newBuilder()
+                .socketFactory(network.socketFactory)
+                .dns { host -> network.getAllByName(host).toList() }
+                .build()
+            clients[network] = client
+            return client
+        }
+    }
+
+    private val clients = mutableMapOf<Network, OkHttpClient>()
+
+    /** The box the WebView shows now (its address), or null for none. */
     fun use(url: String?) {
         synchronized(this) { host = url?.let { Address.host(it) } }
         bind()

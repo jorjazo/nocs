@@ -45,7 +45,8 @@ def notices_router(
     @router.websocket("/api/notices")
     async def stream(websocket: WebSocket) -> None:  # pyright: ignore[reportUnusedFunction]
         who = identity(websocket)
-        with sockets.track(who) as revoked:
+        # Not a page: the box's Host card counts the app's page, not its watch.
+        with sockets.track(who, page=False) as revoked:
             await websocket.accept()
             hello = NoticesHello()
             try:
@@ -78,7 +79,8 @@ async def _stream(
     async def sender() -> None:
         await send(status(service.activity))
         if hello.boot == service.boot:
-            missed = service.recent(hello.after)
+            # No notice of this boot yet: nothing missed (not all of them again).
+            missed = service.recent(hello.after) if hello.after is not None else []
         elif hello.boot is not None:
             since = now() - AGAIN_AFTER_BOOT
             missed = [n for n in service.recent() if n.time >= since]

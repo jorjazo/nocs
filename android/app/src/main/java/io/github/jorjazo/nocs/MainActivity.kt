@@ -66,7 +66,6 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         if (!::discovery.isInitialized) return
-        LocalNetwork.use(null)
         found = emptyList()
         render()
         discovery.start()
@@ -148,17 +147,16 @@ class MainActivity : AppCompatActivity() {
             }
             layout.error = null
             layout.helperText = getString(R.string.box_add_checking)
-            LocalNetwork.use(url)
             checks.execute {
-                val health = Health.fetch(url)
+                val box = Health.box(url)
                 runOnUiThread {
                     if (isFinishing || !dialog.isShowing) return@runOnUiThread
                     layout.helperText = null
-                    if (health == null) {
+                    if (box == null) {
                         layout.error = getString(R.string.box_add_failed, url)
                     } else {
                         dialog.dismiss()
-                        open(Box(url, health.name))
+                        open(box)
                     }
                 }
             }

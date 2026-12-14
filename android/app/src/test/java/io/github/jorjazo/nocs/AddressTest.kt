@@ -35,6 +35,13 @@ class AddressTest {
     }
 
     @Test
+    fun anAddressesOrigin() {
+        assertEquals("https://nocs.tail1234.ts.net", Address.origin("https://nocs.tail1234.ts.net/#/rig"))
+        assertEquals("http://10.42.0.1:8000", Address.origin("http://10.42.0.1:8000/api/x?y=1"))
+        assertNull(Address.origin("mailto:someone"))
+    }
+
+    @Test
     fun theNoticesWebSocket() {
         assertEquals("ws://nocs.local/api/notices", Address.websocket("http://nocs.local", "/api/notices"))
         assertEquals("wss://box.ts.net/api/notices", Address.websocket("https://box.ts.net", "/api/notices"))

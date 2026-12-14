@@ -226,6 +226,18 @@ class BoxActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
             if (Address.sameOrigin(url, box.url)) return false
+            // A box on a tailnet with HTTPS on sends http:// there: it is the same box,
+            // whose pairing belongs to its https:// address from now on.
+            val origin = Address.origin(url)
+            if (origin != null && origin.startsWith("https://") && box.url.startsWith("http://") &&
+                Address.host(origin) == Address.host(box.url)
+            ) {
+                box = box.copy(url = origin)
+                BoxStore(this@BoxActivity).remember(box)
+                LocalNetwork.use(box.url)
+                WatchService.watch(this@BoxActivity, box)
+                return false
+            }
             // Anything else (Tailscale's address, a site's map, the docs) opens outside.
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, request.url))

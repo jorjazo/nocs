@@ -77,10 +77,10 @@ class Discovery(context: Context, private val onChange: (List<Box>) -> Unit) {
     private fun check(name: String, address: InetAddress, port: Int) {
         val byName = "${name.lowercase()}.local"
         val url = if (resolves(byName)) Address.of(byName, port) else Address.of(address.hostAddress ?: return, port)
-        val health = Health.fetch(url) ?: return
+        val box = Health.box(url) ?: return
         main.post {
             if (listener == null) return@post
-            found[name] = Box(url, health.name)
+            found[name] = box
             changed()
         }
     }

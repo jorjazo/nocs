@@ -168,7 +168,7 @@ class WatchService : Service() {
             .apply { cookie?.let { header("Cookie", it) } }
             .build()
         heardAt = SystemClock.elapsedRealtime()
-        socket = Http.client.newWebSocket(
+        socket = LocalNetwork.client(box.url).newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
