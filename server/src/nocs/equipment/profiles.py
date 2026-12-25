@@ -224,6 +224,10 @@ class ProfileStore:
                 log.warning("ignoring unreadable profile %s: %s", path, e)
         return profiles
 
+    def __contains__(self, profile_id: str) -> bool:
+        """Whether the profile is on disk, readable or not."""
+        return self._path(profile_id).exists()
+
     def get(self, profile_id: str) -> Profile | None:
         path = self._path(profile_id)
         try:
@@ -244,7 +248,7 @@ class ProfileStore:
 
     @property
     def active(self) -> str | None:
-        """The profile last connected, kept across restarts."""
+        """The selected profile, kept across restarts."""
         try:
             value = self._active_file.read_text().strip()
         except FileNotFoundError:

@@ -140,6 +140,8 @@ installing will do:
 - a new kernel needs a restart of the box. When Ubuntu asks for one, a banner says
   so, with **Restart**.
 
+An install may also remove a package that a new one replaces.
+
 If the new version of NOCS misbehaves, **Go back** installs the previous one.
 
 ## File sharing

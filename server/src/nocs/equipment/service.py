@@ -202,6 +202,8 @@ class EquipmentService:
         self._detecting = asyncio.Lock()
         """One port search at a time: two would open each other's ports."""
         self._saving = asyncio.Lock()
+        self._unpark = False
+        """The owner is connecting: the mount is to be unparked if this makes it ready."""
         self._searching: set[str] = set()
         """Devices whose port is being looked for: their refused connections are expected."""
 
@@ -247,9 +249,16 @@ class EquipmentService:
         return self._profiles.get(profile_id)
 
     def save_profile(self, profile_id: str, profile: Profile) -> None:
-        """Create or replace a profile. Changes to the connected one apply on next connect."""
+        """Create or replace a profile. Changes to the connected one apply on next connect.
+
+        A new profile becomes the selected one, unless another is in use.
+        """
+        new = profile_id not in self._profiles
         self._profiles.put(profile_id, profile)
-        self._publish_profiles()
+        with self._store.transaction():
+            self._publish_profiles()
+            if new and self._connection is Connection.DISCONNECTED:
+                self._select(profile_id, profile)
 
     def delete_profile(self, profile_id: str) -> bool:
         if profile_id == self._profile_id:
@@ -262,11 +271,13 @@ class EquipmentService:
 
     # -- connection -------------------------------------------------------
 
-    def connect(self, profile_id: str) -> None:
+    def connect(self, profile_id: str, *, unpark: bool = False) -> None:
         """Start connecting a profile; progress is published in the state.
 
         Connecting the profile that is already connected retries the roles that are
-        not ready.
+        not ready. With ``unpark`` (the owner connects), a mount that was not ready is
+        left unparked. One that was, or that is ready only later (its driver or
+        indiserver restarted), stays as it was.
         """
         profile = self._profiles.get(profile_id)
         if profile is None:
@@ -277,13 +288,21 @@ class EquipmentService:
             raise EquipmentBusyError(f"{profile_id} is disconnecting")
         if self._task is not None and not self._task.done():
             return  # already connecting
+        # Retrying another device must not unpark a mount parked since it connected.
+        self._unpark = unpark and self.ready_device(Role.MOUNT) is None
         self._select(profile_id, profile)
         self._spawn(self._connect())
+
+    def take_unpark(self) -> bool:
+        """Whether the mount, just ready, is to be unparked: at most once per ``connect``."""
+        unpark, self._unpark = self._unpark, False
+        return unpark
 
     def disconnect(self) -> None:
         """Disconnect every device of the profile and stop the drivers NOCS started."""
         if self._connection in (Connection.DISCONNECTED, Connection.DISCONNECTING):
             return
+        self._unpark = False
         self._spawn(self._disconnect(self._task))
 
     async def restart_driver(self, role: Role) -> None:
@@ -464,6 +483,7 @@ class EquipmentService:
             log.exception("connecting %s failed", self._profile_id)
             self._publish_connection(Connection.CONNECTING, f"connecting failed: {e}")
             return
+        self._unpark = False  # taken by now, unless the mount failed
         self._publish_connection(Connection.CONNECTED)
 
     async def _disconnect(self, previous: asyncio.Task[None] | None) -> None:
@@ -917,8 +937,8 @@ class EquipmentService:
     def _select(self, profile_id: str | None, profile: Profile | None) -> None:
         if profile_id == self._profile_id and profile == self._profile:
             return
+        self._profiles.active = profile_id  # first: it can fail (a full disk)
         self._profile_id, self._profile = profile_id, profile
-        self._profiles.active = profile_id
         self._resolved.clear()
         with self._store.transaction():
             self._store.set((*ROOT, "active"), profile_id)

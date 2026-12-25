@@ -798,7 +798,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     @app.post("/api/equipment/connect", status_code=status.HTTP_202_ACCEPTED)
     async def connect(request: ConnectRequest) -> None:  # pyright: ignore[reportUnusedFunction]
         try:
-            equipment().connect(request.profile)
+            equipment().connect(request.profile, unpark=True)
         except (KeyError, ProfileError) as e:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no profile {request.profile}") from e
         except EquipmentBusyError as e:

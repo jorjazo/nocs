@@ -33,8 +33,10 @@ and may break: write `Suites: testing` instead to follow it. Until v0.1 is
 released, only `testing` has packages. Do not install `nocs-appliance` on a PC:
 it turns the computer into the Pi's appliance (its network, firewall and port 80).
 
-Updates come with the computer's own `sudo apt upgrade`. The package keeps the
-repository's key up to date in `/usr/share/keyrings/` when it changes.
+Updates come with the computer's own `sudo apt full-upgrade`. Not `apt upgrade`: it
+never removes a package, so it can leave INDI's library older than its drivers, which
+then crash. The package keeps the repository's key up to date in
+`/usr/share/keyrings/` when it changes.
 
 ## Plate solving
 

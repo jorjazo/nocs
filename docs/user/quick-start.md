@@ -94,7 +94,7 @@ On **Rig**:
    field, e.g. `AM5`, and tap it in the list under the field. Leave the serial port
    of the mount and the power box as it is: NOCS finds it when it connects and keeps
    it (**Detect** finds it right away). Then the optics (focal length, aperture,
-   reducer).
+   reducer). Once saved it is the selected profile, unless another one is connected.
 2. **Site**, unless you set it up in the first run: add the place where the rig
    stands (latitude, longitude, elevation) and make it the active one. It belongs
    to the box, not to the profile, and the mount gets it when it connects.
@@ -108,15 +108,15 @@ On **Rig**:
    that), or coordinates in decimal degrees or degrees, minutes and seconds
    (`33°26'14"S 70°39'02"W`). The latitude and longitude fields take either form.
 3. **Connect**. Every device should end up ready; a device that fails says why, and
-   the others carry on.
+   the others carry on. A parked mount is unparked, and some mounts start tracking then.
 
 The phone gives its time to the box and the mount every time it connects, so the
 clock is right in the field even without network or RTC battery.
 
 ## 5. The night
 
-**Tonight** gets the rig ready with its checklist: connect (the profile you used
-last, right there), focus, polar alignment. The next step, with the big button, is
+**Tonight** gets the rig ready with its checklist: connect (the selected
+profile, right there), focus, polar alignment. The next step, with the big button, is
 the first one not done that can run; a step that cannot run yet says what is missing
 (the site, the plate solver, a device that is not ready, a parked mount) and links to
 where to fix it, and the checklist moves on to the next step that can. Once all is

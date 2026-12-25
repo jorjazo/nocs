@@ -16,6 +16,11 @@ after power-on until it gets them, and the site its driver shows is only the
 driver's saved configuration (ADR 0015). Go to waits for both. The site is the box's
 active one (ADR 0038), sent again whenever it changes.
 
+After trying to send both, NOCS unparks a mount found parked if the owner has just
+connected it. One that is ready again in any other way (indiserver or its driver
+restarted) stays parked: the end of a night parks it, and some mounts track as soon as
+they are unparked.
+
 A go to within ``SUN_AVOIDANCE`` of the Sun while it is up waits for the owner to
 acknowledge the Sun's warning, which lasts until the site's local date changes
 (ADR 0049). The Sun and Moon finder tracks at the body's rate (``track_body``); the
@@ -62,6 +67,9 @@ SITE_TOLERANCE = 0.1
 """Degrees the mount's site may differ from the active site before NOCS says so."""
 PROPERTY_WAIT = 10.0
 """Seconds to wait for a property drivers define just after the mount is ready."""
+PARKED_WAIT = 2.0
+"""Seconds a mount just connected may take to say it is parked: drivers define
+``TELESCOPE_PARK`` first and load whether it was parked after."""
 SETTLE_TIMEOUT = 300.0
 """Seconds a slew may still go on after the go to that started it."""
 SYNC_WATCH = 2.5
@@ -187,6 +195,8 @@ class MountService:
         """The mount got the site since it last became ready."""
         self._time_sent = False
         """The mount got NOCS's time since it last became ready (after the site)."""
+        self._to_unpark = False
+        """The owner just connected the mount, and has not parked it since."""
         self._tasks: set[asyncio.Task[object]] = set()
         self._changes: set[anyio.Event] = set()
         """Set when a property the state shows changes (``settle``)."""
@@ -431,6 +441,7 @@ class MountService:
         mount = self.mount()
         if not mount.can_park:
             raise DeviceError(f"{mount.name} cannot park")
+        self._to_unpark = False
         context.progress(None, "parking")
         await self._slew(mount, mount.park())
 
@@ -702,6 +713,7 @@ class MountService:
             self._store.set(ROOT, None)
             return
         self._publish()
+        self._to_unpark = self._equipment.take_unpark()
         self._background(self._on_ready())
 
     async def _on_ready(self) -> None:
@@ -718,6 +730,24 @@ class MountService:
                 except (DeviceError, ConnectionError) as e2:
                     log.critical("%s may still be moving: %s", mount.name, e2)
         await self._send_site_and_time()
+        if self._to_unpark:
+            await self._unpark_connected(mount)
+
+    async def _unpark_connected(self, mount: Mount) -> None:
+        """Unpark a mount the owner just connected, if it is parked; a failure is only logged."""
+        try:
+            if not await self._defined(mount, "TELESCOPE_PARK"):
+                return
+            try:
+                await mount.client.wait_for(lambda _: mount.parked, PARKED_WAIT)
+            except TimeoutError:
+                return
+            if not self._to_unpark:
+                return  # the owner parked it meanwhile
+            await self.unpark()
+            log.info("%s was parked: unparked on connecting", mount.name)
+        except (DeviceError, ConnectionError, MountNotReadyError, ResourceBusyError) as e:
+            log.warning("could not unpark %s on connecting: %s", mount.name, e)
 
     def _on_site(self) -> None:
         """The active site changed: the mount gets it. While someone moves it at a pad (a

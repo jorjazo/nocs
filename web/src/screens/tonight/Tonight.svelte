@@ -170,7 +170,7 @@
   });
 
   const status = $derived(statuses(steps.map((s) => ({ done: s.done, blocked: s.blockers.length > 0 }))));
-  // The connect step connects the profile last used right here, besides leading to Rig.
+  // The connect step connects the selected profile right here, besides leading to Rig.
   const canConnect = $derived(auth.owner && profile !== null && connection === "disconnected" && !connecting);
 
   async function connect(): Promise<void> {

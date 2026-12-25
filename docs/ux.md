@@ -328,6 +328,8 @@ Focuser, filter wheel and profile editor (stage 2.8):
   name can be typed. "Move here" brings a slot into place to check by eye
   which filter it holds. The common names come first so that every wheel names
   a filter the same way.
+- A new profile is the selected one as soon as it is saved, ready for Connect in
+  Rig and Tonight, unless another profile is connected: that one stays selected.
 - The profile editor (Rig → Edit profile / New profile, `#/rig/profile/<id>`)
   edits one role per row: driver from the rig's INDI catalog (the role's own
   catalog groups first), device name with the devices that driver runs now as
@@ -417,6 +419,11 @@ Mount (stage 2.9):
   up to four as a segmented control, more with slower / faster buttons. The
   speed is sent at every start of a motion, since a driver may show one it
   never gave the mount.
+- Connect leaves the mount unparked, after sending it the site and the time (even if
+  one of them is still missing: go to waits for both). A mount that was already
+  connected (Try again for another device) or that comes back in any other way
+  (indiserver or a driver restarted, a sequence resumed) stays as it was: one parked
+  at the end of the night does not start to track.
 - Park and home take a second tap; go to and zenith do not. A go to below the
   horizon is refused with a "Go anyway" that takes a second tap.
 - Every time the state channel opens, the owner's device reports its clock.
