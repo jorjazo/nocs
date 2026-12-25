@@ -200,6 +200,9 @@ minutes: mark a new integration test `slow` when CI's durations show it past tha
   `CONNECTION` before using a device.
 - Property state conventions vary: tracking reports `Busy` = on, `Idle` = off;
   a disconnected `CONNECTION` is `Idle`, not `Ok`.
+- The PPA's third-party drivers do not ask for the `libindi1` they were built against:
+  newer drivers over an older library crash as they define their devices (`read EOF`,
+  then "Terminated after #10 restarts" in indiserver's log). Upgrade both together.
 - indiserver does not create its `-f` FIFO, and keeps restarting (`-r`) a driver
   that cannot be executed instead of reporting it.
 - Expat ≥ 2.6 defers small trailing chunks: the stream parser must `flush()`.

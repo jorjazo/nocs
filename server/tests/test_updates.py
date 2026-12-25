@@ -88,7 +88,7 @@ async def test_install_runs_apart_and_is_followed(tools: Tools, paths: UpdatePat
     run = next(call for call in tools.calls() if call.startswith("systemd-run"))
     assert "--unit=nocs-update" in run
     assert "--setenv=NEEDRESTART_MODE=l" in run
-    assert run.endswith("apt-get -y -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs")
+    assert run.endswith("apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade")
     tools.answer("systemctl", "show", "active\n")
     assert (await updates.status({}))["state"] == "installing"
     tools.answer("systemctl", "show", "inactive\n")

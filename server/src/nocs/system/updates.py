@@ -177,9 +177,10 @@ class Updates:
             log.info("update install skipped: an update is being installed")
             return
         previous = await _nocs_version()
-        await self._start(
-            "apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "upgrade", "--with-new-pkgs"
-        )
+        # Not "upgrade", which never removes a package: INDI 2.2.6 replaced libxisf0 with
+        # libxisf, so it kept libindi1 back but upgraded the drivers built against the new
+        # one, and the cameras' driver crashed.
+        await self._start("apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "dist-upgrade")
         # Only once it started: a unit that never ran must not read as a success.
         self._saved |= {
             "task": "install",
