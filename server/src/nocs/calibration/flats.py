@@ -190,6 +190,20 @@ class Levels(Protocol):
     def set_level(self, frame_id: int, level: float | None) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class KeptFlat:
+    """A flat just kept, for whoever follows the wizard's progress (a sequence)."""
+
+    filter: str | None
+    done: int
+    """The filter's flats kept so far, this one included."""
+    count: int
+    exposure: float
+    level: float
+    frame: int | None
+    """Its catalog id."""
+
+
 @dataclass(slots=True)
 class _Progress:
     filter: str | None
@@ -270,8 +284,15 @@ class FlatsService:
 
         return self._jobs.start("flats", self.resources(plan), run)
 
-    async def run(self, context: JobContext, plan: FlatPlan) -> dict[str, Json]:
-        """Take the plan's flats inside ``context``'s job; what each filter got."""
+    async def run(
+        self,
+        context: JobContext,
+        plan: FlatPlan,
+        *,
+        kept: Callable[[KeptFlat], None] | None = None,
+    ) -> dict[str, Json]:
+        """Take the plan's flats inside ``context``'s job; what each filter got. ``kept``
+        hears of each flat as it is kept."""
         wanted = list(plan.filters)
         progress = [_Progress(f.filter, f.count) for f in wanted]
         self._message = None
@@ -291,7 +312,7 @@ class FlatsService:
             exposure = plan.start_exposure or (1.0 if plan.source == "panel" else 0.5)
             for filter, state in zip(wanted, progress, strict=True):
                 exposure = await self._filter(
-                    context, plan, filter, state, pedestal, exposure, progress, phase
+                    context, plan, filter, state, pedestal, exposure, progress, phase, kept
                 )
             failed = [p for p in progress if p.state == "failed"]
             outcome = "failed" if len(failed) == len(progress) else "succeeded"
@@ -379,6 +400,7 @@ class FlatsService:
         exposure: float,
         everything: list[_Progress],
         phase: twilight.Phase | None,
+        kept: Callable[[KeptFlat], None] | None,
     ) -> float:
         """Take one filter's flats; the exposure it ended with, the next filter's start."""
         progress.state = "running"
@@ -419,6 +441,16 @@ class FlatsService:
                 progress.done += 1
                 progress.samples.append(sample)
                 misses = 0
+                if kept is not None:
+                    flat = KeptFlat(
+                        wanted.filter,
+                        progress.done,
+                        progress.count,
+                        exposure,
+                        level,
+                        frame if isinstance(frame, int) else None,
+                    )
+                    kept(flat)
             else:
                 shot.path.unlink(missing_ok=True)
                 misses += 1

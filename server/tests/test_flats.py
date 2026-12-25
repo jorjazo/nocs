@@ -16,6 +16,7 @@ from nocs.calibration.flats import (
     FlatFilter,
     FlatPlan,
     FlatsService,
+    KeptFlat,
     Sample,
     next_exposure,
     trend_of,
@@ -144,6 +145,32 @@ async def test_panel_flats_find_each_filters_exposure(tmp_path: Path) -> None:
     assert camera.taken < 5 + 3 + 1 + 6  # a few tries, then every frame kept
     assert camera.settings == [CameraSettings(gain=100)]
     assert not leftovers(tmp_path)  # tries are deleted, kept frames moved by storage
+
+
+async def test_each_flat_kept_is_told_as_it_is_kept(tmp_path: Path) -> None:
+    """A sequence follows a flats step frame by frame, not only when it ends."""
+    camera = FakeCamera(tmp_path, lambda f, _: 600.0 if f == "Ha" else 40000.0)
+    store = StateStore()
+    jobs = JobManager(store)
+    service = FlatsService(
+        store, jobs, camera, lambda: camera, lambda: None, Levels(), clock=lambda: camera.now
+    )
+    plan = FlatPlan(filters=[FlatFilter(filter="L", count=2), FlatFilter(filter="Ha", count=3)])
+    told: list[KeptFlat] = []
+
+    async def flats(context: JobContext) -> Json:
+        return await service.run(context, plan, kept=told.append)
+
+    job = jobs.start("sequence", service.resources(plan), flats)
+    await jobs.wait(job)
+    assert [(k.filter, k.done, k.count, k.frame) for k in told] == [
+        ("L", 1, 2, 1),
+        ("L", 2, 2, 2),
+        ("Ha", 1, 3, 3),
+        ("Ha", 2, 3, 4),
+        ("Ha", 3, 3, 5),
+    ]
+    assert [(k.exposure, k.level) for k in told] == [(e, level) for _, e, level in camera.kept]
 
 
 async def test_a_panel_too_bright_says_so(tmp_path: Path) -> None:

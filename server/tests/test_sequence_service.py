@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from owner import pair_owner
 
 from nocs.api.app import create_app
-from nocs.calibration.flats import FlatPlan
+from nocs.calibration.flats import FlatPlan, KeptFlat
 from nocs.calibration.master import MasterKind
 from nocs.clock import Clock
 from nocs.config import Settings
@@ -266,10 +266,20 @@ class Extras:
         """The live stack's calls (in ``calls`` too when ``loud``)."""
         self.loud = False
 
-    async def run(self, context: JobContext, plan: FlatPlan) -> dict[str, Json]:
+    async def run(
+        self,
+        context: JobContext,
+        plan: FlatPlan,
+        *,
+        kept: Callable[[KeptFlat], None] | None = None,
+    ) -> dict[str, Json]:
         [wanted] = plan.filters
         self.calls.append(f"flats {wanted.filter} x{wanted.count}")
-        return {"filters": [{"exposure": 0.8}], "frames": [101, 102]}
+        frames: list[Json] = [101, 102]
+        for done, frame in enumerate([101, 102], 1):
+            if kept is not None:
+                kept(KeptFlat(wanted.filter, done, wanted.count, 0.8, 32768, frame))
+        return {"filters": [{"exposure": 0.8}], "frames": frames}
 
     async def hold(self, on: bool) -> None:
         self._stacking(f"stacking held {on}")
@@ -892,6 +902,13 @@ async def test_groups_run_on_the_rig_with_their_stacks_and_masters(setup: Any) -
     assert [p["target"] for p in run["plans"].values()] == ["M 42"] * 3
     asked = [e for e in store.get(("sequence", "events")) if e["kind"] == "prompt"]
     assert [e["message"] for e in asked] == ["flat", "dark"]
+    # Each flat counts as it is kept, like the other groups' frames (and in the report).
+    flats = [
+        (e["message"], e["data"]["done"], e["data"]["id"])
+        for e in store.get(("sequence", "events"))
+        if e["kind"] == "frame" and e["data"]["frame_type"] == "flat"
+    ]
+    assert flats == [("L flat 1/2", 1, 101), ("L flat 2/2", 2, 102)]
 
 
 async def test_explore_and_a_sequence_exclude_each_other(setup: Any) -> None:
