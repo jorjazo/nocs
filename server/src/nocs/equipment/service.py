@@ -202,6 +202,8 @@ class EquipmentService:
         self._detecting = asyncio.Lock()
         """One port search at a time: two would open each other's ports."""
         self._saving = asyncio.Lock()
+        self._unpark = False
+        """The owner asked to connect: the mount is to be unparked once it is ready."""
         self._searching: set[str] = set()
         """Devices whose port is being looked for: their refused connections are expected."""
 
@@ -247,9 +249,16 @@ class EquipmentService:
         return self._profiles.get(profile_id)
 
     def save_profile(self, profile_id: str, profile: Profile) -> None:
-        """Create or replace a profile. Changes to the connected one apply on next connect."""
+        """Create or replace a profile. Changes to the connected one apply on next connect.
+
+        A new profile becomes the selected one, unless another is in use.
+        """
+        new = profile_id not in self._profiles
         self._profiles.put(profile_id, profile)
-        self._publish_profiles()
+        with self._store.transaction():
+            self._publish_profiles()
+            if new and self._connection is Connection.DISCONNECTED:
+                self._select(profile_id, profile)
 
     def delete_profile(self, profile_id: str) -> bool:
         if profile_id == self._profile_id:
@@ -262,11 +271,12 @@ class EquipmentService:
 
     # -- connection -------------------------------------------------------
 
-    def connect(self, profile_id: str) -> None:
+    def connect(self, profile_id: str, *, unpark: bool = False) -> None:
         """Start connecting a profile; progress is published in the state.
 
         Connecting the profile that is already connected retries the roles that are
-        not ready.
+        not ready. With ``unpark`` (the owner connects), the mount is left unparked;
+        connections NOCS makes again by itself leave it as it was.
         """
         profile = self._profiles.get(profile_id)
         if profile is None:
@@ -278,12 +288,19 @@ class EquipmentService:
         if self._task is not None and not self._task.done():
             return  # already connecting
         self._select(profile_id, profile)
+        self._unpark = unpark
         self._spawn(self._connect())
+
+    def take_unpark(self) -> bool:
+        """Whether the mount, now ready, is to be unparked: once per ``connect``."""
+        unpark, self._unpark = self._unpark, False
+        return unpark
 
     def disconnect(self) -> None:
         """Disconnect every device of the profile and stop the drivers NOCS started."""
         if self._connection in (Connection.DISCONNECTED, Connection.DISCONNECTING):
             return
+        self._unpark = False
         self._spawn(self._disconnect(self._task))
 
     async def restart_driver(self, role: Role) -> None:

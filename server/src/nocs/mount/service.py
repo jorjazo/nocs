@@ -16,6 +16,10 @@ after power-on until it gets them, and the site its driver shows is only the
 driver's saved configuration (ADR 0015). Go to waits for both. The site is the box's
 active one (ADR 0038), sent again whenever it changes.
 
+After that, a mount found parked is unparked when the owner connected it. It stays
+parked when it is ready again by itself (indiserver or its driver restarted): the end
+of a night parks it, and some mounts track as soon as they are unparked.
+
 A go to within ``SUN_AVOIDANCE`` of the Sun while it is up waits for the owner to
 acknowledge the Sun's warning, which lasts until the site's local date changes
 (ADR 0049). The Sun and Moon finder tracks at the body's rate (``track_body``); the
@@ -62,6 +66,9 @@ SITE_TOLERANCE = 0.1
 """Degrees the mount's site may differ from the active site before NOCS says so."""
 PROPERTY_WAIT = 10.0
 """Seconds to wait for a property drivers define just after the mount is ready."""
+PARKED_WAIT = 2.0
+"""Seconds a mount just connected may take to say it is parked: drivers define
+``TELESCOPE_PARK`` first and load the saved position after."""
 SETTLE_TIMEOUT = 300.0
 """Seconds a slew may still go on after the go to that started it."""
 SYNC_WATCH = 2.5
@@ -702,9 +709,9 @@ class MountService:
             self._store.set(ROOT, None)
             return
         self._publish()
-        self._background(self._on_ready())
+        self._background(self._on_ready(unpark=self._equipment.take_unpark()))
 
-    async def _on_ready(self) -> None:
+    async def _on_ready(self, *, unpark: bool) -> None:
         mount = self.mount()
         if mount.motion.moving and self._mover is None:
             # Left moving by a nocsd that stopped mid-move, or by another client.
@@ -718,6 +725,22 @@ class MountService:
                 except (DeviceError, ConnectionError) as e2:
                     log.critical("%s may still be moving: %s", mount.name, e2)
         await self._send_site_and_time()
+        if unpark:
+            await self._unpark_connected(mount)
+
+    async def _unpark_connected(self, mount: Mount) -> None:
+        """Unpark a mount the owner just connected, if it is parked; a failure is only logged."""
+        try:
+            if not await self._defined(mount, "TELESCOPE_PARK"):
+                return
+            try:
+                await mount.client.wait_for(lambda _: mount.parked, PARKED_WAIT)
+            except TimeoutError:
+                return
+            await self.unpark()
+            log.info("%s was parked: unparked on connecting", mount.name)
+        except (DeviceError, ConnectionError, MountNotReadyError, ResourceBusyError) as e:
+            log.warning("could not unpark %s on connecting: %s", mount.name, e)
 
     def _on_site(self) -> None:
         """The active site changed: the mount gets it. While someone moves it at a pad (a

@@ -4,7 +4,7 @@ import asyncio
 import math
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import astropy.coordinates  # pyright: ignore[reportMissingTypeStubs]
@@ -27,6 +27,7 @@ from nocs.devices import (
 from nocs.indi import Property, PropertyState, PropertyType
 from nocs.indi.properties import NumberElement, TextElement
 from nocs.jobs import JobManager, ResourceBusyError
+from nocs.mount import service as service_module
 from nocs.mount.coords import (
     horizontal_to_jnow,
     j2000_to_jnow,
@@ -34,7 +35,7 @@ from nocs.mount.coords import (
     jnow_to_j2000,
 )
 from nocs.mount.pad import Pad, PadCommand, PadStatus, drive
-from nocs.mount.service import SyncNotKeptError, check_sync_kept
+from nocs.mount.service import MountService, SyncNotKeptError, check_sync_kept
 from nocs.state import StateStore
 
 NAME = "Mount"
@@ -112,6 +113,7 @@ class MotionDriver:
             "TIME_UTC",
             "GEOGRAPHIC_COORD",
             "TELESCOPE_TRACK_MODE",
+            "TELESCOPE_PARK",
         ):
             loop.call_soon(update, device, name, PropertyState.OK, _str(values))
         elif name == "TELESCOPE_TRACK_STATE":
@@ -244,6 +246,78 @@ async def test_tracking_on_after_an_abort_is_a_real_change(
     await mount.set_tracking(False)
     assert not driver.tracking
     assert not mount.tracking
+
+
+# -- unparked when the owner connects -----------------------------------------
+
+
+class _Rig:
+    """Stands in for the bridge, the equipment (its mount ready) and the sites (none)."""
+
+    active = None
+
+    def __init__(self, client: FakeClient, *, unpark: bool) -> None:
+        self.client = client
+        self.unpark = unpark
+
+    def watch(self, listener: Callable[..., None]) -> Callable[[], None]:
+        return lambda: None
+
+    def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        return lambda: None
+
+    def ready_device(self, role: object) -> str:
+        return NAME
+
+    def take_unpark(self) -> bool:
+        return self.unpark
+
+    def location(self) -> None:
+        return None
+
+
+def mount_service(client: FakeClient, *, unpark: bool) -> MountService:
+    store = StateStore()
+    stub = cast(Any, _Rig(client, unpark=unpark))
+    return MountService(store, JobManager(store), stub, stub, Clock(store), stub)
+
+
+def park_commands(client: FakeClient) -> list[dict[str, str | float | bool]]:
+    return [values for _, name, values in client.sent if name == "TELESCOPE_PARK"]
+
+
+async def test_a_parked_mount_is_unparked_when_the_owner_connects_it(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    # As drivers do: the saved position, parked, comes after the definition.
+    service = mount_service(client, unpark=True)
+    await anyio.sleep(0.05)
+    assert park_commands(client) == []
+    client.update(NAME, "TELESCOPE_PARK", PropertyState.OK, {"PARK": "On", "UNPARK": "Off"})
+    await client.wait_for(lambda _: not service.parked(), 1)
+    assert park_commands(client) == [{"PARK": False, "UNPARK": True}]
+
+
+async def test_a_mount_that_is_ready_again_by_itself_stays_parked(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    client.update(NAME, "TELESCOPE_PARK", PropertyState.OK, {"PARK": "On", "UNPARK": "Off"})
+    service = mount_service(client, unpark=False)
+    await anyio.sleep(0.05)
+    assert service.parked()
+    assert park_commands(client) == []
+
+
+async def test_a_mount_parked_later_stays_parked(
+    client: FakeClient, driver: MotionDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "PARKED_WAIT", 0.01)
+    service = mount_service(client, unpark=True)
+    await anyio.sleep(0.05)
+    client.update(NAME, "TELESCOPE_PARK", PropertyState.OK, {"PARK": "On", "UNPARK": "Off"})
+    await anyio.sleep(0.05)
+    assert service.parked()
+    assert park_commands(client) == []
 
 
 # -- coordinates --------------------------------------------------------------

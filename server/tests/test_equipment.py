@@ -372,6 +372,60 @@ async def test_busy_while_another_profile_is_connected(
     service.connect("rig")  # the same profile again: retry, not an error
 
 
+async def test_a_new_profile_is_selected(
+    make_service: Factory, store: StateStore, profiles: ProfileStore, fifo: FakeFifo
+) -> None:
+    service = make_service(fifo)
+    service.save_profile("new", profile())
+    assert equipment(store, "active") == profiles.active == "new"
+    assert service.active_profile == profile()
+    assert statuses(store) == {"focuser": "disconnected", "weather": "disconnected"}
+    service.save_profile("rig", profile())  # an edit selects nothing
+    assert equipment(store, "active") == profiles.active == "new"
+
+
+async def test_a_new_profile_leaves_the_one_in_use_selected(
+    make_service: Factory,
+    store: StateStore,
+    profiles: ProfileStore,
+    server: Server,
+    fifo: FakeFifo,
+) -> None:
+    server.run(FOCUSER_DRIVER)
+    server.run(POWER_DRIVER)
+    service = make_service(fifo)
+    service.connect("rig")
+    await connected(store)
+    service.save_profile("new", profile())
+    assert equipment(store, "active") == profiles.active == "rig"
+    assert statuses(store) == {"focuser": "ready", "weather": "ready"}
+
+
+async def test_the_mount_is_to_be_unparked_once_per_connect_of_the_owner(
+    make_service: Factory, store: StateStore, bridge: FakeBridge, server: Server, fifo: FakeFifo
+) -> None:
+    server.run(FOCUSER_DRIVER)
+    server.run(POWER_DRIVER)
+    service = make_service(fifo)
+    service.connect("rig", unpark=True)
+    service.connect("rig")  # already connecting: changes nothing
+    await connected(store)
+    assert service.take_unpark()
+    assert not service.take_unpark()
+
+    bridge.attach(None)
+    client = server.new_client()
+    server.run(FOCUSER_DRIVER)
+    server.run(POWER_DRIVER)
+    bridge.attach(client)
+    await connected(store)
+    assert not service.take_unpark()
+
+    service.connect("rig", unpark=True)
+    service.disconnect()  # before the mount was ready
+    assert not service.take_unpark()
+
+
 async def test_resumes_after_indiserver_reconnects(
     make_service: Factory,
     store: StateStore,

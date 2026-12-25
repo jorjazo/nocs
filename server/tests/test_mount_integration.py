@@ -325,5 +325,19 @@ def test_park_home_and_unpark(api: TestClient) -> None:
     assert state(api)["jobs"][job]["state"] == "succeeded", state(api)["jobs"][job]
 
 
+def test_connecting_a_parked_mount_unparks_it(api: TestClient) -> None:
+    simulator(api, "TELESCOPE_PARK_OPTION", {"PARK_CURRENT": True})
+    time.sleep(0.5)
+    job = api.post("/api/mount/park").json()["job"]
+    wait(api, finished(job))
+    assert mount(api)["parked"]
+    assert api.post("/api/equipment/disconnect").status_code == 202
+    wait(api, lambda s: s["equipment"]["connection"] == "disconnected")
+    response = api.post("/api/equipment/connect", json={"profile": "mount"})
+    assert response.status_code == 202
+    wait(api, lambda s: s["mount"] is not None and s["mount"]["site_sent"])
+    wait(api, lambda s: not s["mount"]["parked"] and not s["mount"]["parking"], timeout=15)
+
+
 def _age(text: str) -> float:
     return abs((datetime.now(UTC) - datetime.fromisoformat(text)).total_seconds())
