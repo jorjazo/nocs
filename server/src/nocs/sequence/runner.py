@@ -157,6 +157,10 @@ class Scheduler(Protocol):
         ...
 
 
+type FlatKept = Callable[[int | None, float], None]
+"""Told of each flat a flats step keeps: its catalog id (or None) and exposure."""
+
+
 class Executor(Protocol):
     """Carries out the sequence's steps on the rig."""
 
@@ -166,6 +170,12 @@ class Executor(Protocol):
 
     async def frame(self, plan: ExposurePlan, row: PlanRow, target: Target | None) -> FrameResult:
         """Take and keep one frame of ``row``; the wheel already holds its filter."""
+        ...
+
+    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
+        """Take a flats step, calling ``kept`` with each flat kept (its catalog id and
+        exposure); what came of it goes to the session's events. ``action`` never gets
+        a ``Flats``."""
         ...
 
     async def paused(self) -> None:
@@ -473,6 +483,9 @@ class Runner:
         """The guard stopped tracking (once per pointing)."""
         self._prompt: Prompt | None = None
         """The prompt the run waits on."""
+        self._flats: dict[PathKey, int] = {}
+        """Flats kept by each flats step in its latest attempt (a retry starts again at
+        0). Not in the checkpoint: after a restart the step is taken from the start."""
 
     # -- control --------------------------------------------------------------------
 
@@ -638,7 +651,7 @@ class Runner:
         checkpoint = self._checkpoint
         prefix = container + "."
         checkpoint.finished = [p for p in checkpoint.finished if not p.startswith(prefix)]
-        for mapping in (checkpoint.iterations, checkpoint.plans):
+        for mapping in (checkpoint.iterations, checkpoint.plans, self._flats):
             for p in [p for p in mapping if p.startswith(prefix)]:
                 del mapping[p]
 
@@ -648,7 +661,10 @@ class Runner:
         if isinstance(action, Aim) and self._checkpoint.aimed is not None:
             # Once per run: after a restart (or between groups) the framing stays.
             return True
-        step = functools.partial(self._executor.action, action, target)
+        if isinstance(action, Flats):
+            step = functools.partial(self._take_flats, action, here)
+        else:
+            step = functools.partial(self._executor.action, action, target)
         try:
             while (done := await self._attempt(here, step)) is None:
                 await self._safe_point()  # dropped by a pause or a stop: they take effect here
@@ -674,6 +690,35 @@ class Runner:
         self._event(EventKind.ACTION, action.kind, here, data)
         await self._save()
         return True
+
+    async def _take_flats(self, action: Flats, path: PathKey) -> dict[str, Json]:
+        """One attempt at a flats step: each flat kept counts in its progress and the
+        session's events, as an exposure plan's frames do."""
+        self._flats[path] = 0
+        self._on_change()
+
+        def kept(frame: int | None, exposure: float) -> None:
+            done = self._flats[path] = self._flats.get(path, 0) + 1
+            label = f"flat {done}/{action.count}"
+            self._event(
+                EventKind.FRAME,
+                f"{action.filter} {label}" if action.filter else label,
+                path,
+                {
+                    "row": 0,
+                    "frame_type": "flat",
+                    "filter": action.filter,
+                    "exposure": round(exposure, 4),
+                    "done": done,
+                    "count": action.count,
+                    "stars": None,
+                    "hfr": None,
+                    "id": frame,
+                },
+            )
+            self._on_change()
+
+        return await self._executor.flats(action, kept)
 
     async def _plan(self, plan: ExposurePlan, path: tuple[str, ...], target: Target | None) -> None:
         here = key(path)
@@ -1253,7 +1298,7 @@ class Runner:
                             "filter": node.filter,
                             "exposure": None,
                             "count": node.count,
-                            "done": node.count if finished else 0,
+                            "done": node.count if finished else self._flats.get(path, 0),
                         }
                     ],
                 }

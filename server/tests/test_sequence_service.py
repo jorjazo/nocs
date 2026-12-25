@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from owner import pair_owner
 
 from nocs.api.app import create_app
-from nocs.calibration.flats import FlatPlan
+from nocs.calibration.flats import FlatPlan, KeptFlat
 from nocs.calibration.master import MasterKind
 from nocs.clock import Clock
 from nocs.config import Settings
@@ -38,6 +38,7 @@ from nocs.sequence.model import (
     Dither,
     DitherTrigger,
     EndPlan,
+    Flats,
     Flip,
     Group,
     Guide,
@@ -265,11 +266,31 @@ class Extras:
         self.stacking: list[str] = []
         """The live stack's calls (in ``calls`` too when ``loud``)."""
         self.loud = False
+        self.on_keep: Callable[[], None] = lambda: None
+        self.keep_fails = False
 
-    async def run(self, context: JobContext, plan: FlatPlan) -> dict[str, Json]:
+    async def run(
+        self,
+        context: JobContext,
+        plan: FlatPlan,
+        *,
+        kept: Callable[[KeptFlat], None] | None = None,
+    ) -> dict[str, Json]:
         [wanted] = plan.filters
         self.calls.append(f"flats {wanted.filter} x{wanted.count}")
-        return {"filters": [{"exposure": 0.8}], "frames": [101, 102]}
+        frames: list[Json] = [101, 102]
+        for done, frame in enumerate([101, 102], 1):
+            if kept is not None:
+                flat = KeptFlat(
+                    filter=wanted.filter,
+                    done=done,
+                    count=wanted.count,
+                    exposure=0.8,
+                    level=32768,
+                    frame=frame,
+                )
+                kept(flat)
+        return {"filters": [{"exposure": 0.8}], "frames": frames}
 
     async def hold(self, on: bool) -> None:
         self._stacking(f"stacking held {on}")
@@ -288,6 +309,9 @@ class Extras:
 
     async def keep(self, kind: MasterKind, frame_ids: list[int]) -> dict[str, Json] | None:
         self.calls.append(f"{kind} master of {frame_ids}")
+        self.on_keep()
+        if self.keep_fails:
+            raise OSError("no room for the master")
         return {"master": kind}
 
     def last_goto(self) -> str | None:
@@ -892,6 +916,33 @@ async def test_groups_run_on_the_rig_with_their_stacks_and_masters(setup: Any) -
     assert [p["target"] for p in run["plans"].values()] == ["M 42"] * 3
     asked = [e for e in store.get(("sequence", "events")) if e["kind"] == "prompt"]
     assert [e["message"] for e in asked] == ["flat", "dark"]
+    # Each flat counts as it is kept, like the other groups' frames (and in the report).
+    flats = [
+        (e["message"], e["data"]["done"], e["data"]["id"])
+        for e in store.get(("sequence", "events"))
+        if e["kind"] == "frame" and e["data"]["frame_type"] == "flat"
+    ]
+    assert flats == [("L flat 1/2", 1, 101), ("L flat 2/2", 2, 102)]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_job_says_when_it_makes_the_master_flat(setup: Any, fails: bool) -> None:
+    service, rig, store, jobs, _ = setup
+    sequence = Sequence(
+        name="flats", targets=Container(children=[Flats(filter="L", count=2), Unpark()])
+    )
+    service.put("flats", sequence)
+    job = service.start("flats")
+    said: list[object] = []
+    rig.extras.on_keep = lambda: said.append(store.get(("jobs", job, "message")))
+    rig.extras.keep_fails = fails
+    await jobs.wait(job)
+    assert said == ["L: the master flat"]
+    events = store.get(("sequence", "events"))
+    [done] = [e for e in events if e["kind"] == "action" and e["message"] == "flats"]
+    assert done["data"]["frames"] == 2
+    assert ("master_error" in done["data"]) is fails
+    assert store.get(("jobs", job, "message")) != "L: the master flat"
 
 
 async def test_explore_and_a_sequence_exclude_each_other(setup: Any) -> None:

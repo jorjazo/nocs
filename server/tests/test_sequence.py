@@ -38,6 +38,7 @@ from nocs.sequence.model import (
     Autofocus,
     AutofocusTrigger,
     Cool,
+    Flats,
     FlipTrigger,
     Park,
     Policy,
@@ -51,7 +52,7 @@ from nocs.sequence.model import (
     WhileAbove,
     needs_site,
 )
-from nocs.sequence.runner import PlanProgress, count_frame, next_row
+from nocs.sequence.runner import FlatKept, PlanProgress, count_frame, next_row
 from nocs.sequence.sky import Place
 from nocs.state import Json
 
@@ -80,6 +81,7 @@ class Rig:
         self.ended: list[tuple[str, list[int]]] = []
         """Exposure plans that ended: their frame type and frames."""
         self.aim: dict[str, Json] = {"name": "M 42", "ra": M42.ra, "dec": M42.dec}
+        self.on_flat: Callable[[int], None] = lambda _: None
 
     async def sleep(self, seconds: float) -> None:
         self.slept += seconds
@@ -123,6 +125,16 @@ class Rig:
         hfr = self.hfr(self.frames)
         self.on_frame(self.frames)
         return FrameResult(stars=self.stars(self.frames), hfr=hfr, frame=self.frames)
+
+    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
+        self.calls.append(f"flats {action.filter}")
+        for done in range(1, action.count + 1):
+            await anyio.lowlevel.checkpoint()
+            self.frames += 1
+            kept(self.frames, 2.5)
+            self.on_flat(done)
+            self._raise("flats")
+        return {"frames": action.count}
 
     async def paused(self) -> None:
         self.pauses += 1
@@ -296,6 +308,45 @@ async def test_a_night_runs_start_targets_and_end_in_order() -> None:
                 {"filter": "R", "exposure": 60, "count": 1, "done": 1},
             ],
         }
+    }
+
+
+async def test_a_flats_step_counts_each_flat_as_it_is_kept() -> None:
+    rig = Rig()
+    events: list[Event] = []
+    flats = Container(children=[Flats(filter="Ha", count=3)])
+    sequence = night(flats, recovery={"other": Policy(retries=1, wait=0)})
+    runner = Runner(sequence, rig, now=rig.now, on_event=events.append)
+    seen: list[Json] = []
+
+    def look(_: int) -> None:
+        plans = runner.status()["plans"]
+        assert isinstance(plans, dict)
+        step = plans["targets.0.0"]
+        assert isinstance(step, dict)
+        assert isinstance(step["rows"], list)
+        [row] = step["rows"]
+        assert isinstance(row, dict)
+        seen.append(row["done"])
+
+    rig.on_flat = look
+    rig.errors["flats"] = [StepError("other", "flats: the panel went dark")]
+    assert await runner.run() is Outcome.COMPLETED
+    assert seen == [1, 1, 2, 3]  # the retry takes them all again
+    taken = [e for e in events if e.kind is EventKind.FRAME]
+    assert [e.message for e in taken] == [f"Ha flat {n}/3" for n in (1, 1, 2, 3)]
+    assert {k: taken[1].data[k] for k in ("frame_type", "filter", "exposure", "id")} == {
+        "frame_type": "flat",
+        "filter": "Ha",
+        "exposure": 2.5,
+        "id": 2,
+    }
+    rows = runner.status()["plans"]
+    assert isinstance(rows, dict)
+    assert rows["targets.0.0"] == {
+        "target": None,
+        "frame_type": "flat",
+        "rows": [{"filter": "Ha", "exposure": None, "count": 3, "done": 3}],
     }
 
 

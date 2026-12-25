@@ -19,7 +19,7 @@ from typing import Protocol
 
 import anyio
 
-from nocs.calibration.flats import FlatFilter, FlatPlan, FlatsError
+from nocs.calibration.flats import FlatFilter, FlatPlan, FlatsError, KeptFlat
 from nocs.calibration.master import MasterKind
 from nocs.devices import Coordinates, DeviceError, FrameType
 from nocs.devices.camera import Range, Region, SensorInfo
@@ -60,7 +60,7 @@ from nocs.sequence.model import (
     Unpark,
     Warm,
 )
-from nocs.sequence.runner import FrameResult, StepError
+from nocs.sequence.runner import FlatKept, FrameResult, StepError
 from nocs.solving import SolveError
 from nocs.state import Json, StateStore
 from nocs.storage import SavedFrame, StorageError
@@ -194,7 +194,13 @@ class Recovery(Protocol):
 
 
 class FlatsTaker(Protocol):
-    async def run(self, context: JobContext, plan: FlatPlan) -> dict[str, Json]: ...
+    async def run(
+        self,
+        context: JobContext,
+        plan: FlatPlan,
+        *,
+        kept: Callable[[KeptFlat], None] | None = None,
+    ) -> dict[str, Json]: ...
 
 
 class Stacker(Protocol):
@@ -430,7 +436,7 @@ class RigExecutor:
             case Aim():
                 return await self._aim()
             case Flats():
-                return await self._flats(action)
+                raise TypeError("a flats step goes through RigExecutor.flats")
 
     async def _frame(self, plan: ExposurePlan, row: PlanRow, target: Target | None) -> FrameResult:
         capture = self._parts.capture
@@ -647,8 +653,13 @@ class RigExecutor:
             name = name or goto
         return {"name": name or UNTITLED, "ra": ra, "dec": dec}
 
-    async def _flats(self, action: Flats) -> dict[str, Json]:
-        """A panel's flats of one filter, each exposure found; the group's master."""
+    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
+        with self._blamed(), _classified(_role(action)):
+            return await self._flats(action, kept)
+
+    async def _flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
+        """A panel's flats of one filter, each exposure found and each flat told to
+        ``kept``; then the group's master (the job's message says so meanwhile)."""
         if self._parts.flats is None:
             raise ValueError("the rig cannot take flats")
         plan = FlatPlan(
@@ -658,7 +669,11 @@ class RigExecutor:
             offset=action.offset,
             binning=action.binning,
         )
-        done = await self._parts.flats.run(self._context, plan)
+
+        def told(flat: KeptFlat) -> None:
+            kept(flat.frame, flat.exposure)
+
+        done = await self._parts.flats.run(self._context, plan, kept=told)
         frames = done.get("frames")
         ids = [f for f in frames if isinstance(f, int)] if isinstance(frames, list) else []
         result: dict[str, Json] = {"frames": len(ids)}
@@ -667,14 +682,17 @@ class RigExecutor:
             result["exposure"] = filters[0].get("exposure")
         masters = self._parts.masters
         if masters is not None and ids:
+            self._context.progress(None, f"{action.filter or 'flats'}: the master flat")
             try:
-                kept = await masters.keep("flat", ids)
+                master = await masters.keep("flat", ids)
             except Exception as e:  # the flats are kept; the master is a bonus
                 log.warning("flats master: %s", e)
                 result["master_error"] = str(e) or type(e).__name__
             else:
-                if kept:
-                    result.update(kept)
+                if master:
+                    result.update(master)
+            finally:
+                self._context.progress(None)
         return result
 
     def _mount(self) -> MountControl:
