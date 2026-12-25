@@ -15,8 +15,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 h1,
@@ -28,7 +28,8 @@ p {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -49,6 +50,7 @@ a {
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: var(--space-4) var(--space-6);
 }
 
@@ -56,6 +58,25 @@ a {
   .card {
     padding: var(--space-4);
   }
+}
+
+/* A native select drawn like the text fields. */
+.select-field {
+  min-height: var(--touch);
+  max-width: 100%;
+  padding: 0 var(--space-8) 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a7898b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select-field:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .visually-hidden {

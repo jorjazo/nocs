@@ -54,9 +54,10 @@
   .track {
     flex: none;
     position: relative;
-    width: 56px;
-    height: 32px;
-    background: var(--raised);
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--high);
     border: 1px solid var(--line);
     transition: background 150ms;
   }
@@ -64,9 +65,10 @@
     position: absolute;
     top: 3px;
     left: 3px;
-    width: 24px;
-    height: 24px;
-    background: var(--muted);
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--faint);
     transition: transform 150ms;
   }
   /* On: accent track and a dark knob on the right; off: hollow look. */
@@ -76,6 +78,6 @@
   }
   .on .knob {
     background: var(--on-accent);
-    transform: translateX(24px);
+    transform: translateX(20px);
   }
 </style>

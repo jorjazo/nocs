@@ -1,6 +1,6 @@
-// Rig's sections (docs/ux.md §7, "Rig"): which ones there are, which start open,
-// how their open state is kept in the browser, and what in each needs attention,
-// so that a problem shows in a closed section's header and on the Rig tab.
+// System's cards, which a link opens scrolled to (#/system/site), how a view keeps
+// which of its sections are open (Tonight's, Explore's), and what on Profiles and
+// System needs attention, so that it shows on the view menu (docs/ux.md §1, §7).
 
 import type {
   AppState,
@@ -15,25 +15,11 @@ import type {
 } from "./types.ts";
 import { summarize } from "./updates.ts";
 
-export const RIG_SECTIONS = [
-  "trains",
-  "devices",
-  "site",
-  "system",
-  "storage",
-  "network",
-  "tailscale",
-  "updates",
-  "access",
-  "screen",
-] as const;
-export type RigSection = (typeof RIG_SECTIONS)[number];
+export const SYSTEM_SECTIONS = ["status", "site", "network", "storage", "updates", "access", "prefs"] as const;
+export type SystemSection = (typeof SYSTEM_SECTIONS)[number];
 
-// Only the devices are open on a first visit: the rest is looked at now and then.
-export const OPEN_BY_DEFAULT: readonly RigSection[] = ["devices"];
-
-export function isRigSection(value: string): value is RigSection {
-  return (RIG_SECTIONS as readonly string[]).includes(value);
+export function isSystemSection(value: string): value is SystemSection {
+  return (SYSTEM_SECTIONS as readonly string[]).includes(value);
 }
 
 export type OpenSections = Record<string, boolean>;
@@ -53,10 +39,6 @@ export function parseOpen(stored: string | null): OpenSections {
   } catch {
     return {};
   }
-}
-
-export function isOpen(open: OpenSections, section: RigSection): boolean {
-  return open[section] ?? OPEN_BY_DEFAULT.includes(section);
 }
 
 // -- Attention ----------------------------------------------------------------------
@@ -113,10 +95,14 @@ export function updatesWorthIt(updates: UpdatesState | null | undefined): boolea
   return summary.nocs !== null || summary.system.security > 0;
 }
 
-// The dot on the Rig tab: a problem anywhere on Rig, else updates for the owner.
-export function rigAttention(app: AppState, owner: boolean): Attention | "updates" | null {
+// The dot on Profiles in the view menu: a device or the INDI server.
+export function profilesAttention(app: AppState): Attention | null {
+  return devicesAttention(app.equipment, app.indi?.server);
+}
+
+// The dot on System: a problem anywhere on it, else updates for the owner.
+export function boxAttention(app: AppState, owner: boolean): Attention | "updates" | null {
   const all = [
-    devicesAttention(app.equipment, app.indi?.server),
     storageAttention(app.storage, app.share),
     systemAttention(app.system),
     networkAttention(app.network, owner),

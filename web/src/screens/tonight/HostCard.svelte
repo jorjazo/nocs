@@ -7,7 +7,7 @@
   import { formatBytes, formatPlain, formatTemperature } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { storageAttention, systemAttention } from "../../lib/rigsections";
+  import { storageAttention, systemAttention } from "../../lib/sections";
 
   let { open, ontoggle }: { open: boolean; ontoggle: (open: boolean) => void } = $props();
 
@@ -58,7 +58,7 @@
   });
 </script>
 
-<Section scope="tonight" id="host" title={h.title} {summary} {status} {open} {ontoggle}>
+<Section id="host" title={h.title} {summary} {status} {open} {ontoggle}>
   {#if readouts.length}
     <dl class="readouts">
       {#each readouts as item (item.label + item.value)}

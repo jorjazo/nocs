@@ -114,6 +114,12 @@ class FocusSweep(ProfileModel):
 
 
 class Optics(ProfileModel):
+    telescope: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="The telescope's name (Askar FRA400), written to the frames' TELESCOP.",
+    )
     focal_length: float = Field(gt=0, description="Native focal length in mm.")
     aperture: float | None = Field(default=None, gt=0, description="Aperture in mm.")
     reducer: float = Field(default=1.0, gt=0, description="Reducer or barlow factor.")

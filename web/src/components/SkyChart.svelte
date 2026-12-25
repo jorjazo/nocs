@@ -431,20 +431,9 @@
 
   // An image into the rectangle (0, 0, w, h) of the current transform.
   function paintImage(context: CanvasRenderingContext2D, image: CanvasImageSource, w: number, h: number, alpha: number): void {
-    if (prefs.theme === "night") {
-      // Night mode: its light in red only, never white (docs/ux.md).
-      context.filter = "grayscale(1) brightness(0.8)";
-      context.drawImage(image, 0, 0, w, h);
-      context.filter = "none";
-      context.globalCompositeOperation = "multiply";
-      context.fillStyle = "#ff0000";
-      context.fillRect(0, 0, w, h);
-      context.globalCompositeOperation = "source-over";
-    } else {
-      context.globalAlpha = alpha;
-      context.drawImage(image, 0, 0, w, h);
-      context.globalAlpha = 1;
-    }
+    context.globalAlpha = alpha;
+    context.drawImage(image, 0, 0, w, h);
+    context.globalAlpha = 1;
   }
 
   function drawSolved(context: CanvasRenderingContext2D, v: View, palette: Palette): void {

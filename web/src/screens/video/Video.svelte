@@ -273,7 +273,7 @@
   <div class="padded">
     <EmptyState icon="video" title={t.video.noCamera} body={t.video.noCameraBody}>
       {#snippet action()}
-        <Button variant="primary" onclick={() => router.go({ screen: "rig" })}>{t.empty.openRig}</Button>
+        <Button variant="primary" onclick={() => router.go({ screen: "profiles" })}>{t.empty.openRig}</Button>
       {/snippet}
     </EmptyState>
   </div>

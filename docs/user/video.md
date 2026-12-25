@@ -2,7 +2,7 @@
 
 Planets, the Moon's craters and the Sun's details are small and boil in the
 atmosphere. Lucky imaging takes thousands of very short frames and keeps the
-sharpest: the Video tab records them, and a stacker on your computer (AutoStakkert!,
+sharpest: the Video view records them, and a stacker on your computer (AutoStakkert!,
 PIPP, Siril…) does the rest.
 
 ## What you need
@@ -14,7 +14,7 @@ PIPP, Siril…) does the rest.
   frames. Each recording says how many frames it dropped, if any.
 - On a FAT drive (most sticks out of the box), a file cannot reach 4 GB: NOCS stops
   a recording just before it. Formatting the drive as exFAT or ext4 lifts the limit:
-  **Format…** on Rig, under Storage, makes it exFAT (it erases the drive).
+  **Format…** on System → Storage makes it exFAT (it erases the drive).
 
 ## A recording, step by step
 

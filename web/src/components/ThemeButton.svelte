@@ -1,4 +1,5 @@
 <script lang="ts">
+  // Switches between the dark theme (the default) and the light one.
   import { i18n } from "../lib/i18n";
   import { prefs } from "../lib/prefs.svelte";
   import Icon from "./Icon.svelte";
@@ -7,11 +8,10 @@
 <button
   type="button"
   class="theme"
-  class:on={prefs.theme === "night"}
   aria-label={i18n.t.theme.toggle}
-  aria-pressed={prefs.theme === "night"}
+  aria-pressed={prefs.theme === "light"}
   onclick={() => prefs.toggleTheme()}>
-  <Icon name="night" />
+  <Icon name={prefs.theme === "light" ? "night" : "sun"} />
 </button>
 
 <style>
@@ -19,16 +19,12 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 48px;
-    height: 48px;
+    width: var(--touch);
+    height: var(--touch);
     border: 1px solid var(--line);
+    border-radius: var(--radius);
     background: var(--surface);
     color: var(--text);
     cursor: pointer;
-  }
-  /* Pressed shows as a filled tile, not only a color change. */
-  .on {
-    background: var(--raised);
-    border-color: var(--accent);
   }
 </style>

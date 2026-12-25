@@ -148,6 +148,26 @@ async def test_state_lists_destinations(rig: Rig, service: StorageService) -> No
     assert (state["choice"], state["destination"], state["error"]) == ("auto", "USB-UUID", None)
 
 
+async def test_the_profile_names_the_telescope_over_the_driver(
+    rig: Rig, service: StorageService
+) -> None:
+    facts = rig.frame()
+    # INDI's CCD driver writes the mount's name as the telescope.
+    facts.source.unlink()
+    write_fits(facts.source, DATE_OBS="2026-10-31T01:00:00", TELESCOP="Telescope Simulator")
+    named = service.save(
+        replace(facts, optics=OPTICS.model_copy(update={"telescope": "Askar FRA400"}))
+    )
+    with _fits.open(named.path) as hdus:
+        assert hdus[0].header["TELESCOP"] == "Askar FRA400"
+    facts = rig.frame()
+    facts.source.unlink()
+    write_fits(facts.source, DATE_OBS="2026-10-31T01:10:00", TELESCOP="Telescope Simulator")
+    unnamed = service.save(facts)
+    with _fits.open(unnamed.path) as hdus:
+        assert hdus[0].header["TELESCOP"] == "Telescope Simulator"
+
+
 async def test_automatic_saves_to_the_external_drive(rig: Rig, service: StorageService) -> None:
     await service.set_target("M 31")
     facts = rig.frame()

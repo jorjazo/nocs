@@ -926,11 +926,7 @@ class EquipmentService:
 
     def _publish_profiles(self) -> None:
         summary: dict[str, Json] = {
-            profile_id: {
-                "name": profile.name,
-                "solve_exposure": profile.solving.exposure,
-                "forecast": profile.forecast.provider,
-            }
+            profile_id: _summary(profile)
             for profile_id, profile in self._profiles.load_all().items()
         }
         self._store.set((*ROOT, "profiles"), summary)
@@ -986,3 +982,25 @@ class EquipmentService:
             self._store.set((*path, "unresponsive_since"), since)
         self._status[role] = status
         self._notify()
+
+
+def _summary(profile: Profile) -> Json:
+    """What lists a profile: its name, what it saves, and its optics and main devices."""
+    optics = profile.imaging
+    focal = optics.focal_length * optics.reducer if optics is not None else None
+    aperture = optics.aperture if optics is not None else None
+
+    def name(role: Role) -> str | None:
+        config = profile.devices.get(role)
+        return (config.model or config.device or config.driver) if config is not None else None
+
+    return {
+        "name": profile.name,
+        "solve_exposure": profile.solving.exposure,
+        "forecast": profile.forecast.provider,
+        "telescope": optics.telescope if optics is not None else None,
+        "focal_length": focal,
+        "focal_ratio": round(focal / aperture, 2) if focal is not None and aperture else None,
+        "camera": name(Role.MAIN_CAMERA),
+        "mount": name(Role.MOUNT),
+    }

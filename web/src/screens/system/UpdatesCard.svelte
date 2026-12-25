@@ -1,12 +1,12 @@
 <script lang="ts">
-  // Rig → Updates, where nocs-system installs them (ADR 0025): NOCS first, then
+  // System → Updates, where nocs-system installs them (ADR 0025): NOCS first, then
   // INDI and PHD2, then the system as counts; every package behind a disclosure.
   // For the owner only: observers can do nothing with them.
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
   import Chip from "../../components/Chip.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
-  import Section from "../../components/Section.svelte";
+  import Card from "../../components/Card.svelte";
   import { ApiError, reboot, runUpdate } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
@@ -41,7 +41,7 @@
     if (!updates.checked) return t.system.notChecked;
     return summary.total > 0 ? t.system.available(summary.total) : t.system.upToDate;
   });
-  // The same updates that light the Rig tab (rigsections.updatesWorthIt) say why here.
+  // The same updates that put a dot on System (sections.updatesWorthIt) say why here.
   const status = $derived.by((): { tone: "accent" | "warning"; text: string } | null => {
     if (updates?.reboot_required) return { tone: "warning", text: t.system.needsRestart };
     if (summary.nocs) return { tone: "accent", text: t.system.newVersion };
@@ -83,7 +83,14 @@
 
 {#if updates && auth.owner}
   {@const canInstall = summary.total > 0 && updates.state !== "installing" && updates.state !== "checking"}
-  <Section id="updates" title={t.system.updates} summary={headline} {status}>
+  <Card id="updates" title={t.system.updates} subtitle={headline} {status}>
+    {#snippet actions()}
+      <Button
+        small
+        busy={busy === "check" || updates.state === "checking"}
+        disabled={updates.state === "installing"}
+        onclick={() => update("check")}>{t.system.check}</Button>
+    {/snippet}
     {#if updates.state === "checking"}
       <p class="caption muted" role="status">{t.system.checking}</p>
     {:else if checkedText}
@@ -209,10 +216,6 @@
     {#if error}<p class="error">{error}</p>{/if}
 
     <div class="buttons">
-      <Button
-        busy={busy === "check" || updates.state === "checking"}
-        disabled={updates.state === "installing"}
-        onclick={() => update("check")}>{t.system.check}</Button>
       {#if canInstall}
         {#if refused === "install"}
           <ConfirmButton label={t.system.installAnyway} confirmLabel={t.system.confirmInstall} onconfirm={() => update("install", true)} />
@@ -233,7 +236,7 @@
           onconfirm={() => update("rollback", refused === "rollback")} />
       {/if}
     </div>
-  </Section>
+  </Card>
 {/if}
 
 <style>

@@ -54,7 +54,7 @@ Principles:
    can be inspected and overridden under an "advanced" disclosure.
 3. **Never lose a night.** Failures (clouds, lost guide star, cable glitch)
    trigger recovery, not aborts. Abort only what is unsafe.
-4. **Phone first, one hand, in the dark.** Large touch targets, red night mode,
+4. **Phone first, one hand, in the dark.** Large touch targets, a dark theme by default,
    no hover-dependent interactions, readable at arm's length.
 5. **Tell the user what is happening.** Long operations show progress, current
    step and estimated time; failures explain the cause and the next step.
@@ -65,7 +65,7 @@ Principles:
 
 ```
 ┌──────────────── Clients: PWA in any browser (phone / tablet / desktop) ───────────────┐
-│  Svelte + TypeScript · touch-first · night mode · i18n (en, es) · no local state       │
+│  Svelte + TypeScript · touch-first · dark/light · i18n (en, es) · no local state       │
 └───────────────┬───────────────────────────────┬───────────────────────┬───────────────┘
         REST (commands, config)      WebSocket (state, events)    HTTP (previews, files)
 ┌───────────────┴───────────────────────────────┴───────────────────────┴───────────────┐
@@ -149,7 +149,12 @@ possible:
 - Installable as a PWA on iOS, Android and desktop; no app store needed.
 - Holds no authoritative state: it renders the server's state and sends
   commands.
-- Red night mode as a first-class theme; i18n from day one (English, Spanish).
+- Two themes, dark (the default) and light; i18n from day one (English, Spanish).
+- Every view has a header with the NOCS logo, a drop-down menu of the views, and
+  the active profile and the box's name with its health. Equipment lives in
+  Profiles (each profile's devices and connection, optical trains and settings,
+  edited in place) and the box in System (status, sites, network, storage,
+  updates, access, preferences).
 - Designed from mockups of the key flows before implementation (see roadmap).
 
 ### 4.4 External engines
@@ -168,17 +173,18 @@ and lets a crash be contained and restarted.
 - **Equipment profile:** a named set of devices with their INDI drivers and
   settings (e.g. "AM5 + 2600MC portable", "GEM45 backyard").
 - **Optical train:** a light path with its role and optics:
-  `telescope (focal length, aperture, reducer) → [filter wheel] → [focuser] → camera`.
+  `telescope (name, focal length, aperture, reducer) → [filter wheel] → [focuser] → camera`.
   A profile has one **imaging train** and one **guiding train** (guide scope or
   OAG). FOV and pixel scale are derived from the train and feed the solver,
-  framing and guiding.
+  framing and guiding. The telescope's name goes to the frames' `TELESCOP`.
 - **Device roles:** a device can serve one role in a profile (main camera,
   guide camera, mount, focuser, filter wheel, power box, weather sensor…).
 - **Crop:** the main camera reads out a centred crop of its sensor for every
   exposure NOCS takes (Explore, sequences, the plan, focus, solving, flats and darks):
   the whole sensor, or a common format smaller than it (full frame, APS-C, 4/3, 1″,
   2/3″, 1/2″) sized from the pixel size and fitted to ZWO's rules (width a multiple
-  of 8, even height and corner). The profile keeps it; Explore changes it. Lights,
+  of 8, even height and corner). The profile keeps it; Explore and the profile's
+  settings change it. Lights,
   flats and darks therefore always come at one size, and the field of view (solving,
   framing, the finder) is the crop's. It is set before each exposure only when the
   camera reads something else (the Video view's region, a format change), allowing
@@ -417,13 +423,13 @@ parks the mount. Observatory devices will plug into this later.
   gateway's answer to a ping, joins its network again: the Pi's Wi-Fi has stalled
   that way with NetworkManager still calling it connected. Wi-Fi power saving is off.
 - **Tailscale** for reaching the box from anywhere: the image installs it, and the
-  owner joins a tailnet from Rig (nocs-system runs `tailscale login
+  owner joins a tailnet from System → Network (nocs-system runs `tailscale login
   --accept-dns=false` and the app shows its sign-in link to the owner who asked,
   never in the state, since whoever opens it first gets the box; the box needs the
   internet then) or leaves it. nocsd reads `tailscale status` itself (no privileges needed), so
   a PC where the owner ran `tailscale up` gets the same pairing. The firewall opens
   Tailscale's UDP port 41641 for direct connections, and TCP 443 on `tailscale0` only.
-- **HTTPS on the tailnet** (off until the owner turns it on from Rig, since the box's
+- **HTTPS on the tailnet** (off until the owner turns it on from System → Network, since the box's
   name then goes for good into the public certificate logs): nocs-system gets the
   certificate first (`tailscale cert`, up to two minutes; other operations do not wait
   for it) and then runs `tailscale serve`, with which tailscaled answers port 443 of the
@@ -433,7 +439,7 @@ parks the mount. Observatory devices will plug into this later.
   pairing without the passphrase works as over plain HTTP. nocs-system serves that path
   only, whatever it is asked. While HTTPS is on (and the tailnet still gives certificates), pages asked for over plain HTTP by the
   box's MagicDNS name redirect to it (temporarily; not the API, nor the other names).
-  On a PC the owner runs the `tailscale serve` command Rig shows. The certificate is
+  On a PC the owner runs the `tailscale serve` command System → Network shows. The certificate is
   for the name: a renamed box has HTTPS off until it is turned on again.
 - Several NOCS boxes may share a network (two rigs at home): the host name and
   its mDNS name are configurable (a nocs-system operation), so each box is

@@ -3,7 +3,7 @@
   // of a device that is not paired when the owner lets others watch. The image (the
   // live stack or the last capture, each visitor's choice; the Video view's stream
   // while it runs), what it is of, how it was taken, the temperature and humidity,
-  // and a JPEG of it to keep. Night mode is there, off unless the visitor turns it on.
+  // and a JPEG of it to keep. The theme button is there too.
   import { untrack } from "svelte";
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";

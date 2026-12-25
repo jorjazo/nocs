@@ -3,7 +3,7 @@
 // the latest plate solution is of the frame on screen.
 
 import { hourAngle } from "./polar.ts";
-import { parseOpen, type OpenSections } from "./rigsections.ts";
+import { parseOpen, type OpenSections } from "./sections.ts";
 
 // Panes that open and close: the histogram over the status bar, the guiding and
 // focus widgets on the image, the go to panel (Explore) or the sequence's (Sequences)

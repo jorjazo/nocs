@@ -22,7 +22,7 @@ NOCS restarts). Finding the Sun stops PHD2, whose guide camera would see the Sun
 
 ## Finding the Sun or the Moon
 
-Open the mount (Rig → the mount) and, under **Sun and Moon**, tap **Find the Moon** or
+Open the mount's controls (Profiles → the mount's card) and, under **Sun and Moon**, tap **Find the Moon** or
 **Find the Sun**; or, in Explore's **Go to**, search "Moon" or "Sun" and tap **Go and
 centre**. NOCS then:
 

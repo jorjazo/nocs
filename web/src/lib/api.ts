@@ -22,8 +22,10 @@ import type {
   CoolingRequest,
   DitherNowRequest,
   Driver,
+  DestinationRequest,
   EjectRequest,
   FormatRequest,
+  PassphraseRequest,
   UsbDisk,
   EquatorialGoto,
   ExposeRequest,
@@ -189,6 +191,11 @@ export function pairTailscale(body: TailscalePairRequest): Promise<PairedDevice>
   return request("POST", "/api/auth/pair/tailscale", body);
 }
 
+// A new owner passphrase; the current one must be right (403 otherwise).
+export function changePassphrase(current: string, next: string): Promise<void> {
+  return request("PUT", "/api/auth/passphrase", { current, new: next } satisfies PassphraseRequest);
+}
+
 export function listDevices(): Promise<PairedDevice[]> {
   return request("GET", "/api/auth/devices");
 }
@@ -209,6 +216,12 @@ export function ejectDrive(id: string, force = false): Promise<void> {
   return request("POST", `/api/storage/destinations/${encodeURIComponent(id)}/eject`, {
     force,
   } satisfies EjectRequest);
+}
+
+// Where frames are saved: "auto" (an external drive if any, else internal) or a
+// destination's id. Refused (409) while tonight's frames are going elsewhere.
+export function chooseDestination(destination: string): Promise<void> {
+  return request("PUT", "/api/storage/destination", { destination } satisfies DestinationRequest);
 }
 
 // Erases the whole USB disk into one exFAT filesystem, mounted again. Refused (409)

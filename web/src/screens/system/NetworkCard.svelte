@@ -1,18 +1,17 @@
 <script lang="ts">
-  // Rig's network, where nocs-system runs it (the appliance, ADR 0028): the box's
-  // name, what it is on, the networks it joins by itself and the role of each Wi-Fi
-  // interface; renaming it, joining a network and the access point open as sheets.
-  // Observers see only the name and where the box is. Where nocs-system renames the
-  // box but does not run its network (a PC whose owner enabled it), the section has
-  // only the name.
+  // System → Network, where nocs-system runs it (the appliance, ADR 0028): the box's
+  // name, what it is on, the role of each Wi-Fi interface, the networks it joins by
+  // itself, and Tailscale. A change that may cut this device off (a role, the name)
+  // asks first; renaming it, joining a network and the access point open as sheets.
+  // Where nocs-system renames the box but does not run its network (a PC whose owner
+  // enabled it), the card has only the name.
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
+  import Card from "../../components/Card.svelte";
   import Chip from "../../components/Chip.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
   import CopyButton from "../../components/CopyButton.svelte";
-  import DeviceRow from "../../components/DeviceRow.svelte";
   import CountrySelect from "../../components/CountrySelect.svelte";
-  import Section from "../../components/Section.svelte";
   import SegmentedControl from "../../components/SegmentedControl.svelte";
   import Sheet from "../../components/Sheet.svelte";
   import TextField from "../../components/TextField.svelte";
@@ -25,13 +24,16 @@
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
   import { apBeside, canJoin, canTake, interfaces, onAir, withRole, type Role } from "../../lib/network";
-  import { networkAttention } from "../../lib/rigsections";
+  import { networkAttention } from "../../lib/sections";
+  import Tailscale from "./Tailscale.svelte";
   import type { AccessPointRequest, WifiInterface } from "../../lib/types";
 
   const t = $derived(i18n.t);
   const network = $derived(live.app.network ?? null);
   const hostname = $derived(live.app.system?.hostname ?? "nocs");
   const canRename = $derived(auth.owner && (live.app.system?.operations.includes("hostname.set") ?? false));
+  // Tailscale runs without nocs-system (a PC): the card shows for it alone too.
+  const tailnet = $derived(auth.owner && !!live.app.tailscale);
 
   const air = $derived(network ? onAir(network) : null);
   const where = $derived.by(() => {
@@ -162,9 +164,19 @@
     }));
   }
 
+  // A role asks first: this device may be on the very interface that changes.
+  let pending = $state<{ name: string; role: Role } | null>(null);
+
   function setRole(name: string, role: Role): void {
     if (!network || network.interfaces[name]?.role === role) return;
-    void act("roles", () => setNetworkRoles(withRole(network, name, role)));
+    pending = { name, role };
+  }
+
+  function confirmRole(): void {
+    const change = pending;
+    pending = null;
+    if (!network || !change) return;
+    void act("roles", () => setNetworkRoles(withRole(network, change.name, change.role)));
   }
 
   function doing(iface: WifiInterface): string {
@@ -176,89 +188,123 @@
   }
 </script>
 
-{#if network || canRename}
-  <Section
+{#if network || canRename || tailnet}
+  <Card
     id="network"
+    wide
     title={t.network.title}
-    summary={network ? where : `${hostname}.local`}
+    subtitle={network ? where : null}
     status={attention ? { tone: "warning", text: t.rig.attention[attention] } : null}>
-    <div class="name">
-      <span class="label muted">{t.network.name}</span>
-      <div class="line">
-        <span class="mono">{hostname}.local</span>
-        <CopyButton text="http://{hostname}.local" />
-        {#if canRename}<Button variant="text" onclick={openRename}>{t.network.renameOpen}</Button>{/if}
-      </div>
-    </div>
+    {#snippet actions()}
+      <span class="hostname mono">{hostname}.local</span>
+      <CopyButton text="http://{hostname}.local" />
+      {#if canRename}<Button small onclick={openRename}>{t.boxView.change}</Button>{/if}
+    {/snippet}
 
     {#if network}
-      <p class="where">
-        <span>{where}</span>
-        {#if air?.ap}<span class="muted">· {t.network.apClients(network.ap_clients)}</span>{/if}
-        {#if network.ethernet}<Chip tone="ok">{t.network.ethernet}</Chip>{/if}
-      </p>
       {#if network.ap_default_password && auth.owner}
         <Banner icon="alert" tone="warning">{t.network.defaultPassword}</Banner>
       {/if}
-      {#if network.joining}
-        <p class="muted" role="status">{t.network.joining(network.joining)}</p>
-      {:else if network.last_join && !network.last_join.ok}
-        <p class="error">{t.network.joinFailed(network.last_join.ssid, network.last_join.error ?? "")}</p>
+      {#if pending}
+        {@const iface = network.interfaces[pending.name]}
+        <div class="confirm" role="alert">
+          <p>
+            {t.boxView.roleChange(
+              `${iface?.usb ? t.network.usbAdapter : t.network.builtIn} (${pending.name})`,
+              t.network.roles[pending.role],
+            )}
+            {t.boxView.mayLose(`http://${hostname}.local`)}
+          </p>
+          <div class="confirm-buttons">
+            <Button small onclick={() => (pending = null)}>{t.boxView.cancel}</Button>
+            <Button small variant="primary" onclick={confirmRole}>{t.boxView.confirmChange}</Button>
+          </div>
+        </div>
       {/if}
 
-      {#if auth.owner}
-        <h4 class="label muted subsection">{t.network.known}</h4>
-        {#if network.known.length === 0}
-          <p class="muted">{t.network.noKnown}</p>
-        {:else}
-          <ul class="rows">
-            {#each network.known as name (name)}
-              <DeviceRow icon="device" title={name}>
-                {#snippet trailing()}
-                  <ConfirmButton
-                    label={t.network.forget}
-                    confirmLabel={t.network.confirmForget}
-                    busy={busy === `forget:${name}`}
-                    onconfirm={() => act(`forget:${name}`, () => forgetNetwork(name))} />
-                {/snippet}
-              </DeviceRow>
-            {/each}
-          </ul>
-        {/if}
-
-        <div class="buttons">
-          <Button onclick={() => openSheet("join")} disabled={!canJoin(network)}>{t.network.joinOpen}</Button>
-          <Button onclick={() => openSheet("ap")}>{t.network.apOpen}</Button>
-        </div>
-        {#if !canJoin(network)}<p class="caption muted">{t.network.joinNoStation}</p>{/if}
-
-        <h4 class="label muted subsection">{t.network.interfaces}</h4>
-        <div>
-          {#each listed as [name, iface] (name)}
-            <div class="interface">
-              <ul class="rows">
-                <DeviceRow
-                  icon={iface.usb ? "device" : "server"}
-                  title={iface.usb ? t.network.usbAdapter : t.network.builtIn}
-                  subtitle={`${name} · ${doing(iface)}`} />
-              </ul>
-              <SegmentedControl
-                label={`${iface.usb ? t.network.usbAdapter : t.network.builtIn} ${name}`}
-                options={roleOptions(name)}
-                value={iface.role}
-                disabled={busy === "roles"}
-                onchange={(role) => setRole(name, role)} />
+      <div class="columns">
+        {#if auth.owner}
+          <div class="column">
+            <div class="column-head">
+              <h3 class="label">{t.network.interfaces}</h3>
+              <span class="caption muted">{t.boxView.rolesLimit}</span>
             </div>
-          {/each}
-        </div>
-        <p class="caption muted">{t.network.rolesHint}</p>
-      {/if}
+            {#each listed as [name, iface] (name)}
+              <div class="interface">
+                <div class="interface-text">
+                  <span class="strong">{iface.usb ? t.network.usbAdapter : t.network.builtIn} ({name})</span>
+                  <span class="mono caption muted">{doing(iface)}</span>
+                </div>
+                <SegmentedControl
+                  label={`${iface.usb ? t.network.usbAdapter : t.network.builtIn} ${name}`}
+                  options={roleOptions(name)}
+                  value={pending?.name === name ? pending.role : iface.role}
+                  disabled={busy === "roles"}
+                  onchange={(role) => setRole(name, role)} />
+              </div>
+            {/each}
+            {#if network.ethernet}
+              <div class="interface">
+                <div class="interface-text"><span class="strong">{t.network.ethernet}</span></div>
+                <Chip tone="ok">{t.boxView.linkUp}</Chip>
+              </div>
+            {/if}
+            <p class="caption muted">{t.network.rolesHint}</p>
+          </div>
+
+          <div class="column">
+            <div class="column-head">
+              <h3 class="label">{t.network.known}</h3>
+              <Button small variant="text" onclick={() => openSheet("join")} disabled={!canJoin(network)}>
+                + {t.boxView.addNetwork}
+              </Button>
+            </div>
+            {#if network.joining}
+              <div class="known joining">
+                <span>{network.joining}</span>
+                <Chip tone="info">{t.boxView.connecting}</Chip>
+              </div>
+            {/if}
+            {#if network.known.length === 0}
+              <p class="muted">{t.network.noKnown}</p>
+            {:else}
+              <ul class="known-list">
+                {#each network.known as name (name)}
+                  <li class="known" class:current={air?.ssid === name}>
+                    <span class="known-name">{name}</span>
+                    {#if air?.ssid === name}
+                      <Chip tone="ok">{t.boxView.connectedNet}</Chip>
+                    {:else}
+                      <ConfirmButton
+                        small
+                        label={t.network.forget}
+                        confirmLabel={t.network.confirmForget}
+                        busy={busy === `forget:${name}`}
+                        onconfirm={() => act(`forget:${name}`, () => forgetNetwork(name))} />
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            {#if !canJoin(network)}<p class="caption muted">{t.network.joinNoStation}</p>{/if}
+            {#if network.last_join && !network.last_join.ok && !network.joining}
+              <p class="error">{t.network.joinFailed(network.last_join.ssid, network.last_join.error ?? "")}</p>
+            {/if}
+            <div><Button small onclick={() => openSheet("ap")}>{t.network.apOpen}</Button></div>
+            <Tailscale />
+          </div>
+        {:else}
+          <p>{where}</p>
+        {/if}
+      </div>
+    {:else}
+      <Tailscale />
     {/if}
     {#if auth.owner}
       {#if error && sheet === null}<p class="error">{error}</p>{/if}
       {#if note}<p class="muted" role="status">{note}</p>{/if}
     {/if}
-  </Section>
+  </Card>
 
   {#if sheet === "rename"}
     <Sheet title={t.network.rename} onclose={closeSheet}>
@@ -269,8 +315,9 @@
           bind:value={name}
           required
           maxlength={63} />
+        <Banner icon="alert" tone="warning">{t.boxView.mayLose(`http://${hostName(name) ?? hostname}.local`)}</Banner>
         {#if error}<p class="error">{error}</p>{/if}
-        <div><Button variant="primary" type="submit" busy={busy === "rename"}>{t.network.save}</Button></div>
+        <div><Button variant="primary" type="submit" busy={busy === "rename"}>{t.boxView.confirmChange}</Button></div>
       </form>
     </Sheet>
   {:else if sheet === "join"}
@@ -316,52 +363,110 @@
 {/if}
 
 <style>
-  .name {
+  .hostname {
+    padding: 0 var(--space-2);
+    font-size: 13px;
+  }
+  .confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--warning-container);
+    color: var(--on-warning-container);
+  }
+  .confirm p {
+    flex: 1 1 16rem;
+  }
+  .confirm-buttons {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+  .column {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
+    min-width: 0;
   }
-  .line {
+  .column-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    font-size: 17px;
+    gap: var(--space-2);
+    min-height: 30px;
   }
-  .where {
+  h3 {
+    margin: 0;
+  }
+  .interface {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
-    font-size: 17px;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
   }
-  .buttons {
+  .interface-text {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
   }
-  .subsection {
-    margin: var(--space-2) 0 0;
+  .strong {
+    font-weight: 600;
   }
-  .rows {
+  .known-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .known {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: 44px;
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+  }
+  .known.current,
+  .known.joining {
+    background: var(--raised);
+  }
+  .known-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .current .known-name {
+    font-weight: 600;
   }
   .form {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
   }
-  .interface {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding-bottom: var(--space-3);
-  }
   .error {
     color: var(--error);
     overflow-wrap: anywhere;
+  }
+  @media (min-width: 1000px) {
+    .columns {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 </style>

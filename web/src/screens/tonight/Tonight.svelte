@@ -119,7 +119,7 @@
             : t.tonight.notConnected,
         done: connected,
         action: t.tonight.openRig,
-        route: { screen: "rig" },
+        route: { screen: "profiles" },
         blockers: [],
       },
     ];
@@ -244,7 +244,7 @@
 </div>
 
 {#snippet nightCard()}
-  <Section scope="tonight" id="night" title={nightTitle} summary={leftText} open={open("night")} ontoggle={toggle("night")}>
+  <Section id="night" title={nightTitle} summary={leftText} open={open("night")} ontoggle={toggle("night")}>
     {#if almanac}
       <NightBar {almanac} {now} />
       <div class="facts">
@@ -281,7 +281,7 @@
     {:else if tonight.missingSite}
       <p class="muted">{t.tonight.noSite}</p>
       {#if auth.owner}
-        <div><Button onclick={() => router.go({ screen: "rig", section: "site" })}>{t.tonight.openRig}</Button></div>
+        <div><Button onclick={() => router.go({ screen: "system", section: "site" })}>{t.tonight.openSites}</Button></div>
       {/if}
     {:else if tonight.error}
       <p class="muted">{errorText(tonight.error, t)}</p>
@@ -294,7 +294,6 @@
 
 {#snippet preparationCard()}
   <Section
-    scope="tonight"
     id="preparation"
     title={t.tonight.checklist}
     summary={t.tonight.prepared(steps.filter((step) => step.done).length, steps.length)}

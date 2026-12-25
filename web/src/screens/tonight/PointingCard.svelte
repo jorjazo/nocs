@@ -105,7 +105,7 @@
   });
 </script>
 
-<Section scope="tonight" id="pointing" title={t.tonight.pointing.title} {summary} {open} {ontoggle}>
+<Section id="pointing" title={t.tonight.pointing.title} {summary} {open} {ontoggle}>
   {#if !mount}
     <p class="muted">{t.tonight.pointing.noMountBody}</p>
   {:else}

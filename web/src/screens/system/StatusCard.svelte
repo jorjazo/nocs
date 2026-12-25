@@ -1,18 +1,19 @@
 <script lang="ts">
-  // Rig → The box → Status: its health for everyone; for the owner, restart, shut
-  // down and the diagnostics bundle (ADR 0027). The box's name is under Network;
-  // updates and the restarts of INDI and PHD2 have sections of their own.
+  // System → Status: the box's health for everyone (the CPU, its memory and
+  // temperature first); for the owner, restart, shut down and the diagnostics bundle
+  // (ADR 0027). The box's name is under Network; the restarts of INDI and PHD2 are
+  // on Profiles.
   import Banner from "../../components/Banner.svelte";
-  import Button from "../../components/Button.svelte";
+  import Card from "../../components/Card.svelte";
   import ConfirmButton from "../../components/ConfirmButton.svelte";
-  import Section from "../../components/Section.svelte";
+  import Icon from "../../components/Icon.svelte";
   import { ApiError, DIAGNOSTICS_URL, powerOff, reboot } from "../../lib/api";
   import { auth } from "../../lib/auth.svelte";
   import { errorText } from "../../lib/errors";
   import { formatBytes, formatDecimal, formatPlain, formatTemperature, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { systemAttention } from "../../lib/rigsections";
+  import { systemAttention } from "../../lib/sections";
 
   const t = $derived(i18n.t);
   const locale = $derived(i18n.locale);
@@ -30,14 +31,24 @@
   });
   const can = (op: string) => auth.owner && (system?.operations.includes(op) ?? false);
 
+  // The three that move, as tiles.
+  const tiles = $derived.by(() => {
+    if (!health) return [];
+    const items: { key: string; label: string; value: string }[] = [];
+    if (health.cpu_used !== null) items.push({ key: "cpu", label: t.boxView.cpu, value: `${health.cpu_used} %` });
+    if (health.memory_used !== null) {
+      items.push({ key: "memory", label: t.system.memory, value: `${health.memory_used} %` });
+    }
+    if (health.cpu_temperature !== null) {
+      items.push({ key: "temperature", label: t.boxView.temperature, value: formatTemperature(health.cpu_temperature, locale, 0) });
+    }
+    return items;
+  });
+
   const readouts = $derived.by(() => {
     if (!health) return [];
     const items: { label: string; value: string; low?: boolean }[] = [];
-    if (health.cpu_temperature !== null) {
-      items.push({ label: t.system.temperature, value: formatTemperature(health.cpu_temperature, locale, 0) });
-    }
     if (health.fan !== null) items.push({ label: t.system.fan, value: t.system.rpm(formatPlain(health.fan, locale)) });
-    if (health.memory_used !== null) items.push({ label: t.system.memory, value: `${health.memory_used} %` });
     if (health.disk_free !== null) {
       items.push({ label: t.system.disk, value: t.system.free(formatBytes(health.disk_free, locale)) });
     }
@@ -54,13 +65,6 @@
     return items;
   });
 
-  // Closed, the header gives the readouts that move: the CPU and the memory.
-  const headline = $derived(
-    readouts
-      .filter((item) => item.label === t.system.temperature || item.label === t.system.memory)
-      .map((item) => `${item.label} ${item.value}`)
-      .join(" · ") || null,
-  );
   const attention = $derived(systemAttention(system));
 
   // -- Actions --------------------------------------------------------------------
@@ -99,11 +103,15 @@
 </script>
 
 {#if system}
-  <Section
-    id="system"
+  <Card
+    id="status"
     title={t.system.title}
-    summary={headline}
-    status={attention ? { tone: attention === "problem" ? "error" : "warning", text: t.rig.attention[attention] } : null}>
+    subtitle="{system.hostname}.local"
+    status={attention
+      ? { tone: attention === "problem" ? "error" : "warning", text: t.rig.attention[attention] }
+      : health
+        ? { tone: "ok", text: t.header.health.ok }
+        : null}>
     {#each health?.warnings ?? [] as warning (warning)}
       <Banner icon="alert" tone={warning === "under_voltage" ? "error" : "warning"}>{t.system.warnings[warning]}</Banner>
     {/each}
@@ -111,11 +119,21 @@
       <p class="muted">{t.system.underVoltageSeen(formatTime(health.under_voltage_seen, locale))}</p>
     {/if}
 
+    {#if tiles.length > 0}
+      <dl class="tiles">
+        {#each tiles as item (item.key)}
+          <div class="tile">
+            <dt class="caption muted">{item.label}</dt>
+            <dd class="mono">{item.value}</dd>
+          </div>
+        {/each}
+      </dl>
+    {/if}
     {#if readouts.length > 0}
       <dl class="readouts">
-        {#each readouts as item (item.label)}
+        {#each readouts as item, i (i)}
           <div class="readout-item">
-            <dt class="label muted">{item.label}</dt>
+            <dt class="caption muted">{item.label}</dt>
             <dd class="mono" class:low={item.low}>{item.value}</dd>
           </div>
         {/each}
@@ -123,17 +141,31 @@
     {/if}
 
     {#if auth.owner}
+      <div class="diagnostics">
+        <div>
+          <p class="strong">{t.boxView.diagnostics}</p>
+          <p class="caption muted">{t.system.diagnosticsHint}</p>
+        </div>
+        <a class="download" href={DIAGNOSTICS_URL} download><Icon name="download" size={18} />{t.system.diagnostics}</a>
+      </div>
+
       {#if can("power.reboot") || can("power.poweroff")}
-        <div class="buttons">
-          {#if can("power.reboot")}
+        <div class="power">
+          {#if refused === "restart"}
+            <ConfirmButton small label={t.system.restartAnyway} confirmLabel={t.system.confirmRestart} onconfirm={() => restart(true)} />
+          {:else if can("power.reboot")}
             <ConfirmButton
+              small
               label={t.system.restart}
               confirmLabel={t.system.confirmRestart}
               busy={busy === "restart"}
               onconfirm={() => restart()} />
           {/if}
-          {#if can("power.poweroff")}
+          {#if refused === "shutDown"}
+            <ConfirmButton small label={t.system.shutDownAnyway} confirmLabel={t.system.confirmShutDown} onconfirm={() => shutDown(true)} />
+          {:else if can("power.poweroff")}
             <ConfirmButton
+              small
               label={t.system.shutDown}
               confirmLabel={t.system.confirmShutDown}
               busy={busy === "shutDown"}
@@ -141,29 +173,39 @@
           {/if}
         </div>
       {:else}
-        <p class="muted">{t.system.noPower}</p>
+        <p class="caption muted">{t.system.noPower}</p>
       {/if}
       {#if error}<p class="error">{error}</p>{/if}
-      {#if refused === "restart"}
-        <ConfirmButton label={t.system.restartAnyway} confirmLabel={t.system.confirmRestart} onconfirm={() => restart(true)} />
-      {:else if refused === "shutDown"}
-        <ConfirmButton label={t.system.shutDownAnyway} confirmLabel={t.system.confirmShutDown} onconfirm={() => shutDown(true)} />
-      {/if}
       {#if done}<p class="muted" role="status">{t.system[done]}</p>{/if}
-
-      <div class="diagnostics">
-        <a href={DIAGNOSTICS_URL} download>{t.system.diagnostics}</a>
-        <span class="caption muted">{t.system.diagnosticsHint}</span>
-      </div>
     {/if}
-  </Section>
+  </Card>
 {/if}
 
 <style>
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin: 0;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .tile dd {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
   .readouts {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: var(--space-3) var(--space-4);
+    gap: var(--space-2) var(--space-4);
     margin: 0;
   }
   .readout-item {
@@ -173,33 +215,47 @@
   }
   dd {
     margin: 0;
-    font-size: 17px;
-    line-height: 24px;
   }
   .low {
     color: var(--error);
   }
-  .buttons {
+  .diagnostics {
     display: flex;
-    gap: var(--space-3);
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .strong {
+    font-weight: 600;
+  }
+  .download {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 30px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .power {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line);
   }
   .error {
     color: var(--error);
     overflow-wrap: anywhere;
-  }
-  .diagnostics {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding-top: var(--space-2);
-  }
-  .diagnostics a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--touch);
-    color: var(--accent);
-    font-weight: 600;
-    text-decoration: none;
   }
 </style>

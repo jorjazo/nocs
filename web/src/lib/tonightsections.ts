@@ -3,7 +3,7 @@
 // keeps which are open, except the checklist's: it opens on top while something is
 // left to do, and closes at the bottom once all is done.
 
-import { parseOpen, type OpenSections } from "./rigsections.ts";
+import { parseOpen, type OpenSections } from "./sections.ts";
 
 export const TONIGHT_SECTIONS = [
   "preparation",

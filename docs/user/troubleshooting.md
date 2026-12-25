@@ -1,7 +1,7 @@
 # Troubleshooting
 
-When a problem is not listed here, download the **diagnostics** (Rig → The
-box → Status → Download diagnostics) and attach the zip to a report. It holds the
+When a problem is not listed here, download the **diagnostics** (System →
+Status → Download diagnostics) and attach the zip to a report. It holds the
 versions, the state and the last day of logs. It includes your site and your
 equipment, so check it before posting it publicly.
 
@@ -20,7 +20,7 @@ ones, or put the devices that do not need USB 3 on the USB 2 ports.
 - On another network, some phones do not resolve `.local` names. Find the box's
   address in your router, or plug in a network cable and try again.
 - With two boxes on one network, the second one may answer as `nocs-2.local`. Give
-  each its own name (Rig → The box → Network → Rename…).
+  each its own name (System → Network → Change, next to the box's name).
 
 **The box drops off the home Wi-Fi for a minute.** The box noticed that its Wi-Fi had
 stopped passing traffic while still connected, and joined the network again. Once in a
@@ -31,7 +31,7 @@ it altogether.
 **The phone keeps leaving the box's Wi-Fi.** The phone prefers networks with
 internet. Turn off "switch to mobile data" (Android) or "Wi-Fi assist" (iOS), or
 answer "stay connected" when the phone asks. With a USB Wi-Fi adapter, make one
-interface the access point and the other the station (Rig → Network): the access
+interface the access point and the other the station (System → Network): the access
 point then has the home network's internet whenever the station is on it.
 
 **I renamed the box and the app asks me to pair again.** A phone is paired with the
@@ -39,11 +39,11 @@ name it used: after a rename, open `http://<new name>.local` and pair it with yo
 passphrase.
 
 **Tailscale gives no sign-in link.** The box needs the internet to join a tailnet:
-join your home Wi-Fi first (Rig → Network). Once joined, it stays on the tailnet
+join your home Wi-Fi first (System → Network). Once joined, it stays on the tailnet
 wherever it has the internet; at a dark site without it, use the box's own Wi-Fi.
 
 **"Pair with Tailscale" does not show up.** Open the box by its tailnet address (the
-one Rig → Tailscale shows, or its `100.x` address), not `nocs.local`, from a device
+one System → Network → Tailscale shows, or its `100.x` address), not `nocs.local`, from a device
 signed in to the same Tailscale account that put the box on the tailnet. A tagged
 box (Tailscale's ACL tags) has no owner: pair with the passphrase.
 
@@ -53,11 +53,11 @@ how many a name gets in a week. After renaming the box, turn HTTPS on again: the
 certificate is for its name.
 
 **There is no Share button, or "From this device".** Browsers allow them only over
-HTTPS: turn it on in Rig → Tailscale and open the box by the `https://` address. Some
+HTTPS: turn it on in System → Network → Tailscale and open the box by the `https://` address. Some
 browsers cannot share pictures at all.
 
 **I forgot the box's Wi-Fi password.** Reach the box another way (your home Wi-Fi, if
-it knows it, or a network cable) and set a new one on Rig → Network → Access point.
+it knows it, or a network cable) and set a new one on System → Network → Access point….
 Otherwise, write the image again.
 
 **I forgot the owner passphrase.** Paired phones keep working: nothing needs it until
@@ -71,6 +71,9 @@ sudo rm /var/lib/nocs/config/auth.json && sudo systemctl restart nocsd
 The next visit sets a new passphrase; every device has to pair again.
 
 ## Warnings in the app
+
+The box's name, at the right of every view's header, says **Nominal**, **Check** or
+**Problem**; System → Status says why.
 
 **"The power supply is too weak".** The Pi gets less than 5 V. It may slow down,
 lose USB devices or damage its card. Use the official 27 W supply, or a 5 V / 5 A
@@ -88,7 +91,7 @@ the Pi's clock starts wherever it stopped. Open the app once at the start of the
 
 ## Devices
 
-**A device does not connect.** Rig shows why next to it. Check the cable and its
+**A device does not connect.** Profiles shows why on its card. Check the cable and its
 power, and that the profile names the right driver. A mount or a power box whose port
 is not in the profile is looked for on every serial port when it connects ("Looking
 for its port"); "answered on none of … serial ports" means it is unplugged, switched
@@ -96,11 +99,11 @@ off, or needs another driver. If you moved it to another USB-serial adapter, cho
 **Found when connecting** as its port in the profile, or press **Detect**.
 
 **INDI "Not answering".** NOCS restarts indiserver by itself after about a minute;
-you can also restart it on Rig → Devices → Restart INDI. Every device
+you can also restart it on Profiles → Devices and connection → Restart INDI. Every device
 reconnects; an exposure in progress is lost.
 
-**A device stops answering** (Error or Offline while the rig is connected). Rig
-offers **Restart driver** under it, and **Power cycle** when the profile says which
+**A device stops answering** (Error or Offline while the rig is connected). Its
+card on Profiles opens a sheet with **Restart driver**, and **Power cycle** when the profile says which
 power box output feeds it: the output goes off for 5 seconds, then the driver
 restarts. A running sequence does both by itself before retrying (first the driver,
 then the power), and lists them in its events. The mount is never power cycled: it
@@ -115,7 +118,7 @@ comes back, look for USB trouble on the guide camera (cable, hub, the bandwidth 
 shares with the main sensor on a Duo) in PHD2's debug log (`/var/lib/nocs/Documents/PHD2/`)
 and the INDI log.
 
-**A USB drive is "Not mounted".** Rig shows why: NOCS reads FAT, exFAT, NTFS, ext4,
+**A USB drive is "Not mounted".** System → Storage shows why: NOCS reads FAT, exFAT, NTFS, ext4,
 btrfs and XFS. An ejected drive is powered off and usually leaves the list: plug it
 in again to use or format it. A blank drive, or one in another format (APFS, say),
 can be made usable with **Format…** next to it: that erases everything on it and
@@ -124,8 +127,8 @@ to format it: **Format…** unmounts it first.
 
 ## Updates
 
-Updates need internet: join a network with internet (Rig → Network → Join a network…),
-then Rig → Updates → **Check now**. The list puts NOCS first (a new version or "Up to
+Updates need internet: join a network with internet (System → Network → Add a network),
+then System → Updates → **Check now**. The list puts NOCS first (a new version or "Up to
 date"), then INDI and PHD2, then the rest of the system as a count with how many are
 security updates; **All N packages** opens every package with its old and new
 version.
@@ -152,7 +155,7 @@ name if you renamed it. If `.local` does not resolve, use its address
 (`\\10.42.0.1\Internal` on its Wi-Fi).
 
 **Windows asks for a user and password, or says it cannot access it.** Windows 11
-refuses guest access: log in as user `nocs`, password `nocs` (shown on Rig). To let it
+refuses guest access: log in as user `nocs`, password `nocs` (shown on System → Storage). To let it
 in as a guest instead, run in an administrator PowerShell on that computer:
 
 ```powershell

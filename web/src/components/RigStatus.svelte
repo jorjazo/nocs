@@ -17,7 +17,7 @@
 
 <!-- Hidden while offline: the last known counts may be stale. -->
 {#if equipment && counts && live.status === "open"}
-  <a class="status" href={href({ screen: "rig" })}>
+  <a class="status" href={href({ screen: "profiles" })}>
     <Chip {tone}>
       {equipment.connection === "connected" || equipment.connection === "connecting"
         ? i18n.t.rig.online(counts.ready, counts.total)

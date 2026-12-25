@@ -15,6 +15,7 @@ from nocs.equipment import (
     DriverRestartError,
     EquipmentBusyError,
     EquipmentService,
+    Optics,
     Profile,
     ProfileError,
     ProfileStore,
@@ -200,10 +201,46 @@ async def test_initial_state_lists_profiles(
 ) -> None:
     make_service(fifo)
     assert equipment(store, "profiles") == {
-        "rig": {"name": "Test rig", "solve_exposure": 2.0, "forecast": None}
+        "rig": {
+            "name": "Test rig",
+            "solve_exposure": 2.0,
+            "forecast": None,
+            "telescope": None,
+            "focal_length": None,
+            "focal_ratio": None,
+            "camera": None,
+            "mount": None,
+        }
     }
     assert equipment(store, "connection") == "disconnected"
     assert equipment(store, "active") is None
+
+
+async def test_lists_each_profile_by_its_optics_and_main_devices(
+    make_service: Factory, store: StateStore, profiles: ProfileStore, fifo: FakeFifo
+) -> None:
+    profiles.put(
+        "wide",
+        Profile(
+            name="Wide",
+            devices={
+                Role.MOUNT: DeviceConfig(driver="indi_lx200am5", model="ZWO AM5"),
+                Role.MAIN_CAMERA: DeviceConfig(driver="indi_asi_ccd", device="ZWO ASI2600MM"),
+            },
+            imaging=Optics(telescope="Askar FRA400", focal_length=400, aperture=72, reducer=0.7),
+        ),
+    )
+    make_service(fifo)
+    assert equipment(store, "profiles", "wide") == {
+        "name": "Wide",
+        "solve_exposure": 2.0,
+        "forecast": None,
+        "telescope": "Askar FRA400",
+        "focal_length": 280.0,
+        "focal_ratio": 3.89,
+        "camera": "ZWO ASI2600MM",
+        "mount": "ZWO AM5",
+    }
 
 
 async def test_adopts_running_drivers(
