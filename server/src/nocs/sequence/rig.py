@@ -436,7 +436,7 @@ class RigExecutor:
             case Aim():
                 return await self._aim()
             case Flats():
-                return await self._flats(action, None)
+                raise TypeError("a flats step goes through RigExecutor.flats")
 
     async def _frame(self, plan: ExposurePlan, row: PlanRow, target: Target | None) -> FrameResult:
         capture = self._parts.capture
@@ -653,12 +653,13 @@ class RigExecutor:
             name = name or goto
         return {"name": name or UNTITLED, "ra": ra, "dec": dec}
 
-    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json] | None:
+    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
         with self._blamed(), _classified(_role(action)):
             return await self._flats(action, kept)
 
-    async def _flats(self, action: Flats, kept: FlatKept | None) -> dict[str, Json]:
-        """A panel's flats of one filter, each exposure found; the group's master."""
+    async def _flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
+        """A panel's flats of one filter, each exposure found and each flat told to
+        ``kept``; then the group's master (the job's message says so meanwhile)."""
         if self._parts.flats is None:
             raise ValueError("the rig cannot take flats")
         plan = FlatPlan(
@@ -670,8 +671,7 @@ class RigExecutor:
         )
 
         def told(flat: KeptFlat) -> None:
-            if kept is not None:
-                kept(flat.frame, flat.exposure)
+            kept(flat.frame, flat.exposure)
 
         done = await self._parts.flats.run(self._context, plan, kept=told)
         frames = done.get("frames")

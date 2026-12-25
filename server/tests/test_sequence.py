@@ -126,7 +126,7 @@ class Rig:
         self.on_frame(self.frames)
         return FrameResult(stars=self.stars(self.frames), hfr=hfr, frame=self.frames)
 
-    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json] | None:
+    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
         self.calls.append(f"flats {action.filter}")
         for done in range(1, action.count + 1):
             await anyio.lowlevel.checkpoint()

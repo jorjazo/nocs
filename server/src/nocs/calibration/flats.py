@@ -190,9 +190,10 @@ class Levels(Protocol):
     def set_level(self, frame_id: int, level: float | None) -> None: ...
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KeptFlat:
-    """A flat just kept, for whoever follows the wizard's progress (a sequence)."""
+    """A flat just kept, for a caller that follows the flats as they are taken (a
+    sequence's flats step)."""
 
     filter: str | None
     done: int
@@ -201,7 +202,7 @@ class KeptFlat:
     exposure: float
     level: float
     frame: int | None
-    """Its catalog id."""
+    """Its catalog id; None when storage gave none."""
 
 
 @dataclass(slots=True)
@@ -292,7 +293,7 @@ class FlatsService:
         kept: Callable[[KeptFlat], None] | None = None,
     ) -> dict[str, Json]:
         """Take the plan's flats inside ``context``'s job; what each filter got. ``kept``
-        hears of each flat as it is kept."""
+        hears of each flat as it is kept; its failures are logged, never the flats'."""
         wanted = list(plan.filters)
         progress = [_Progress(f.filter, f.count) for f in wanted]
         self._message = None
@@ -434,8 +435,9 @@ class FlatsService:
             progress.level = level
             if abs(level - target) <= band:
                 captured = await self._capture.keep(context, CAMERA, shot, label)
-                frame = captured.result.get("id")
-                if isinstance(frame, int):
+                found = captured.result.get("id")
+                frame = found if isinstance(found, int) else None
+                if frame is not None:
                     self._levels.set_level(frame, round(level, 1))
                     progress.frames.append(frame)
                 progress.done += 1
@@ -443,14 +445,17 @@ class FlatsService:
                 misses = 0
                 if kept is not None:
                     flat = KeptFlat(
-                        wanted.filter,
-                        progress.done,
-                        progress.count,
-                        exposure,
-                        level,
-                        frame if isinstance(frame, int) else None,
+                        filter=wanted.filter,
+                        done=progress.done,
+                        count=progress.count,
+                        exposure=exposure,
+                        level=level,
+                        frame=frame,
                     )
-                    kept(flat)
+                    try:
+                        kept(flat)
+                    except Exception:  # the caller's bookkeeping, not the flats, failed
+                        log.exception("flats: telling of %s %d", name, progress.done)
             else:
                 shot.path.unlink(missing_ok=True)
                 misses += 1

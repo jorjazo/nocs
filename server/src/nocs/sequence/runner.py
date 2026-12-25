@@ -158,7 +158,7 @@ class Scheduler(Protocol):
 
 
 type FlatKept = Callable[[int | None, float], None]
-"""Told of each flat a flats step keeps: its catalog id and exposure."""
+"""Told of each flat a flats step keeps: its catalog id (or None) and exposure."""
 
 
 class Executor(Protocol):
@@ -172,9 +172,10 @@ class Executor(Protocol):
         """Take and keep one frame of ``row``; the wheel already holds its filter."""
         ...
 
-    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json] | None:
+    async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
         """Take a flats step, calling ``kept`` with each flat kept (its catalog id and
-        exposure); what came of it goes to the session's events."""
+        exposure); what came of it goes to the session's events. ``action`` never gets
+        a ``Flats``."""
         ...
 
     async def paused(self) -> None:
@@ -483,8 +484,8 @@ class Runner:
         self._prompt: Prompt | None = None
         """The prompt the run waits on."""
         self._flats: dict[PathKey, int] = {}
-        """Flats kept by each flats step of this run, in its latest attempt: the step's
-        progress (a restart takes the step again from the start)."""
+        """Flats kept by each flats step in its latest attempt (a retry starts again at
+        0). Not in the checkpoint: after a restart the step is taken from the start."""
 
     # -- control --------------------------------------------------------------------
 
@@ -690,7 +691,7 @@ class Runner:
         await self._save()
         return True
 
-    async def _take_flats(self, action: Flats, path: PathKey) -> dict[str, Json] | None:
+    async def _take_flats(self, action: Flats, path: PathKey) -> dict[str, Json]:
         """One attempt at a flats step: each flat kept counts in its progress and the
         session's events, as an exposure plan's frames do."""
         self._flats[path] = 0
