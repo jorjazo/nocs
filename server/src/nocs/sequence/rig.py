@@ -691,6 +691,8 @@ class RigExecutor:
             else:
                 if master:
                     result.update(master)
+            finally:
+                self._context.progress(None)
         return result
 
     def _mount(self) -> MountControl:
