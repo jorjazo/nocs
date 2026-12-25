@@ -1,6 +1,7 @@
 <?xml version="1.0" standalone='no'?>
 <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
-<!-- NOCS (ADR 0028): browsers and apps that look for web servers find the box. -->
+<!-- NOCS: browsers and apps that look for web servers find the box (the Android
+     app looks for nocs-app.service's _nocs._tcp). -->
 <service-group>
   <name replace-wildcards="yes">NOCS on %h</name>
   <service>

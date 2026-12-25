@@ -66,4 +66,6 @@ class Settings(BaseSettings):
     storage_dir: Path | None = None
     """The internal storage destination (ADR 0013); defaults to the data directory."""
     web_dir: Path | None = None
+    android_apk: Path | None = None
+    """The Android app the box offers its owner's phone (``GET /api/android.apk``)."""
     log_level: str = "info"

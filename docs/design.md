@@ -64,7 +64,7 @@ Principles:
 ## 3. System overview
 
 ```
-┌──────────────── Clients: PWA in any browser (phone / tablet / desktop) ───────────────┐
+┌──── Clients: PWA in any browser (phone / tablet / desktop), or the Android app ──────┐
 │  Svelte + TypeScript · touch-first · night mode · i18n (en, es) · no local state       │
 └───────────────┬───────────────────────────────┬───────────────────────┬───────────────┘
         REST (commands, config)      WebSocket (state, events)    HTTP (previews, files)
@@ -151,6 +151,46 @@ possible:
   commands.
 - Red night mode as a first-class theme; i18n from day one (English, Spanish).
 - Designed from mockups of the key flows before implementation (see roadmap).
+
+### 4.3.1 Android app
+
+`android/`: a thin native app (Kotlin, Android 10 and later) around the same web
+client, for what a page on plain HTTP cannot do. Android only for now; iOS may follow
+the same way (a Swift shell), with fewer powers in the background.
+
+- **The web client comes from the box.** A WebView opens the box's own pages, so the
+  app never runs another version of the client than its box; pairing is the web's
+  (its cookie, kept by the WebView). The page finds `window.NocsAndroid`
+  (`web/src/lib/android.ts`): keeping the screen on, the app's settings.
+- **Finding boxes.** The appliance announces `_nocs._tcp` over mDNS, named after its
+  hostname (`packaging/appliance`: avahi's `nocs-app.service`); the app lists the
+  boxes it finds (each asked `GET /api/health`, which names the box) and those it
+  opened before, opens the last one at once, and takes an address typed in (a PC,
+  Tailscale). It opens a box by its mDNS name when the phone resolves it, since
+  pairings belong to the name, else by its IP address.
+- **Notices with the phone locked.** `nocs.notices` follows the state and turns some
+  changes into notices: an exposure (or series) of Explore's done or failed, a
+  group of a sequence or the plan done, a sequence or the plan completed or failed
+  (at dawn said; stopped by its user, nothing), guiding lost for 30 s, a device of the
+  connected profile lost (or indiserver), the frames' destination under 2 GB or
+  unable to save, and astronomical dawn at the active site. Changes already there at
+  nocsd's start are not notices. The owner's WebSocket `/api/notices` sends what runs
+  (`activity`), every notice as it comes, and pings; a client that reconnects says
+  the last notice it holds (and nocsd's `boot`) and gets what it missed.
+- **The watch.** A foreground service keeps that WebSocket open while a box is open
+  in the app, and in the background while something runs (a sequence, the plan,
+  guiding, an exposure) and two minutes more; it gives up on a box out of reach after
+  30 minutes. It tells a box out of reach for a minute while something ran, and its
+  return. The app asks, once, to be left out of Android's battery optimization,
+  which would cut the connection with the phone asleep. Each kind of notice can be
+  turned off in the app's settings.
+- **On the box's own Wi-Fi** (no internet) Android sends connections over mobile
+  data: while the app talks to a box on the local network (an mDNS name, a private or
+  link-local address) the whole process is bound to Wi-Fi.
+- **Distribution.** An APK, signed with the repository's key in CI (`android/release.sh`):
+  attached to each GitHub release, and in the nocs package, whose box offers it to
+  its owner's browser (`GET /api/android.apk`, public; `Health.android_app` says
+  whether there is one). Google Play may come later.
 
 ### 4.4 External engines
 

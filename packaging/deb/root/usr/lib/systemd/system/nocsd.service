@@ -16,6 +16,7 @@ Environment=NOCS_PORT=8000
 Environment=NOCS_CONFIG_DIR=/var/lib/nocs/config
 Environment=NOCS_DATA_DIR=/var/lib/nocs
 Environment=NOCS_WEB_DIR=/opt/nocs/web
+Environment=NOCS_ANDROID_APK=/opt/nocs/android/nocs.apk
 Environment=NOCS_INDI_FIFO=/run/indi/fifo
 Environment=NOCS_INDI_UPLOAD_DIR=/var/lib/nocs/indi-uploads
 Environment=NOCS_PHD2_SETTINGS=/var/lib/nocs/phd2.phd

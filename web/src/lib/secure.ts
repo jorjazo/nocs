@@ -1,12 +1,16 @@
 // What browsers keep for secure contexts (HTTPS, through Tailscale): the clipboard,
 // sharing, the device's location and keeping the screen on. Over plain HTTP, which is
-// how the box is reached on its own network, the app leaves them out.
+// how the box is reached on its own network, the app leaves them out; the Android
+// app keeps the screen on itself.
+
+import { androidApp } from "./android.ts";
 
 export const canCopy = (): boolean => window.isSecureContext && "clipboard" in navigator;
 
 export const canLocate = (): boolean => window.isSecureContext && "geolocation" in navigator;
 
-export const canKeepAwake = (): boolean => window.isSecureContext && "wakeLock" in navigator;
+export const canKeepAwake = (): boolean =>
+  androidApp() !== null || (window.isSecureContext && "wakeLock" in navigator);
 
 // Sharing pictures: some browsers share only text, or nothing.
 export function canShareImages(): boolean {

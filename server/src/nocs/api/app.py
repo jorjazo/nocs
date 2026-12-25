@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import socket
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
@@ -37,6 +38,7 @@ from nocs.api.finder import finder_router
 from nocs.api.guiding import guiding_router
 from nocs.api.https import HttpsMiddleware
 from nocs.api.mount import mount_router
+from nocs.api.notices import notices_router
 from nocs.api.observers import observer_patch, observer_state
 from nocs.api.plan import plan_router
 from nocs.api.power import power_router
@@ -129,6 +131,7 @@ from nocs.imaging.worker import ImageWorker
 from nocs.indi.drivers import DriverControlError, DriverFifo, load_catalog
 from nocs.jobs import JobManager, ResourceBusyError
 from nocs.mount.service import MountNotReadyError, MountService
+from nocs.notices import NoticeService
 from nocs.plan import PlanService
 from nocs.pointing import CenteringService, PointingService, SavedFrames
 from nocs.power.service import (
@@ -197,6 +200,11 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     fifo = DriverFifo(settings.indi_fifo) if settings.indi_fifo is not None else None
     auth = AuthStore(settings.config_dir / "auth.json")
     sockets = Sockets(store)
+    android_apk = (
+        settings.android_apk
+        if settings.android_apk is not None and settings.android_apk.is_file()
+        else None
+    )
     # Created in the lifespan: they publish to the store and spawn tasks on its loop.
     services = _Services()
     tailscale = TailscaleService(
@@ -306,6 +314,10 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     def sites() -> SiteService:
         assert services.sites is not None
         return services.sites
+
+    def notices() -> NoticeService:
+        assert services.notices is not None
+        return services.notices
 
     def video() -> VideoService:
         assert services.video is not None
@@ -632,6 +644,13 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
         # once now, in a thread, so a site's validation never waits on the card.
         zones_task = asyncio.create_task(anyio.to_thread.run_sync(known_zones), name="zones")
         preparation_task = asyncio.create_task(services.preparation.run(), name="preparation")
+        services.notices = NoticeService(
+            store,
+            now=services.clock.now,
+            time_known=lambda: clock().known,
+            place=sequence_place,
+        )
+        notices_task = asyncio.create_task(services.notices.run(), name="notices")
         watchdog_task = asyncio.create_task(watchdog.run(), name="systemd-watchdog")
         recovery_task = asyncio.create_task(
             services.sequences.recover(connect_rig, rig_ready), name="sequence-recovery"
@@ -646,6 +665,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
                 await stacking().close()
             for background in (
                 preparation_task,
+                notices_task,
                 stacking_task,
                 recovery_task,
                 watchdog_task,
@@ -713,6 +733,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     app.include_router(visit_router(pictures, video))
     app.include_router(stacking_router(stacking, storage))
     app.include_router(video_router(video, lambda: explore_allowed("Video")))
+    app.include_router(notices_router(notices, sockets, lambda: clock().now()))
 
     @app.get("/api/autofocus/runs")
     async def focus_runs(  # pyright: ignore[reportUnusedFunction]
@@ -736,7 +757,20 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
 
     @app.get("/api/health")
     async def health() -> Health:  # pyright: ignore[reportUnusedFunction]
-        return Health(version=__version__, indi_connected=bridge.client is not None)
+        return Health(
+            version=__version__,
+            indi_connected=bridge.client is not None,
+            name=socket.gethostname(),
+            android_app=android_apk is not None,
+        )
+
+    @app.get("/api/android.apk")
+    async def android_app() -> FileResponse:  # pyright: ignore[reportUnusedFunction]
+        if android_apk is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "this box has no Android app")
+        return FileResponse(
+            android_apk, media_type="application/vnd.android.package-archive", filename="nocs.apk"
+        )
 
     @app.get("/api/state")
     async def state(request: Request) -> StateSnapshot:  # pyright: ignore[reportUnusedFunction]
@@ -1177,6 +1211,7 @@ class _Services:
     stacking: LiveStackService | None = None
     masters: GroupMasterService | None = None
     video: VideoService | None = None
+    notices: NoticeService | None = None
 
 
 def _iso(time: datetime) -> str:

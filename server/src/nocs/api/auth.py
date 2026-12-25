@@ -56,6 +56,7 @@ type Access = Literal["public", "observer", "owner"]
 # Everything under /api not listed here needs the owner (default deny).
 _PUBLIC = {
     ("GET", "/api/health"),
+    ("GET", "/api/android.apk"),
     ("GET", "/api/auth"),
     ("POST", "/api/auth/setup"),
     ("POST", "/api/auth/pair"),

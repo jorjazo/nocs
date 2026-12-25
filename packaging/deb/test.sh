@@ -58,6 +58,10 @@ done
 [[ $(stat -c %U /var/lib/nocs /var/lib/nocs/config) == $'nocs\nnocs' ]] || fail "/var/lib/nocs is not nocs's"
 id -nG nocs | grep -qw dialout || fail "nocs is not in dialout"
 curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/ | grep -q '<div id="app">' || fail "no web app"
+if [[ -f /opt/nocs/android/nocs.apk ]]; then
+    health | grep -q '"android_app":true' || fail "nocsd does not offer the Android app it has"
+    curl -fsS -o /dev/null -H 'Host: localhost' http://127.0.0.1:8000/api/android.apk || fail "no Android app to download"
+fi
 # nocsd listens for Tailscale's HTTPS where only root (and it) gets in, and believes
 # only what Tailscale says there.
 [[ $(stat -c '%U %a' /run/nocsd) == 'nocs 700' ]] || fail "/run/nocsd is not only nocs's"
