@@ -2,6 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 """Mount control through the API, against the telescope simulator (ADR 0015)."""
 
+import logging
 import os
 import time
 from collections.abc import Callable, Iterator
@@ -325,7 +326,10 @@ def test_park_home_and_unpark(api: TestClient) -> None:
     assert state(api)["jobs"][job]["state"] == "succeeded", state(api)["jobs"][job]
 
 
-def test_connecting_a_parked_mount_unparks_it(api: TestClient) -> None:
+def test_connecting_a_parked_mount_unparks_it(
+    api: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "nocs.mount.service")
     simulator(api, "TELESCOPE_PARK_OPTION", {"PARK_CURRENT": True})
     time.sleep(0.5)
     job = api.post("/api/mount/park").json()["job"]
@@ -337,6 +341,8 @@ def test_connecting_a_parked_mount_unparks_it(api: TestClient) -> None:
     assert response.status_code == 202
     wait(api, lambda s: s["mount"] is not None and s["mount"]["site_sent"])
     wait(api, lambda s: not s["mount"]["parked"] and not s["mount"]["parking"], timeout=15)
+    # Not only a driver that had yet to say it was parked.
+    assert "was parked: unparked on connecting" in caplog.text
 
 
 def _age(text: str) -> float:

@@ -252,13 +252,14 @@ async def test_tracking_on_after_an_abort_is_a_real_change(
 
 
 class _Rig:
-    """Stands in for the bridge, the equipment (its mount ready) and the sites (none)."""
+    """Stands in for the bridge, the equipment (its mount ready) and the sites."""
 
     active = None
 
-    def __init__(self, client: FakeClient, *, unpark: bool) -> None:
+    def __init__(self, client: FakeClient, *, unpark: bool, site: Location | None) -> None:
         self.client = client
         self.unpark = unpark
+        self.site = site
 
     def watch(self, listener: Callable[..., None]) -> Callable[[], None]:
         return lambda: None
@@ -272,14 +273,20 @@ class _Rig:
     def take_unpark(self) -> bool:
         return self.unpark
 
-    def location(self) -> None:
-        return None
+    def location(self) -> Location | None:
+        return self.site
 
 
-def mount_service(client: FakeClient, *, unpark: bool) -> MountService:
+def mount_service(
+    client: FakeClient, *, unpark: bool, site: Location | None = None
+) -> MountService:
+    """With a site, the time is known too."""
     store = StateStore()
-    stub = cast(Any, _Rig(client, unpark=unpark))
-    return MountService(store, JobManager(store), stub, stub, Clock(store), stub)
+    clock = Clock(store)
+    if site is not None:
+        clock.report(datetime.now(UTC))
+    stub = cast(Any, _Rig(client, unpark=unpark, site=site))
+    return MountService(store, JobManager(store), stub, stub, clock, stub)
 
 
 def park_commands(client: FakeClient) -> list[dict[str, str | float | bool]]:
@@ -296,6 +303,33 @@ async def test_a_parked_mount_is_unparked_when_the_owner_connects_it(
     client.update(NAME, "TELESCOPE_PARK", PropertyState.OK, {"PARK": "On", "UNPARK": "Off"})
     await client.wait_for(lambda _: not service.parked(), 1)
     assert park_commands(client) == [{"PARK": False, "UNPARK": True}]
+
+
+async def test_a_mount_gets_the_site_and_the_time_before_it_is_unparked(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    client.update(NAME, "TELESCOPE_PARK", PropertyState.OK, {"PARK": "On", "UNPARK": "Off"})
+    service = mount_service(client, unpark=True, site=SITE)
+    await client.wait_for(lambda _: not service.parked(), 1)
+    sent = [name for _, name, _ in client.sent]
+    assert sent == ["GEOGRAPHIC_COORD", "TIME_UTC", "TELESCOPE_PARK"]
+
+
+async def test_a_mount_the_owner_parks_while_it_gets_the_site_stays_parked(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    client.delete(NAME, "GEOGRAPHIC_COORD")  # a driver slow to define it
+    service = mount_service(client, unpark=True, site=SITE)
+    await anyio.sleep(0.01)
+    service.park()
+    await client.wait_for(lambda _: service.parked(), 1)
+    site = Property(NAME, "GEOGRAPHIC_COORD", PropertyType.NUMBER, state=PropertyState.OK)
+    for key in ("LAT", "LONG", "ELEV"):
+        site.elements[key] = NumberElement(key, key, 0, min=-90, max=360)
+    client.define(site)
+    await anyio.sleep(0.05)
+    assert service.parked()
+    assert park_commands(client) == [{"PARK": True, "UNPARK": False}]
 
 
 async def test_a_mount_that_is_ready_again_by_itself_stays_parked(

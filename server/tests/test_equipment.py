@@ -3,10 +3,12 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from fakes import FakeClient, driver_info, number_property, switch_property
 
+from nocs.clock import Clock
 from nocs.devices import DeviceInterface, DeviceUnresponsive, Focuser
 from nocs.devices import base as devices_base
 from nocs.devices.crop import Crop
@@ -23,10 +25,14 @@ from nocs.equipment import (
 from nocs.equipment import service as service_module
 from nocs.indi import IndiClient, PropertyState
 from nocs.indi.drivers import DriverControlError, DriverFifo
+from nocs.jobs import JobManager
+from nocs.mount import service as mount_module
+from nocs.mount.service import MountService
 from nocs.state import Json, StateStore
 
 FOCUSER_DRIVER = "indi_fake_focus"
 POWER_DRIVER = "indi_fake_power"
+MOUNT_DRIVER = "indi_fake_mount"
 
 
 class FakeBridge:
@@ -67,10 +73,13 @@ class Server:
 
     DEVICES: Mapping[str, tuple[str, str, DeviceInterface]] = {
         FOCUSER_DRIVER: ("Focuser", FOCUSER_DRIVER, DeviceInterface.FOCUSER),
+        MOUNT_DRIVER: ("Mount", MOUNT_DRIVER, DeviceInterface.TELESCOPE),
         POWER_DRIVER: ("Power", POWER_DRIVER, DeviceInterface.POWER | DeviceInterface.WEATHER),
     }
 
     def __init__(self) -> None:
+        self.refuse: set[str] = set()
+        """Devices that cannot connect."""
         self.client = self.new_client()
 
     def new_client(self) -> FakeClient:
@@ -87,11 +96,17 @@ class Server:
     def respond(
         self, client: FakeClient, device: str, name: str, values: Mapping[str, str | float | bool]
     ) -> None:
+        loop = asyncio.get_running_loop()
+        if name == "TELESCOPE_PARK":
+            switches = {k: "On" if v else "Off" for k, v in values.items()}
+            loop.call_soon(client.update, device, name, PropertyState.OK, switches)
         if name != "CONNECTION":
             return
         on = values.get("CONNECT") is True
+        if on and device in self.refuse:
+            loop.call_soon(client.update, device, name, PropertyState.ALERT)
+            return
         update = {"CONNECT": "On" if on else "Off", "DISCONNECT": "Off" if on else "On"}
-        loop = asyncio.get_running_loop()
         # Like real drivers, a closed connection is reported Idle.
         state = PropertyState.OK if on else PropertyState.IDLE
         loop.call_soon(client.update, device, name, state, update)
@@ -99,6 +114,13 @@ class Server:
             # Like real drivers, the focuser defines its properties once connected.
             prop = number_property(device, "ABS_FOCUS_POSITION", FOCUS_ABSOLUTE_POSITION=10)
             loop.call_soon(client.define, prop)
+        if on and device == "Mount":
+            loop.call_soon(
+                client.define, number_property(device, "EQUATORIAL_EOD_COORD", RA=1, DEC=2)
+            )
+            loop.call_soon(client.define, switch_property(device, "ON_COORD_SET", TRACK=True))
+            park = switch_property(device, "TELESCOPE_PARK", PARK=True, UNPARK=False)
+            loop.call_soon(client.define, park)
         if on and device.startswith("Power"):
             loop.call_soon(client.define, number_property(device, "WEATHER_PARAMETERS"))
             loop.call_soon(client.define, switch_property(device, "POWER_CHANNELS"))
@@ -382,6 +404,8 @@ async def test_a_new_profile_is_selected(
     assert statuses(store) == {"focuser": "disconnected", "weather": "disconnected"}
     service.save_profile("rig", profile())  # an edit selects nothing
     assert equipment(store, "active") == profiles.active == "new"
+    service.save_profile("newer", profile())  # another new one takes over
+    assert equipment(store, "active") == profiles.active == "newer"
 
 
 async def test_a_new_profile_leaves_the_one_in_use_selected(
@@ -395,35 +419,111 @@ async def test_a_new_profile_leaves_the_one_in_use_selected(
     server.run(POWER_DRIVER)
     service = make_service(fifo)
     service.connect("rig")
-    await connected(store)
+    await until(store, lambda: equipment(store, "connection") == "connecting")
     service.save_profile("new", profile())
+    await connected(store)
+    service.save_profile("newer", profile())
     assert equipment(store, "active") == profiles.active == "rig"
     assert statuses(store) == {"focuser": "ready", "weather": "ready"}
 
 
-async def test_the_mount_is_to_be_unparked_once_per_connect_of_the_owner(
-    make_service: Factory, store: StateStore, bridge: FakeBridge, server: Server, fifo: FakeFifo
-) -> None:
+@pytest.fixture
+def mount_service(
+    make_service: Factory,
+    store: StateStore,
+    profiles: ProfileStore,
+    bridge: FakeBridge,
+    server: Server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> EquipmentService:
+    """A profile with a parked mount and a focuser, followed by the mount's service."""
+    monkeypatch.setattr(mount_module, "PROPERTY_WAIT", 0.01)  # it has no site nor time
+    monkeypatch.setattr(mount_module, "PARKED_WAIT", 0.05)
+    devices = {
+        Role.MOUNT: DeviceConfig(driver=MOUNT_DRIVER),
+        Role.FOCUSER: DeviceConfig(driver=FOCUSER_DRIVER),
+    }
+    profiles.put("mount", Profile(name="Mount", devices=devices))
+    server.run(MOUNT_DRIVER)
     server.run(FOCUSER_DRIVER)
-    server.run(POWER_DRIVER)
-    service = make_service(fifo)
-    service.connect("rig", unpark=True)
-    service.connect("rig")  # already connecting: changes nothing
-    await connected(store)
-    assert service.take_unpark()
-    assert not service.take_unpark()
+    service = make_service(None)
+    sites = cast(Any, NoSites())
+    MountService(store, JobManager(store), service, bridge, Clock(store), sites)
+    return service
 
+
+class NoSites:
+    active = None
+
+    def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        return lambda: None
+
+    def location(self) -> None:
+        return None
+
+
+def unparked(server: Server) -> bool:
+    return any(name == "TELESCOPE_PARK" for _, name, _ in server.client.sent)
+
+
+async def test_only_the_owner_s_connect_unparks_the_mount(
+    mount_service: EquipmentService, store: StateStore, bridge: FakeBridge, server: Server
+) -> None:
+    mount_service.connect("mount", unpark=True)
+    mount_service.connect("mount")  # already connecting: changes nothing
+    await connected(store)
+    await until(store, lambda: store.get(("mount", "parked")) is False)
+    assert unparked(server)
+
+    # indiserver restarted, with the mount parked since.
     bridge.attach(None)
     client = server.new_client()
+    server.run(MOUNT_DRIVER)
     server.run(FOCUSER_DRIVER)
-    server.run(POWER_DRIVER)
     bridge.attach(client)
     await connected(store)
-    assert not service.take_unpark()
+    await asyncio.sleep(0.1)
+    assert store.get(("mount", "parked")) is True
+    assert not unparked(server)
 
-    service.connect("rig", unpark=True)
-    service.disconnect()  # before the mount was ready
-    assert not service.take_unpark()
+
+async def test_a_mount_that_failed_on_connect_is_not_unparked_by_a_later_restart(
+    mount_service: EquipmentService, store: StateStore, bridge: FakeBridge, server: Server
+) -> None:
+    server.refuse.add("Mount")
+    mount_service.connect("mount", unpark=True)
+    await connected(store)
+    assert statuses(store) == {"mount": "error", "focuser": "ready"}
+
+    server.refuse.clear()
+    bridge.attach(None)
+    client = server.new_client()
+    server.run(MOUNT_DRIVER)
+    server.run(FOCUSER_DRIVER)
+    bridge.attach(client)
+    await connected(store)
+    assert statuses(store) == {"mount": "ready", "focuser": "ready"}
+    await asyncio.sleep(0.1)
+    assert not unparked(server)
+
+
+@pytest.mark.parametrize(("failed", "unparks"), [("Focuser", False), ("Mount", True)])
+async def test_trying_again_unparks_only_a_mount_that_was_not_connected(
+    mount_service: EquipmentService,
+    store: StateStore,
+    server: Server,
+    failed: str,
+    unparks: bool,
+) -> None:
+    server.refuse.add(failed)
+    mount_service.connect("mount")
+    await connected(store)
+    server.refuse.clear()
+    mount_service.connect("mount", unpark=True)
+    await until(store, lambda: equipment(store, "connection") == "connecting")
+    await connected(store)
+    await asyncio.sleep(0.1)
+    assert unparked(server) is unparks
 
 
 async def test_resumes_after_indiserver_reconnects(

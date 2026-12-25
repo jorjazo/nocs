@@ -203,7 +203,7 @@ class EquipmentService:
         """One port search at a time: two would open each other's ports."""
         self._saving = asyncio.Lock()
         self._unpark = False
-        """The owner asked to connect: the mount is to be unparked once it is ready."""
+        """The owner is connecting: the mount is to be unparked if this makes it ready."""
         self._searching: set[str] = set()
         """Devices whose port is being looked for: their refused connections are expected."""
 
@@ -275,8 +275,9 @@ class EquipmentService:
         """Start connecting a profile; progress is published in the state.
 
         Connecting the profile that is already connected retries the roles that are
-        not ready. With ``unpark`` (the owner connects), the mount is left unparked;
-        connections NOCS makes again by itself leave it as it was.
+        not ready. With ``unpark`` (the owner connects), a mount that was not ready is
+        left unparked. One that was, or that is ready only later (its driver or
+        indiserver restarted), stays as it was.
         """
         profile = self._profiles.get(profile_id)
         if profile is None:
@@ -287,12 +288,13 @@ class EquipmentService:
             raise EquipmentBusyError(f"{profile_id} is disconnecting")
         if self._task is not None and not self._task.done():
             return  # already connecting
+        # Retrying another device must not unpark a mount parked since it connected.
+        self._unpark = unpark and self.ready_device(Role.MOUNT) is None
         self._select(profile_id, profile)
-        self._unpark = unpark
         self._spawn(self._connect())
 
     def take_unpark(self) -> bool:
-        """Whether the mount, now ready, is to be unparked: once per ``connect``."""
+        """Whether the mount, just ready, is to be unparked: at most once per ``connect``."""
         unpark, self._unpark = self._unpark, False
         return unpark
 
@@ -481,6 +483,7 @@ class EquipmentService:
             log.exception("connecting %s failed", self._profile_id)
             self._publish_connection(Connection.CONNECTING, f"connecting failed: {e}")
             return
+        self._unpark = False  # taken by now, unless the mount failed
         self._publish_connection(Connection.CONNECTED)
 
     async def _disconnect(self, previous: asyncio.Task[None] | None) -> None:
@@ -934,8 +937,8 @@ class EquipmentService:
     def _select(self, profile_id: str | None, profile: Profile | None) -> None:
         if profile_id == self._profile_id and profile == self._profile:
             return
+        self._profiles.active = profile_id  # first: it can fail (a full disk)
         self._profile_id, self._profile = profile_id, profile
-        self._profiles.active = profile_id
         self._resolved.clear()
         with self._store.transaction():
             self._store.set((*ROOT, "active"), profile_id)

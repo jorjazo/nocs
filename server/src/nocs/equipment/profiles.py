@@ -248,7 +248,7 @@ class ProfileStore:
 
     @property
     def active(self) -> str | None:
-        """The profile last connected or created, kept across restarts."""
+        """The selected profile, kept across restarts."""
         try:
             value = self._active_file.read_text().strip()
         except FileNotFoundError:

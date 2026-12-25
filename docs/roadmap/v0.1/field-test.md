@@ -53,9 +53,9 @@ the phone over the night.
    warning is gone, or frame times are corrected (ADR 0015).
 3. **Cooling.** The camera's target (e.g. −10 °C) with a ramp; watch power and
    temperature meanwhile.
-4. **Mount.** Unpark. Nudge it with the slew pad: the speeds read 0.25x…1440x, and
-   the chosen one is the one it moves at. The dead man's switch stops it when the
-   finger lifts or the Wi-Fi drops.
+4. **Mount.** Connecting left it unparked. Nudge it with the slew pad: the speeds
+   read 0.25x…1440x, and the chosen one is the one it moves at. The dead man's
+   switch stops it when the finger lifts or the Wi-Fi drops.
 
 **Polar alignment (phase 4)**
 
