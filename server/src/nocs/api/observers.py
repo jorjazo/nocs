@@ -95,6 +95,8 @@ RULES: tuple[Rule, ...] = (
     Rule(("tailscale",), _none),
     # The nights' lists name the groups to come; visitors see the one being followed.
     Rule(("tour", "lists"), _empty),
+    Rule(("tour", "ended"), _none),
+    Rule(("tour", "problem"), _none),
     # Who else is connected is the owner's business: observers get the count only.
     Rule(("clients", "devices"), _empty),
     Rule(("indi", "devices", "*", "properties", "GEOGRAPHIC_COORD"), _remove),

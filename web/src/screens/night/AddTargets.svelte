@@ -15,11 +15,14 @@
   let {
     bodies,
     targets,
+    failed = "",
     onadd,
     onclose,
   }: {
     bodies: boolean;
     targets: TourTarget[];
+    // Why the last one could not be added: the page that knows is behind the sheet.
+    failed?: string;
     onadd: (target: Omit<TourTarget, "id">) => void;
     onclose: () => void;
   } = $props();
@@ -77,7 +80,7 @@
       </div>
     {/if}
     <TextField label={t.plan.search} hint={t.plan.searchHint} bind:value={query} />
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if failed || error}<p class="error" role="alert">{failed || error}</p>{/if}
     {#if searched && !matches.length}<p class="muted">{t.byHand.nothingFound}</p>{/if}
     <ul>
       {#each matches as { object } (object.id)}

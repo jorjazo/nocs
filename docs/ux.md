@@ -712,7 +712,7 @@ Plan:
 Plan, by hand (nights in front of people):
 
 - Automatic / By hand at the top of Plan; the browser remembers the side, and a list
-  the telescope follows opens it by hand.
+  that is stacking opens it by hand.
 - `#/plan/nights`: the lists, tonight's and later first, then past nights. A new one asks
   for the evening (tonight), a name (visitors do not see it) and what happens at each
   target: Stack or Eyepiece, as in the last list.
@@ -721,15 +721,18 @@ Plan, by hand (nights in front of people):
   number becomes a check once visited. In tonight's list those that are not up are dimmed
   and cannot be tapped (the Moon and the planets can: their times are approximate). A
   parked mount is unparked.
-- On top, where the telescope is: going, stacking (the stack, its frames and time), trying
-  again and why, or why it could not be centred, a warning in the last 20 minutes before it sets, and Stop,
-  which also ends a go to on its way. For the eyepiece, the arrows and **It is in the
+- On top, where the telescope is: going, stacking (the stack, its frames and time, and why
+  the last frame was left out), not stacking and why, trying again and why, set aside until
+  when, waiting for the rig after a restart, or why it could not be centred; a warning in
+  the last 20 minutes before it sets, and Stop, which also ends a go to on its way. A stack
+  that could not be saved is said, and so is why a list stopped by itself. The arrow keys
+  move the mount only while the pad has the focus: elsewhere they scroll. For the eyepiece, the arrows and **It is in the
   eyepiece**, the primary button until it has been measured once; then it says with what
   and when it was measured, and can forget it.
 - Edit: order, remove (not the target the telescope is on), exposure and gain, Add a target (a sheet that stays open: a tap
   adds one), guiding, save every frame, Export and Import (a file, for the other
   telescope's box), Delete. Each change is saved as it is made; numbers, once the typing
-  stops.
+  stops. Another device's changes show in the fields as they come.
 
 Visitors:
 
@@ -746,7 +749,8 @@ Visitors:
   Live, Recording, the telescope moving; once the video stops its last image stays,
   "Video stopped", until a newer capture comes. No stack or capture choice meanwhile.
 - While a night's list is followed, the image is named after its target; on the way to the
-  next one the last stack stays, with "Going to …" over it, and the panel lists the
+  next one the last stack stays, with "Going to …" over it ("One moment" in clouds or a
+  pause) and its own figures and download, and the panel lists the
   targets: the one now, those seen and those to come.
 - The panel: what the image is of, as Tonight's Pointing names it (one of tonight's
   objects, the Sun, the Moon or a planet, else the nearest catalog object) with what

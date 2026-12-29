@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import anyio.lowlevel
@@ -81,9 +81,9 @@ class Rig:
         self.ended: list[tuple[str, list[int]]] = []
         """Exposure plans that ended: their frame type and frames."""
         self.aim: dict[str, Json] = {"name": "M 42", "ra": M42.ra, "dec": M42.dec}
-        self.side: str | None = None
+        self.side: Literal["east", "west"] | None = "west"
         """Of the pier the mount is on."""
-        self.on_flip: Callable[[int], None] = lambda _: None
+        self.on_flip: Callable[[int], None] = lambda _: setattr(self, "side", "east")
         self.on_flat: Callable[[int], None] = lambda _: None
 
     async def sleep(self, seconds: float) -> None:
@@ -148,7 +148,7 @@ class Rig:
     async def resumed(self) -> None:
         self.calls.append("resumed")
 
-    def pier_side(self) -> str | None:
+    def pier_side(self) -> Literal["east", "west"] | None:
         return self.side
 
     async def stop_tracking(self) -> None:
@@ -1016,7 +1016,7 @@ def twice(target: Target, *rows: PlanRow) -> Sequence:
 async def test_a_mount_that_does_not_cross_never_takes_frames_past_the_flip() -> None:
     """Given up and taken again past the meridian, it is on the same side of the pier."""
     rig = Rig()
-    rig.side = "west"
+    rig.on_flip = lambda _: None
     assert await at_site(twice(before_the_meridian(2), row("L", 12)), rig).run() is (
         Outcome.COMPLETED
     )
@@ -1060,12 +1060,13 @@ async def test_the_side_to_leave_is_the_one_before_the_meridian() -> None:
     assert rig.calls.count("flip") == 1
     # One that never says its side cannot show that it crossed.
     rig = Rig()
-    rig.side = "unknown"
+    rig.side = None
+    rig.on_flip = lambda _: None
     assert await at_site(sequence, rig).run() is Outcome.FAILED
     # The mount says nothing as the flip comes due, then does not cross: not a flip.
     rig = Rig()
     rig.side = "west"
-    rig.on_frame = lambda n: setattr(rig, "side", "unknown") if n == 3 else None
+    rig.on_frame = lambda n: setattr(rig, "side", None) if n == 3 else None
     rig.errors["flip"] = [StepError("device", "no answer")]
     rig.on_flip = lambda n: setattr(rig, "side", "west") if n == 2 else None
     sequence = twice(before_the_meridian(2), row("L", 12))
@@ -1102,6 +1103,100 @@ async def test_a_tap_or_a_restart_does_not_forget_a_flip_that_failed() -> None:
     assert await resumed.run() is Outcome.COMPLETED
     assert again.calls[:5] == ["cool", "unpark", "slew West soon", "filter L", "flip"]
     assert resumed.checkpoint.unflipped == {}
+
+
+async def test_a_crash_in_the_middle_of_a_flip_does_not_forget_it() -> None:
+    rig = Rig()
+    kept: list[Checkpoint] = []
+
+    async def save(checkpoint: Checkpoint) -> None:
+        kept.append(checkpoint.model_copy(deep=True))
+
+    crash: list[Checkpoint] = []
+    rig.on_flip = lambda _: crash.append(kept[-1])
+    sequence = flipping(before_the_meridian(2), row("L", 12))
+    runner = Runner(sequence, rig, now=rig.now, sleep=rig.sleep, place=lambda: DIAGUITAS, save=save)
+    await runner.run()
+    assert list(crash[0].unflipped.values()) == ["west"]
+
+    # The mount never got across: gone to again, now west of the meridian, it still flips.
+    again = Rig()
+    again.time = rig.time
+    resumed = Runner(
+        sequence,
+        again,
+        now=again.now,
+        sleep=again.sleep,
+        place=lambda: DIAGUITAS,
+        checkpoint=crash[0],
+    )
+    assert await resumed.run() is Outcome.COMPLETED
+    first = again.calls.index("flip")
+    assert not [c for c in again.calls[:first] if c.startswith("L ")]
+
+
+async def test_a_mount_that_refuses_to_stop_is_asked_until_it_does() -> None:
+    rig = Rig()
+    events: list[Event] = []
+    asked = 0
+
+    async def stop_tracking() -> None:
+        nonlocal asked
+        asked += 1
+        if asked < 4:
+            raise StepError("device", "no answer")
+        rig.calls.append("stop tracking")
+
+    rig.stop_tracking = stop_tracking
+
+    async def guard_sleep(seconds: float) -> None:
+        await anyio.sleep(0.001)
+
+    runner = Runner(
+        flipping(before_the_meridian(2), row("L", 3)),
+        rig,
+        now=rig.now,
+        sleep=rig.sleep,
+        place=lambda: DIAGUITAS,
+        on_event=events.append,
+        guard_sleep=guard_sleep,
+    )
+    rig.on_frame = lambda n: runner.pause() if n == 1 else None
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(runner.run)
+            while runner.state is not RunState.PAUSED:
+                await anyio.lowlevel.checkpoint()
+            rig.time += timedelta(minutes=30)
+            while "stop tracking" not in rig.calls:  # noqa: ASYNC110
+                await anyio.sleep(0.001)
+            await anyio.sleep(0.01)
+            assert asked == 4
+            runner.stop(run_end=False, now=True)
+    said = [e.message for e in events if e.kind is EventKind.RECOVERY]
+    assert ["tracking on" in m for m in said] == [True, False]
+
+
+async def test_a_checkpoint_that_cannot_be_written_does_not_end_the_run() -> None:
+    rig = Rig()
+    events: list[Event] = []
+
+    async def full(checkpoint: Checkpoint) -> None:
+        raise OSError("no space left on device")
+
+    runner = Runner(
+        night(target(row("L", 3))),
+        rig,
+        now=rig.now,
+        sleep=rig.sleep,
+        save=full,
+        on_event=events.append,
+    )
+    assert await runner.run() is Outcome.COMPLETED
+    assert len(frames(rig)) == 3
+    [said] = [e for e in events if e.kind is EventKind.FAILED]
+    assert said.data["kind"] == "storage"
+    assert "no space left" in said.message
 
 
 async def test_the_guard_stops_tracking_a_paused_run_past_the_meridian() -> None:

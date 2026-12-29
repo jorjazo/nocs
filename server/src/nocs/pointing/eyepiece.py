@@ -5,8 +5,8 @@ The two never point quite alike, but the difference hardly changes: ``mark`` is 
 with an object in the middle of the eyepiece (brought there with NOCS's pad or the
 mount's own hand controller, it does not matter), takes a frame and keeps where in it the
 object is. From then on go and centre puts targets there instead of in the frame's
-centre (``CenterOptions.point``, and the finder for the Moon), and syncs tell the mount
-what the eyepiece sees. Marking again replaces it: flexure and a mirror that shifts move
+centre (``CenterOptions.point``, and the finder for the Sun and the Moon), and syncs tell
+the mount what the eyepiece sees. Marking again replaces it: flexure and a mirror that shifts move
 it a little through the night.
 
 The place is kept as fractions of the frame's width and height, which binning does not
@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError
 from nocs.clock import Clock
 from nocs.devices import Coordinates, FrameType, Location
 from nocs.equipment import Role
-from nocs.equipment.profiles import write_atomic
+from nocs.equipment.profiles import set_aside, write_atomic
 from nocs.imaging import Disc, Shot
 from nocs.jobs import JobContext, JobManager
 from nocs.mount.coords import jnow_to_j2000
@@ -130,7 +130,8 @@ class EyepieceService:
         body: Body | None = None,
     ) -> str:
         """The object at ``at`` (J2000), or ``body``, is in the middle of the eyepiece now:
-        find it in a frame and keep its place, in a job; returns the job id."""
+        find it in a frame, keep its place and sync the mount to it, in a job; returns the
+        job id."""
         if (at is None) == (body is None):
             raise ValueError(
                 "say what is in the eyepiece: its coordinates, or a planet or the Moon"
@@ -152,8 +153,7 @@ class EyepieceService:
                 place = await self._by_disc(context, name)
             else:
                 place = await self._by_stars(context, name, at, body)
-            self._places = {**self._places, profile: place}
-            await self._save()
+            await self._keep({**self._places, profile: place})
             log.info("the eyepiece looks at %.3f, %.3f of the frame", place.x, place.y)
             return place.model_dump(mode="json")
 
@@ -162,8 +162,7 @@ class EyepieceService:
     async def forget(self) -> None:
         """Targets go to the frame's centre again with the active profile."""
         profile = self._profile()
-        self._places = {k: v for k, v in self._places.items() if k != profile}
-        await self._save()
+        await self._keep({k: v for k, v in self._places.items() if k != profile})
 
     # -- internals ----------------------------------------------------------
 
@@ -225,13 +224,15 @@ class EyepieceService:
         except FileNotFoundError:
             return {}
         except (OSError, ValidationError) as e:
-            log.warning("cannot read %s: %s", self._path, e)
+            set_aside(self._path, e)
             return {}
 
-    async def _save(self) -> None:
-        data = _Places(self._places).model_dump_json(indent=2) + "\n"
-        self._publish()
+    async def _keep(self, places: dict[str, EyepiecePlace]) -> None:
+        """Written first: a place that cannot be kept is not used either."""
+        data = _Places(places).model_dump_json(indent=2) + "\n"
         await anyio.to_thread.run_sync(write_atomic, self._path, data)
+        self._places = places
+        self._publish()
 
     def _publish(self) -> None:
         self._store.set(

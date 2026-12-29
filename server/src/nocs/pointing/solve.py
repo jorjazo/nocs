@@ -172,7 +172,7 @@ class FrameSolve:
     mount: Coordinates | None
     """Where the mount said it pointed (J2000) as the frame started; ``None`` without one."""
     offset: Offset | None
-    """From ``mount`` to the solution."""
+    """From ``mount`` to ``pointed``."""
     stars: int
     hfr: float | None
     synced: bool = False
@@ -186,6 +186,14 @@ class FrameSolve:
         if self.point is None:
             return Coordinates(solution.ra, solution.dec)
         return Coordinates(*solution.at(*self.point))
+
+
+def _measured(solved: FrameSolve) -> FrameSolve:
+    """With its offset from where the mount said it pointed."""
+    if solved.mount is None:
+        return solved
+    at = solved.pointed
+    return replace(solved, offset=offset(solved.mount.ra, solved.mount.dec, at.ra, at.dec))
 
 
 class PointingService:
@@ -221,8 +229,14 @@ class PointingService:
 
         return self._jobs.start("solve", self.resources(role), job)
 
-    def start_kept(self, role: Role = Role.MAIN_CAMERA) -> str:
+    def start_kept(
+        self,
+        role: Role = Role.MAIN_CAMERA,
+        *,
+        point: tuple[float, float] | None = None,
+    ) -> str:
         """Solve the frame behind ``role``'s preview in a job of its own; returns its id.
+        ``point`` as in ``SolveOptions``.
 
         It locks nothing: the frame is on disk already, and the solution is of the
         sky as it was then. A later ``sync`` checks that the mount has not moved since.
@@ -232,7 +246,7 @@ class PointingService:
         self._solver.check(self._fov(role))
 
         async def job(context: JobContext) -> Json:
-            return self._describe(await self.solve_kept(context, role))
+            return self._describe(await self.solve_kept(context, role, point=point))
 
         return self._jobs.start("solve", [], job)
 
@@ -250,7 +264,13 @@ class PointingService:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def solve_kept(self, context: JobContext, role: Role = Role.MAIN_CAMERA) -> FrameSolve:
+    async def solve_kept(
+        self,
+        context: JobContext,
+        role: Role = Role.MAIN_CAMERA,
+        *,
+        point: tuple[float, float] | None = None,
+    ) -> FrameSolve:
         """Solve the frame behind ``role``'s preview; raises SolveError or PointingError."""
         kept = self._capture.kept(role)
         if kept is None:
@@ -278,14 +298,16 @@ class PointingService:
             now = self._capture.kept(role) if kept.frame_id is None else kept
             if now is not None and now.frame_id is not None and now.shot.taken == shot.taken:
                 await self._recorder.record(now.frame_id, now.shot.path, result)
-        solution = result.solution
-        solved = FrameSolve(
-            result,
-            taken=shot.taken - timedelta(seconds=shot.exposure / 2),
-            mount=mount,
-            offset=offset(mount.ra, mount.dec, solution.ra, solution.dec) if mount else None,
-            stars=kept.stars,
-            hfr=kept.hfr,
+        solved = _measured(
+            FrameSolve(
+                result,
+                taken=shot.taken - timedelta(seconds=shot.exposure / 2),
+                mount=mount,
+                offset=None,
+                stars=kept.stars,
+                hfr=kept.hfr,
+                point=point,
+            )
         )
         self._last = solved
         return solved
@@ -347,18 +369,17 @@ class PointingService:
         finally:
             await anyio.to_thread.run_sync(lambda: shot.path.unlink(missing_ok=True))
 
-        solved = FrameSolve(
-            result,
-            taken=shot.taken - timedelta(seconds=shot.exposure / 2),
-            mount=mount,
-            offset=None,
-            stars=stars.stars,
-            hfr=stars.hfr,
-            point=options.point,
+        solved = _measured(
+            FrameSolve(
+                result,
+                taken=shot.taken - timedelta(seconds=shot.exposure / 2),
+                mount=mount,
+                offset=None,
+                stars=stars.stars,
+                hfr=stars.hfr,
+                point=options.point,
+            )
         )
-        if mount is not None:
-            at = solved.pointed
-            solved = replace(solved, offset=offset(mount.ra, mount.dec, at.ra, at.dec))
         self._last = solved
         self._describe(solved)
         if options.sync:

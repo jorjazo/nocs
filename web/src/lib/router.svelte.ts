@@ -90,16 +90,25 @@ class Router {
   route: Route = $state(parse(location.hash));
   // Where a full-screen flow was opened from, to return there when it closes.
   private previous: Route | null = null;
+  private replacing = false;
 
   constructor() {
     addEventListener("hashchange", () => {
-      this.previous = this.route;
+      if (!this.replacing) this.previous = this.route;
+      this.replacing = false;
       this.route = parse(location.hash);
     });
   }
 
   go(route: Route): void {
     location.hash = href(route);
+  }
+
+  // Go there instead of here: the browser's Back skips this screen.
+  replace(route: Route): void {
+    if (location.hash === href(route)) return;
+    this.replacing = true;
+    location.replace(href(route));
   }
 
   // Back to the screen before this one, or to `fallback` when the page was

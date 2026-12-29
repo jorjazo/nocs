@@ -257,7 +257,7 @@ export const PLAN_ID = "plan";
 // The one a night's list that stacks runs as: the Plan tab's too, on its by-hand side.
 export const TOUR_ID = "tour";
 
-export function isTourRun(run: SequenceRun | null | undefined): boolean {
+export function isTourRun(run: Pick<SequenceRun, "sequence"> | null | undefined): boolean {
   return run?.sequence === TOUR_ID;
 }
 

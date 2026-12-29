@@ -2,7 +2,8 @@
   // A night's list (#/plan/nights/<id>), in front of people: a tap on a target and the
   // telescope goes there, leaving the one before. On top, where it is: the stack as it
   // grows, or, for an eyepiece, the pad and "it is in the eyepiece", which teaches NOCS
-  // where to centre. Edit changes the list; nothing moves the telescope then.
+  // where to centre. Edit changes the list: a tap does nothing then, but a new exposure
+  // or gain for the target being stacked starts it again.
   import { onDestroy } from "svelte";
   import Banner from "../../components/Banner.svelte";
   import Button from "../../components/Button.svelte";
@@ -17,14 +18,30 @@
   import { holder } from "../../lib/camera.svelte";
   import { plannedName } from "../../lib/catalog.svelte";
   import { errorText } from "../../lib/errors";
-  import { formatDecimal, formatDuration, formatNight, formatTime } from "../../lib/format";
+  import { formatDateTime, formatDecimal, formatDuration, formatNight, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { DEFAULT_EXPOSURE, evening, exportList, importTargets, sameList, setsSoon, siteZone, skyKey, troubleOf, upNow, type Up } from "../../lib/night";
+  import {
+    DEFAULT_EXPOSURE,
+    evening,
+    exportList,
+    importTargets,
+    leftUntil,
+    MAX_EXPOSURE,
+    MAX_TARGETS,
+    sameList,
+    setsSoon,
+    siteZone,
+    skyKey,
+    troubleOf,
+    upNow,
+    type Up,
+  } from "../../lib/night";
   import { moved, newId } from "../../lib/plan";
   import { planSide } from "../../lib/planside.svelte";
   import { href, router } from "../../lib/router.svelte";
   import { isActive, isTourRun } from "../../lib/sequence";
+  import { outcome } from "../../lib/stack";
   import type { NightList, SkyVisibility, TourTarget } from "../../lib/types";
   import MountPad from "../devices/MountPad.svelte";
   import AddTargets from "./AddTargets.svelte";
@@ -41,6 +58,7 @@
   const list = $derived(draft?.id === id ? draft : stored);
   const stacks = $derived((list?.mode ?? "stack") === "stack");
   const targets = $derived(list?.targets ?? []);
+  const full = $derived(targets.length >= MAX_TARGETS);
   const following = $derived(live.app.tour?.current?.list === id ? live.app.tour.current : null);
   const target = $derived(targets.find((one) => one.id === following?.target) ?? null);
 
@@ -64,15 +82,32 @@
   const night = $derived(list?.night);
   // Another night's times say nothing of what is up now.
   const tonight = $derived(night === evening(new Date(now), siteZone(live.app.sites)));
+  // Without a site there is nothing to ask; what fails otherwise is asked again.
+  const sited = $derived(!!live.app.sites?.active);
+  let unseen = $state(false);
+  let asks = $state(0);
   $effect(() => {
     const asked = keys;
     const date = night;
-    if (!asked || !date) return;
+    void asks;
+    if (!asked || !date || !sited) return;
+    let left = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
     getVisibility(asked.split(";"), 0, date)
       .then((found) => {
-        if (asked === keys) sky = { keys: asked, night: found };
+        if (left) return;
+        sky = { keys: asked, night: found };
+        unseen = false;
       })
-      .catch(() => {}); // no site: the list works without it
+      .catch(() => {
+        if (left) return;
+        unseen = true;
+        again = setTimeout(() => (asks += 1), 30_000);
+      });
+    return () => {
+      left = true;
+      clearTimeout(again);
+    };
   });
   function up(index: number): Up | null {
     return sky && sky.keys === keys ? upNow(sky.night, index, now) : null;
@@ -96,8 +131,14 @@
   const marking = $derived(mountJob?.info.kind === "eyepiece");
   const stack = $derived(live.app.stack?.current ?? null);
   const picture = $derived(stack?.preview ?? null);
-  // How the way to this target ended, for an eyepiece: null once nothing is known of it (it
-  // was stopped, or nocsd started again).
+  // The latest frame, when it was left out of the stack: why.
+  const rejected = $derived.by(() => {
+    const last = stack?.last ? outcome(stack.last) : null;
+    if (last?.kind !== "left") return null;
+    return last.cause ? t.stack.left[last.cause] : last.reason;
+  });
+  // How the way to this target ended, for an eyepiece: null while nothing is known of it (it
+  // was stopped, or something else was centred since).
   const arrival = $derived.by((): { there: boolean; why: string } | null => {
     const last = target?.body === "moon" ? live.app.finder : live.app.centering;
     if (!following?.job || last?.job !== following.job) return null;
@@ -106,16 +147,25 @@
     return { there: false, why: ("failure" in last ? last.failure : last.error) ?? "" };
   });
   // What failed and is tried again, until it works or another target is tapped.
-  const trouble = $derived(running ? troubleOf(live.app.sequence?.events ?? []) : null);
-  // Why the list's run ended by itself.
-  const ended = $derived(isTourRun(run) && !running && run?.outcome === "failed" ? run.error : null);
+  const events = $derived(running ? (live.app.sequence?.events ?? []) : []);
+  const trouble = $derived(troubleOf(events));
+  const until = $derived(leftUntil(events));
+  // The run exposes on all the same when the stack itself fails.
+  const unstacked = $derived(running && live.app.stack?.status === "failed" ? `${t.stack.failed}: ${live.app.stack.error ?? ""}` : null);
+  // After a restart, while the rig comes back: it goes on by itself.
+  const resuming = $derived(!running && isTourRun({ sequence: live.app.sequence?.resuming ?? "" }));
+  // Why the list ended by itself.
+  const ended = $derived(live.app.tour?.ended?.list === id ? live.app.tour.ended.why : null);
 
   const standing = $derived.by((): { tone: Tone; text: string } | null => {
     if (!following) return null;
     if (stacks) {
+      if (resuming) return { tone: "warning", text: n.resuming };
       if (!running) return { tone: "neutral", text: n.stopped };
       if (run?.state === "paused") return { tone: "warning", text: t.session.states.paused };
+      if (until !== null) return { tone: "warning", text: n.setAside };
       if (trouble !== null) return { tone: "warning", text: n.retrying };
+      if (unstacked) return { tone: "error", text: n.notStacking };
       if (run?.step?.kind === "expose") return { tone: "ok", text: n.stacking };
       if (run?.target !== following.target) return { tone: "warning", text: n.waiting };
       return { tone: "accent", text: n.going };
@@ -134,6 +184,7 @@
   // Brought there by hand and measured since.
   const measured = $derived(!!following && !!eyepiece && Date.parse(eyepiece.marked) > Date.parse(following.since));
   const mount = $derived(live.app.mount ?? null);
+  const gains = $derived(live.app.cameras?.main_camera?.gain_range ?? null);
   let markJob = $state<string | null>(null);
   const markFailed = $derived.by(() => {
     const job = markJob ? live.app.jobs?.[markJob] : null;
@@ -168,8 +219,7 @@
   const go = (one: TourTarget): void => {
     markJob = null;
     void act(one.id, async () => {
-      await flush();
-      await goTour(id, one.id);
+      if (await flush()) await goTour(id, one.id);
     });
   };
 
@@ -179,25 +229,28 @@
   let adding = $state(false);
   let notice = $state("");
   let saving = $state(0);
-  let queue: Promise<void> = Promise.resolve();
+  let queue: Promise<boolean> = Promise.resolve(true);
   let typing: ReturnType<typeof setTimeout> | undefined;
 
   function edit(change: Partial<NightList>): void {
     if (list) draft = { ...($state.snapshot(list) as NightList), ...change };
   }
-  function flush(): Promise<void> {
+  // Whether what was changed is saved now; if not, `error` says why.
+  function flush(): Promise<boolean> {
     clearTimeout(typing);
     typing = undefined;
     const next = draft;
-    if (!next) return queue;
+    if (!next) return saving ? queue : Promise.resolve(true);
     saving += 1;
     queue = queue.then(async () => {
       try {
         await saveTour(next);
         error = "";
+        return true;
       } catch (e) {
         error = errorText(e, t);
         draft = null; // back to what the server has
+        return false;
       } finally {
         saving -= 1;
       }
@@ -249,11 +302,17 @@
   let picker = $state<HTMLInputElement>();
   async function load(): Promise<void> {
     const file = picker?.files?.[0];
-    if (!file || !list) return;
-    const found = importTargets(await file.text(), list, newId);
-    if (picker) picker.value = "";
+    if (!file) return;
+    const text = await file.text().catch(() => "");
+    if (picker) picker.value = ""; // the same file may be chosen again
+    if (!list) return;
+    const found = importTargets(text, list, newId);
+    notice = "";
+    if (found?.targets.length) {
+      edit({ targets: [...targets, ...found.targets] });
+      if (!(await flush())) return;
+    }
     notice = found ? n.imported(found.targets.length, found.left) : n.notAList;
-    if (found?.targets.length) save({ targets: [...targets, ...found.targets] });
   }
 </script>
 
@@ -281,16 +340,19 @@
         </div>
         {#if soon !== null}<Banner icon="alert" tone="warning">{n.setsSoon(soon)}</Banner>{/if}
         {#if stacks && trouble}<Banner icon="alert" tone="warning">{trouble}</Banner>{/if}
+        {#if stacks && until}<Banner icon="alert" tone="warning">{n.leftUntil(formatTime(until, locale))}</Banner>{/if}
+        {#if stacks && unstacked}<Banner icon="alert" tone="error">{unstacked}</Banner>{/if}
         {#if !stacks && !going && !measured && arrival?.why}<Banner icon="alert" tone="error">{arrival.why}</Banner>{/if}
         {#if stacks}
           {#if picture}
             <img src={picture.url} width={picture.width} height={picture.height} alt={n.stackOf(name(target))} />
           {/if}
           {#if stack}<p class="muted">{t.stack.frames(stack.frames)} · {formatDuration(stack.exposure)}</p>{/if}
+          {#if stack && rejected}<p class="muted small">{rejected}</p>{/if}
         {:else}
           {#if mount && !going}
             <p class="muted">{eyepiece ? n.adjust : n.teach}</p>
-            <MountPad {mount} compact narrow disabled={mount.parked || mountJob !== null} />
+            <MountPad {mount} compact narrow focused disabled={mount.parked || mountJob !== null} />
             <Button wide variant={eyepiece ? "secondary" : "primary"} busy={busy === "mark" || marking} disabled={mountJob !== null} onclick={mark}>
               <Icon name="eye" size={20} />{n.mark}
             </Button>
@@ -298,7 +360,7 @@
           {/if}
           {#if eyepiece}
             <p class="muted small">
-              {n.marked(eyepiece.target ?? "—", formatTime(eyepiece.marked, locale))}
+              {n.marked(eyepiece.target ?? "—", formatDateTime(eyepiece.marked, locale))}
               <button type="button" class="link" onclick={() => void act("forget", forgetEyepiece)}>{n.forget}</button>
             </p>
           {/if}
@@ -308,7 +370,9 @@
     {:else if stacks && ended}
       <Banner icon="alert" tone="error">{n.ended(ended)}</Banner>
     {/if}
+    {#if stacks && live.app.stack?.save_error}<Banner icon="alert" tone="error">{t.stack.saveFailed}</Banner>{/if}
     {#if error}<Banner icon="alert" tone="error">{error}</Banner>{/if}
+    {#if unseen && sited && targets.length}<p class="muted small" role="status">{n.noAltitudes}</p>{/if}
 
     {#if !targets.length}
       <EmptyState icon="visits" title={t.planView.empty} body={n.noTargets} />
@@ -334,19 +398,21 @@
                   label={n.exposure}
                   unit="s"
                   min={0.1}
-                  max={600}
-                  bind:value={() => one.exposure ?? DEFAULT_EXPOSURE, (value) => value !== null && value > 0 && value <= 600 && value !== one.exposure && change(one, { exposure: value })} />
+                  max={MAX_EXPOSURE}
+                  value={one.exposure ?? DEFAULT_EXPOSURE}
+                  onchange={(exposure) => exposure !== null && change(one, { exposure })} />
                 <NumberField
                   label={t.visits.gain}
                   hint={n.gainHint}
-                  min={0}
-                  max={10000}
-                  bind:value={() => one.gain ?? null, (value) => value !== (one.gain ?? null) && change(one, { gain: value })} />
+                  min={gains?.min ?? 0}
+                  max={gains?.max ?? 10_000}
+                  value={one.gain ?? null}
+                  onchange={(gain) => change(one, { gain })} />
               </div>
             {/if}
           {:else}
             <button type="button" class="row go" disabled={!owner || (busy !== null && busy !== "save") || away} aria-current={one.id === following?.target} onclick={() => go(one)}>
-              <span class="rank mono">{#if one.visited}<Icon name="check" size={18} />{:else}{i + 1}{/if}</span>
+              <span class="rank mono">{#if one.visited}<Icon name="check" size={18} /><span class="visually-hidden">{t.visits.seen}</span>{:else}{i + 1}{/if}</span>
               <span class="text">
                 <span class="name">{name(one)}</span>
                 <span class="muted small">{how ? upText(how) : ""}</span>
@@ -359,7 +425,7 @@
     </ol>
 
     {#if owner && (editing || !targets.length)}
-      <Button variant="primary" onclick={() => (adding = true)}><Icon name="plus" size={20} />{t.planView.addTarget}</Button>
+      <Button variant="primary" disabled={full} onclick={() => (adding = true)}><Icon name="plus" size={20} />{t.planView.addTarget}</Button>
       {#if stacks}
         <Toggle label={t.sequence.guiding} checked={list.guide ?? false} onchange={(on) => save({ guide: on, dither_every: on ? 10 : null })} />
         <Toggle label={n.keepFrames} hint={n.keepFramesHint} checked={list.keep_frames ?? false} onchange={(on) => save({ keep_frames: on })} />
@@ -379,8 +445,8 @@
   {/if}
 </div>
 
-{#if adding && list}
-  <AddTargets bodies={!stacks} {targets} onadd={add} onclose={() => (adding = false)} />
+{#if adding && list && !full}
+  <AddTargets bodies={!stacks} {targets} failed={error} onadd={add} onclose={() => (adding = false)} />
 {/if}
 
 <style>

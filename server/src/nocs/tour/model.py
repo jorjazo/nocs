@@ -37,7 +37,10 @@ from nocs.sequence.model import (
     WhileAbove,
 )
 from nocs.sequence.template import triggers
+from nocs.storage import layout
 
+MAX_TARGETS = 50
+"""Of a list: what the sky's endpoint tells of at once."""
 ITEM_ID = re.compile(r"^[a-z0-9]{1,16}$")
 RETRY_WAIT = 30.0
 """Seconds before trying again what failed: people are waiting."""
@@ -74,6 +77,10 @@ class TourTarget(SequenceModel):
 
     @model_validator(mode="after")
     def _somewhere(self) -> Self:
+        if not layout.clean(self.name):  # its stack's file and folder carry it
+            raise ValueError("the target name needs letters or digits")
+        if self.body is not None and (self.ra is not None or self.dec is not None):
+            raise ValueError("the Moon and the planets have no coordinates of their own")
         if self.body is None and (self.ra is None or self.dec is None):
             raise ValueError("a target needs coordinates, or to be the Moon or a planet")
         return self
@@ -86,7 +93,7 @@ class NightList(SequenceModel):
         default="", max_length=80, description="The group's, say; visitors do not see it."
     )
     mode: TourMode = "stack"
-    targets: list[TourTarget] = Field(default_factory=list[TourTarget])
+    targets: list[TourTarget] = Field(default_factory=list[TourTarget], max_length=MAX_TARGETS)
     guide: bool = Field(default=False, description="stack: guide each target with PHD2.")
     dither_every: int | None = Field(
         default=None, ge=1, le=1000, description="stack: dither every so many frames, guiding."
@@ -124,8 +131,9 @@ def expand(tour: NightList) -> Sequence:
         steps.append(Guide(on=True))
     up: list[Condition] = [WhileAbove(altitude=0)]
     each = Container(conditions=up, triggers=triggers(actions), children=steps)
-    # Whatever fails is tried again until it works or another target is tapped: giving the
-    # only target up would leave everyone in front of a still telescope.
+    # These are tried again until they work or another target is tapped: giving the only
+    # target up would leave everyone in front of a still telescope. Storage is not (frames
+    # that cannot be saved): it ends the list, saying why.
     again = Policy(retries=None, wait=RETRY_WAIT)
     return Sequence(
         name="Night list",  # not the group's: visitors' devices get the run's
@@ -136,7 +144,9 @@ def expand(tour: NightList) -> Sequence:
             "solve": again,
             "guiding": again,
             "device": again,
-            # The pier is on the other side: a few tries, then the target is left for a while.
+            "other": again,  # a gain the camera refuses, say, until it is edited
+            # Past the meridian the mount tracks towards its pier: a few tries, then the
+            # target is left for a while.
             "flip": Policy(retries=3, wait=RETRY_WAIT, then="skip_target"),
         },
     )

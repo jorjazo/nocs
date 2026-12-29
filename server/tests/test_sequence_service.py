@@ -55,7 +55,7 @@ from nocs.sequence.model import (
     Warm,
 )
 from nocs.sequence.rig import Parts
-from nocs.sequence.runner import Checkpoint
+from nocs.sequence.runner import Checkpoint, Runner
 from nocs.sequence.service import TOUR_ID, SequenceBusyError, SequenceService
 from nocs.sequence.template import expand
 from nocs.state import Json, StateStore
@@ -89,6 +89,7 @@ class Rig:
         self.under: list[str | None] = []
         self.fail_park = False
         self.taken = 0
+        self.saves: set[bool] = set()
         self.hold_from: int | None = None
         """Frames from this one on never end (nocsd is about to crash)."""
         self.drifts: list[float] = []
@@ -130,6 +131,7 @@ class Rig:
     ) -> Captured:
         assert self.jobs.holder(role.value) == context.id
         self.taken += 1
+        self.saves.add(save)
         if self.hold_from is not None and self.taken >= self.hold_from:
             await anyio.sleep_forever()
         if self.gate is not None:
@@ -457,7 +459,17 @@ async def test_a_frame_counts_unless_its_guide_star_was_lost_for_long(setup: Any
 async def test_guiding_calibrates_again_after_a_flip(setup: Any) -> None:
     # Whether Dec must be reversed after a flip depends on the mount: on the simulators
     # PHD2's own turn of its calibration ran away in Dec (soak test, 2026-11-01).
-    service, rig, _, jobs, _ = setup
+    service, rig, store, jobs, _ = setup
+    store.set(("mount",), {"pier_side": "west"})
+    slew = rig.slew
+
+    async def across(*args: Any, **kwargs: Any) -> Coordinates:
+        at: Coordinates = await slew(*args, **kwargs)
+        if rig.calls.count("slew 5.588 -5.39") == 2:
+            store.set(("mount", "pier_side"), "east")
+        return at
+
+    rig.slew = across
     plan = ExposurePlan(rows=[PlanRow(filter="L", exposure=60, count=1)])
     later = ExposurePlan(rows=[PlanRow(filter="L", exposure=60, count=2)])
     imaging = Container(target=M42, children=[Slew(), Guide(on=True), plan, Flip(), later])
@@ -650,7 +662,7 @@ def test_the_api_keeps_and_starts_sequences(tmp_path: Path) -> None:
         assert client.post("/api/sequences/nope/start").status_code == 404
         assert client.post("/api/sequence/pause", json={}).status_code == 409
         state = client.get("/api/state").json()["state"]
-        assert state["sequence"] == {"run": None, "events": [], "master": None}
+        assert state["sequence"] == {"run": None, "events": [], "master": None, "resuming": None}
         assert client.delete("/api/sequences/m42").status_code == 204
         assert client.delete("/api/sequences/m42").status_code == 404
 
@@ -819,10 +831,10 @@ async def test_a_nights_list_goes_on_only_if_just_interrupted(
     store = StateStore()
     jobs = JobManager(store)
     rig = Rig(jobs, store)
-    over: list[bool] = []
+    over: list[tuple[bool, str | None]] = []
 
-    async def tour_over(restored: bool) -> None:
-        over.append(True)
+    async def tour_over(restored: bool, why: str | None) -> None:
+        over.append((restored, why))
 
     clock = SimpleNamespace(now=lambda: now[0], known=known)
     if not known:
@@ -846,8 +858,73 @@ async def test_a_nights_list_goes_on_only_if_just_interrupted(
         assert job is None
         assert rig.calls == []
         assert connected == ([] if known else [True])
-    assert over == [True]
+    assert over == [(not resumes, None)]  # the box of the night before says nothing of it
     assert file.load() is None
+
+
+@pytest.mark.parametrize("busy", [False, True])
+async def test_a_nights_list_that_cannot_go_on_says_why(tmp_path: Path, busy: bool) -> None:
+    now = datetime.now(UTC)
+    definitions = SequenceStore(tmp_path)
+    definitions.put(TOUR_ID, lrgb())
+    file = CheckpointFile(tmp_path / "data" / "sequence" / "run.json")
+    await file.save(
+        Checkpoint(run="r", sequence=TOUR_ID, digest=lrgb().digest(), started=now, saved=now)
+    )
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = Rig(jobs, store)
+    over: list[tuple[bool, str | None]] = []
+
+    async def tour_over(restored: bool, why: str | None) -> None:
+        over.append((restored, why))
+
+    service = SequenceService(
+        store, jobs, definitions, file, Clock(store), rig.parts, tour_over=tour_over
+    )
+    resuming: list[Json] = []
+
+    async def sleep(seconds: float) -> None:
+        resuming.append(store.get(("sequence", "resuming")))
+
+    if busy:
+        jobs.reserve("pad", ["mount"])  # the owner is moving it when the rig is ready
+    looks = iter([False])
+    ready = (lambda: next(looks, True)) if busy else (lambda: False)
+    assert await service.recover(lambda: None, ready, wait=4, poll=2, sleep=sleep) is None
+    assert set(resuming) == {TOUR_ID}
+    assert store.get(("sequence", "resuming")) is None
+    assert rig.calls == []
+    [(restored, why)] = over
+    assert restored
+    assert ("mount is busy" if busy else "not ready after 4 s") in str(why)
+    assert file.load() is None
+    assert not service.active
+
+
+async def test_a_run_that_breaks_is_over_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = Rig(jobs, store)
+    service = service_on(tmp_path, store, jobs, rig, Recorder())
+    service.put("m42", lrgb())
+
+    async def broken(self: Runner) -> None:
+        async with anyio.create_task_group():
+            raise RuntimeError("a bug")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Runner, "run", broken)
+        job = service.start("m42")
+        await jobs.wait(job)
+    run = cast(dict[str, Json], store.get(("sequence", "run")))
+    assert (run["state"], run["outcome"], run["error"]) == ("finished", "failed", "a bug")
+    assert store.get(("jobs", job, "error")) == "a bug"
+    assert not service.active
+    await jobs.wait(service.start("m42"))  # and another one may start
+    assert store.get(("sequence", "run", "outcome")) == "completed"
 
 
 async def test_a_run_started_while_the_rig_came_back_is_left_alone(tmp_path: Path) -> None:
@@ -887,7 +964,10 @@ async def test_a_run_the_user_cancels_is_over(tmp_path: Path) -> None:
     assert "park" not in rig.calls
 
 
-async def test_stop_keeps_an_interrupted_list_from_coming_back(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stuck", [False, True])
+async def test_stop_keeps_an_interrupted_list_from_coming_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stuck: bool
+) -> None:
     now = datetime.now(UTC)
     definitions = SequenceStore(tmp_path)
     definitions.put(TOUR_ID, lrgb())
@@ -900,6 +980,13 @@ async def test_stop_keeps_an_interrupted_list_from_coming_back(tmp_path: Path) -
     rig = Rig(jobs, store)
     service = service_on(tmp_path, store, jobs, rig, Recorder())
     ready = iter([False, True])
+
+    def readonly() -> None:
+        raise OSError("read-only file system")
+
+    if stuck:
+        monkeypatch.setattr(file, "clear", readonly)
+        monkeypatch.setattr(service, "_checkpoint", file)
 
     async def sleep(seconds: float) -> None:
         service.forget_interrupted_tour()  # Stop, while the rig comes back

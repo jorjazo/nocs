@@ -71,7 +71,7 @@ class Mounts(Protocol):
 @dataclass(frozen=True, slots=True)
 class CenterOptions:
     tolerance: float = 1.0
-    """Arcminutes from the target the frame's centre may be."""
+    """Arcminutes from the target ``point`` (or the frame's centre) may be."""
     attempts: int = 5
     """Frames to take at most, those that fail to solve included."""
     settle: float = 2.0
@@ -113,7 +113,7 @@ class Attempt:
     """Where the mount was sent, J2000."""
     solve: FrameSolve | None = None
     error: Offset | None = None
-    """From the target to the frame's centre."""
+    """From the target to where the frame points (``FrameSolve.pointed``)."""
     failure: SolveError | None = None
 
 

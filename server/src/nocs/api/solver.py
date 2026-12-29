@@ -53,9 +53,12 @@ def solver_router(
                     "the last frame is solved as it is: no exposure, binning nor sync",
                 )
             with solver_errors():
-                return JobStarted(job=pointing().start_kept())
+                return JobStarted(job=pointing().start_kept(point=centering().point))
         options = SolveOptions(
-            exposure=request.exposure, binning=request.binning, sync=request.sync
+            exposure=request.exposure,
+            binning=request.binning,
+            sync=request.sync,
+            point=centering().point,
         )
         with solver_errors():
             return JobStarted(job=pointing().start(options))

@@ -75,7 +75,7 @@
   $effect(() => {
     if (!isTourRun(anyRun) || !isActive(anyRun)) return;
     const list = live.app.tour?.current?.list;
-    router.go(list ? { screen: "night", id: list } : { screen: "nights" });
+    router.replace(list ? { screen: "night", id: list } : { screen: "nights" });
   });
   const draft = $derived(plan.draft);
   const around = $derived(draft?.actions ?? null);

@@ -201,6 +201,9 @@ class MountService:
         self._changes: set[anyio.Event] = set()
         """Set when a property the state shows changes (``settle``)."""
         self._sun_acknowledged: datetime | None = None
+        self.not_stopped: str | None = None
+        """Why the mount may still be moving after its last slew was cancelled: the abort
+        failed. ``abort`` tries again."""
         """When the owner acknowledged the Sun's warning."""
         self._body_rate: str | None = None
         """The tracking rate that a body's (``track_body``) replaced, to put back."""
@@ -470,6 +473,7 @@ class MountService:
         if job is not None:
             self._jobs.cancel(job)  # the job aborts the slew itself as well
         await self.mount().abort()
+        self.not_stopped = None
 
     async def send_time(self) -> None:
         """Set the mount's clock from the time NOCS trusts."""
@@ -620,6 +624,7 @@ class MountService:
 
     async def _slew(self, mount: Mount, motion: Coroutine[Any, Any, None]) -> None:
         """Run a slew; if the job is cancelled, abort the motion before giving up."""
+        self.not_stopped = None
         try:
             await motion
         except asyncio.CancelledError:
@@ -627,6 +632,7 @@ class MountService:
                 await asyncio.shield(mount.abort())
             except (DeviceError, ConnectionError) as e:
                 log.error("%s: abort after cancelling failed: %s", mount.name, e)
+                self.not_stopped = str(e) or type(e).__name__
             raise
 
     def _check_horizon(self, ra: float, dec: float, force: bool) -> None:

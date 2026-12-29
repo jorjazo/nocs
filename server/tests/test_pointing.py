@@ -278,6 +278,18 @@ async def test_solve_the_frame_behind_the_preview(rig: Rig) -> None:
     assert (await rig.service.sync())["synced"] is True
 
 
+async def test_a_solve_and_sync_is_to_the_eyepiece_when_it_has_a_place(rig: Rig) -> None:
+    keep_preview(rig)
+    await rig.jobs.wait(rig.service.start_kept())
+    centre = rig.solver_state()["last"]["offset"]
+    await rig.jobs.wait(rig.service.start_kept(point=(0.9, 0.5)))
+    last = rig.solver_state()["last"]
+    assert last["offset"] != centre
+    await rig.service.sync()
+    [(at, _)] = [(s[0], s[1:]) for s in rig.mount.syncs]
+    assert at != pytest.approx(last["ra"], abs=1e-6)  # not the frame's centre
+
+
 async def test_the_frame_behind_the_preview_went_away(rig: Rig) -> None:
     keep_preview(rig).unlink()
     job_id = rig.service.start_kept()

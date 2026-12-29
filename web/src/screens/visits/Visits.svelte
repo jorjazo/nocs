@@ -20,11 +20,12 @@
   import { live } from "../../lib/live.svelte";
   import { AroundMount } from "../../lib/pointed.svelte";
   import { ImageShare } from "../../lib/share.svelte";
+  import { stackToShow, troubleOf } from "../../lib/night";
   import { stackView, type StackView } from "../../lib/stackview.svelte";
   import { objectName, objectSummary } from "../../lib/targets";
   import { separation } from "../../lib/sky/projection";
   import { followedBody, forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
-  import type { CatalogObject, PointedBody, TourCurrent } from "../../lib/types";
+  import type { CatalogObject, CurrentStack, PointedBody, TourCurrent } from "../../lib/types";
   import { VideoFrames } from "../../lib/videoframes.svelte";
   import { bodyName, bodySummary, showsVideo, videoFileName } from "../../lib/visits";
   import Viewer from "../explore/Viewer.svelte";
@@ -47,12 +48,13 @@
   // Between two targets of a night's list the stack before stays on screen until the
   // next one has its first image.
   const tour = $derived(live.app.tour?.current ?? null);
-  let before = $state.raw<{ preview: NonNullable<NonNullable<typeof stack>["preview"]>; target: string | null } | null>(null);
+  let before = $state.raw<CurrentStack | null>(null);
   $effect(() => {
-    if (stack?.preview) before = { preview: stack.preview, target: stack.target };
+    if (stack?.preview) before = stack;
     else if (!tour) before = null;
   });
-  const stacked = $derived(stack?.preview ?? (tour?.mode === "stack" ? (before?.preview ?? null) : null));
+  const onScreen = $derived(stackToShow(stack, before, tour));
+  const stacked = $derived(onScreen?.preview ?? null);
   // The stack when the visitor asked for it and there is one, or when it is all there
   // is; else the last capture.
   const showStack = $derived(stacked !== null && (stackView.view === "stack" || preview === null));
@@ -118,7 +120,7 @@
   const object = $derived.by((): { name: string; about: CatalogObject | null; body?: PointedBody } | null => {
     // A list's target is what it is of, whatever else is near; on the way to the next one,
     // the target of the stack still on screen. Not once the telescope was taken elsewhere.
-    const shownOf = stack?.preview ? stack.target : before?.target;
+    const shownOf = onScreen?.target;
     const of = tour?.mode === "stack" && shownOf ? tour.targets.find((target) => target.name === shownOf) : stop;
     if (of && of.ra !== null && of.dec !== null && (tour?.mode === "stack" || (at && separation(at, { ra: of.ra, dec: of.dec }) <= radius + 1))) {
       return { name: plannedName(of, locale), about: of.object ? catalogObjects.get(of.object) : null };
@@ -157,13 +159,14 @@
         ...(filter ? [{ label: v.filter, value: filter }] : []),
       ];
     }
-    if (showStack && stack) {
+    if (showStack && onScreen) {
+      const { frames, exposure, setup, filter } = onScreen;
       return [
-        { label: v.frames, value: formatPlain(stack.frames, locale) },
-        { label: v.totalTime, value: formatDuration(stack.exposure) },
-        { label: v.exposure, value: `${formatPlain(stack.setup.exposure, locale)} s` },
-        ...(stack.setup.gain !== null ? [{ label: v.gain, value: formatPlain(stack.setup.gain, locale) }] : []),
-        ...(stack.filter ? [{ label: v.filter, value: stack.filter }] : []),
+        { label: v.frames, value: formatPlain(frames, locale) },
+        { label: v.totalTime, value: formatDuration(exposure) },
+        { label: v.exposure, value: `${formatPlain(setup.exposure, locale)} s` },
+        ...(setup.gain !== null ? [{ label: v.gain, value: formatPlain(setup.gain, locale) }] : []),
+        ...(filter ? [{ label: v.filter, value: filter }] : []),
       ];
     }
     const last = camera?.last_frame ?? null;
@@ -187,7 +190,11 @@
       else if (!videoOn) list.push({ text: v.stopped, tone: "neutral" });
       if (video?.recording) list.push({ text: v.recording, tone: "accent" });
     }
-    if (stop && (mount?.slewing || (tour?.mode === "stack" && !stack?.preview))) {
+    const run = live.app.sequence?.run;
+    const held = run?.state === "paused" || troubleOf(live.app.sequence?.events ?? []) !== null;
+    if (stop && tour?.mode === "stack" && !mount?.slewing && !stack?.preview && held) {
+      list.push({ text: v.moment, tone: "warning" }); // clouds, or a pause: it goes nowhere yet
+    } else if (stop && (mount?.slewing || (tour?.mode === "stack" && !stack?.preview))) {
       list.push({ text: v.goingTo(stopName(stop)), tone: "warning" });
     } else if (mount?.slewing) list.push({ text: v.slewing, tone: "warning" });
     return list;
@@ -242,8 +249,13 @@
       return frames.blob && new File([frames.blob], videoFileName(object?.name ?? null, new Date()), { type });
     }
     const asked = kind;
+    // The box let go of the stack of the target before: the picture on screen is what is
+    // left of it, in this browser.
+    const kept = asked === "stack" && !stack?.preview ? stacked?.url : null;
     try {
-      const response = await fetch(`/api/visit/${asked}.jpg`, { credentials: "same-origin" });
+      const response = await (kept
+        ? fetch(kept, { credentials: "same-origin", cache: "force-cache" })
+        : fetch(`/api/visit/${asked}.jpg`, { credentials: "same-origin" }));
       if (!response.ok) {
         failed = { 401: v.closed, 404: v.notReady, 502: v.unreachable }[response.status] ?? v.failed;
         return null;

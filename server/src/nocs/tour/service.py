@@ -5,6 +5,9 @@ Kept in ``<config dir>/tours.json`` and published under ``("tour",)``::
     lists:   every list
     current: where the telescope was last sent from a list: {list, mode, target, since,
              job, targets}, or None. ``targets`` are that list's, as visitors may see them.
+    ended:   the list that stopped by itself and why: {list, why}, or None. Until the
+             next tap, or a restart.
+    problem: why the lists of before could not be read, or None.
 
 The service is also the ``Scheduler`` of a list that stacks (``expand``): it chooses the
 current target, without a last frame, and none until one is tapped.
@@ -20,7 +23,7 @@ from pathlib import Path
 import anyio
 from pydantic import BaseModel, ValidationError
 
-from nocs.equipment.profiles import write_atomic
+from nocs.equipment.profiles import set_aside, write_atomic
 from nocs.sequence import sky
 from nocs.sequence.model import PlanRow, Target
 from nocs.sequence.runner import Choice
@@ -40,7 +43,8 @@ class _Current(BaseModel):
     target: str
     since: datetime
     job: str | None = None
-    """What takes the telescope there: gone after a restart, as its result is."""
+    """The eyepiece's ``center`` or ``find`` job that takes, or took, it there; ``None``
+    for a list that stacks (its run is the sequence's)."""
 
 
 class _File(BaseModel):
@@ -62,6 +66,8 @@ class TourService:
         self.now = now
         self._place = place
         self._lock = anyio.Lock()
+        self._ended: dict[str, Json] | None = None
+        self._problem: str | None = None
         self._file = self._load()
         if (current := self.current) is not None and current[0].mode == "eyepiece":
             self._file.current = None  # nothing says where the telescope is after a restart
@@ -100,16 +106,33 @@ class TourService:
         else:
             self._file.lists[self._file.lists.index(before)] = kept
         self._file.lists.sort(key=lambda n: n.night)
-        await self._save()
+        try:
+            await self._save()
+        except OSError:  # as it was: what is refused does not show
+            if kept in self._file.lists:
+                self._file.lists.remove(kept)
+                if before is not None:
+                    self._file.lists.append(before)
+                    self._file.lists.sort(key=lambda n: n.night)
+            self._publish()
+            raise
 
     async def delete(self, list_id: str) -> None:
         night = self.get(list_id)
         if night is None:
             raise KeyError(list_id)
+        current = self._file.current
         self._file.lists.remove(night)
-        if self._file.current is not None and self._file.current.list == list_id:
+        if current is not None and current.list == list_id:
             self._file.current = None
-        await self._save()
+        try:
+            await self._save()
+        except OSError:
+            self._file.lists.append(night)
+            self._file.lists.sort(key=lambda n: n.night)
+            self._file.current = current
+            self._publish()
+            raise
 
     # -- following a list -------------------------------------------------------------
 
@@ -120,11 +143,9 @@ class TourService:
             raise KeyError(target_id)
         return night, target
 
-    async def select(
-        self, list_id: str, target_id: str, job: str | None = None
-    ) -> Callable[[], Awaitable[None]]:
-        """The telescope goes to this target now, in ``job``; what undoes it, for a way
-        there that is refused."""
+    async def select(self, list_id: str, target_id: str) -> Callable[[], Awaitable[None]]:
+        """The telescope goes to this target now; what undoes it, for a way there that is
+        refused."""
         _, target = self.find(list_id, target_id)
         before = (self._file.current, self._taps, target.visited)
 
@@ -133,11 +154,12 @@ class TourService:
             night = self.get(list_id)
             if (undone := night.target(target_id) if night is not None else None) is not None:
                 undone.visited = visited
-            await self._save()
+            await self._save_or_log()
 
         now = self.now()
         target.visited = now
-        self._file.current = _Current(list=list_id, target=target_id, since=now, job=job)
+        self._file.current = _Current(list=list_id, target=target_id, since=now)
+        self._ended = None
         self._taps += 1
         try:
             await self._save()
@@ -147,14 +169,28 @@ class TourService:
             raise
         return undo
 
-    async def clear(self, restored: bool = False) -> None:
-        """The telescope follows no list any more; with ``restored``, unless it was sent
-        somewhere since nocsd started."""
+    def goes_in(self, job: str) -> None:
+        """The job that takes the telescope to the target just selected. Not written: an
+        eyepiece's target is not followed after a restart."""
+        if self._file.current is not None:
+            self._file.current.job = job
+            self._publish()
+
+    async def clear(self, restored: bool = False, why: str | None = None) -> None:
+        """The telescope follows no list any more, because of ``why`` when nobody asked for
+        it; with ``restored``, unless it was sent somewhere since nocsd started. One that
+        cannot be written is over all the same."""
         current = self._file.current
-        if current is None or (restored and current is not self._restored):
+        if restored and current is not self._restored:
+            return
+        if current is None:
+            if why is None and self._ended is not None:
+                self._ended = None
+                self._publish()
             return
         self._file.current = None
-        await self._save()
+        self._ended = {"list": current.list, "why": why} if why is not None else None
+        await self._save_or_log()
 
     # -- the scheduler ------------------------------------------------------------------
 
@@ -190,7 +226,8 @@ class TourService:
         )
 
     def pending(self) -> bool:
-        return True  # until the owner stops it
+        # Until the owner stops it. None to follow (its file was lost): nothing to wait for.
+        return self.current is not None
 
     def unchanged(self, choice: Choice) -> bool:
         current = self.current
@@ -225,12 +262,8 @@ class TourService:
         except FileNotFoundError:
             return _File()
         except (OSError, ValidationError) as e:
-            aside = self._path.with_name(FILE_NAME + ".unreadable")
-            log.warning("cannot read %s (moved to %s): %s", self._path, aside.name, e)
-            try:
-                self._path.replace(aside)
-            except OSError as moving:
-                log.warning("cannot move %s aside: %s", self._path, moving)
+            aside = set_aside(self._path, e)
+            self._problem = f"the lists could not be read: they are kept in {aside.name}"
             return _File()
 
     async def _save(self) -> None:
@@ -238,6 +271,13 @@ class TourService:
         async with self._lock:
             data = self._file.model_dump_json(indent=2) + "\n"
             await anyio.to_thread.run_sync(write_atomic, self._path, data)
+
+    async def _save_or_log(self) -> None:
+        """For what has happened whether it can be written or not."""
+        try:
+            await self._save()
+        except OSError as e:
+            log.warning("cannot write %s: %s", self._path, e)
 
     def _publish(self) -> None:
         current = self.current
@@ -268,5 +308,7 @@ class TourService:
             {
                 "lists": [night.model_dump(mode="json") for night in self._file.lists],
                 "current": shown,
+                "ended": self._ended,
+                "problem": self._problem,
             },
         )

@@ -734,7 +734,8 @@ export function searchUp(query: string, limit = 10): Promise<SkyMatch[]> {
   return request("GET", `/api/sky/search?${new URLSearchParams({ q: query, limit: String(limit) })}`);
 }
 
-// Tonight's altitude curves of targets: catalog ids or "RA,Dec" (J2000 hours, degrees).
+// Tonight's altitude curves of targets: catalog ids, "RA,Dec" (J2000 hours, degrees) or
+// "body:<name>" for the Moon or a planet.
 // `night`: that date's instead.
 export function getVisibility(targets: string[], minAltitude?: number, night?: string): Promise<SkyVisibility> {
   const params = new URLSearchParams(targets.map((target) => ["target", target]));

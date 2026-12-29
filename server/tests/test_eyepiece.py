@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from test_centering import TARGET, Rig
+from test_centering import TAKEN, TARGET, Rig
 
 from nocs.api.schemas import AppState
 from nocs.clock import Clock
@@ -11,9 +11,10 @@ from nocs.devices import Coordinates, FrameType, Location
 from nocs.equipment import Role
 from nocs.imaging import Disc, Shot
 from nocs.jobs import JobContext
+from nocs.mount.coords import jnow_to_j2000
 from nocs.pointing import CenteringService, CenterOptions
-from nocs.pointing.eyepiece import EyepieceService
-from nocs.sky.bodies import Body
+from nocs.pointing.eyepiece import MOON_EXPOSURE, EyepieceService
+from nocs.sky.bodies import Body, position
 from nocs.solving import separation
 from nocs.solving.solution import Wcs
 
@@ -150,6 +151,8 @@ async def test_the_moon_marks_it_by_its_disc(setup: Setup) -> None:
     await setup.rig.jobs.wait(job)
     assert setup.rig.job(job)["state"] == "succeeded", setup.rig.job(job)["error"]
     assert setup.eyepiece.point() == pytest.approx((0.75, 0.25))
+    assert setup.rig.capture.seconds == [MOON_EXPOSURE]
+    assert len(setup.rig.mount.syncs) == 1
     setup.frames.at = None
     job = setup.eyepiece.mark("Moon", body=Body.MOON)
     await setup.rig.jobs.wait(job)
@@ -157,6 +160,46 @@ async def test_the_moon_marks_it_by_its_disc(setup: Setup) -> None:
     assert setup.eyepiece.point() == pytest.approx((0.75, 0.25))  # the one before stays
     with pytest.raises(ValueError, match="Sun"):
         setup.eyepiece.mark("Sun", body=Body.SUN)
+
+
+async def test_a_planet_marks_it_where_it_is_among_the_stars(setup: Setup) -> None:
+    rig = setup.rig
+    now = TAKEN
+    jnow = position(Body.SATURN, SITE, now).jnow
+    saturn = jnow_to_j2000(jnow.ra, jnow.dec, now)
+    # The camera truly looks at it, in the coordinates of the stars it is solved by.
+    rig.mount.said, rig.mount.error = saturn, (0.0, 0.0)
+    job = setup.eyepiece.mark("Saturn", body=Body.SATURN)
+    await rig.jobs.wait(job)
+    assert rig.job(job)["state"] == "succeeded", rig.job(job)["error"]
+    assert setup.eyepiece.point() == pytest.approx((0.5, 0.5), abs=0.01)
+
+
+async def test_a_place_that_cannot_be_kept_is_not_used(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = setup.rig
+    await rig.jobs.wait(setup.eyepiece.mark("Star", at=rig.mount.sky))
+    before = setup.eyepiece.point()
+
+    def full(path: Path, data: str) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr("nocs.pointing.eyepiece.write_atomic", full)
+    sky = rig.mount.sky
+    job = setup.eyepiece.mark("Star", at=Coordinates(sky.ra, sky.dec + 0.1))
+    await rig.jobs.wait(job)
+    assert rig.job(job)["state"] == "failed"
+    assert setup.eyepiece.point() == before
+    with pytest.raises(OSError, match="no space"):
+        await setup.eyepiece.forget()
+    assert setup.eyepiece.point() == before
+
+
+async def test_a_file_that_cannot_be_read_is_kept_aside(setup: Setup) -> None:
+    (setup.directory / "eyepiece.json").write_text("{broken")
+    assert setup.service().point() is None
+    assert (setup.directory / "eyepiece.json.unreadable").read_text() == "{broken"
 
 
 def test_the_options_may_name_another_place() -> None:

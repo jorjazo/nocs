@@ -1,8 +1,9 @@
 """The nights' lists and the eyepiece's place (``tour`` and ``eyepiece`` in the state).
 
 ``go`` is the one tap: whatever the telescope was doing for a list gives way to the new
-target. A list that stacks runs as the sequence ``tour`` (paused and stopped through
+target. A list that stacks runs as the sequence ``tour`` (paused through
 ``/api/sequence``); one for the eyepiece is a ``center`` or ``find`` job for each target.
+``stop`` ends either.
 """
 
 from __future__ import annotations
@@ -29,9 +30,10 @@ from nocs.sky.bodies import Body, position
 from nocs.tour import NightList, TourService, TourTarget, expand
 
 GIVES_WAY = ("loop", "center", "find", "goto", "solve", "eyepiece")
-"""Jobs a tap ends: Explore's loop, and the way to the target before."""
-GIVE_WAY_TIME = 15.0
-"""Seconds they get to end."""
+"""Jobs a tap ends: Explore's loop, and any go to, centring, solve or eyepiece measurement
+under way."""
+GIVE_WAY_TIME = 35.0
+"""Seconds they get to end: a mount may take 30 to confirm that it stopped."""
 
 
 def tour_router(
@@ -65,7 +67,20 @@ def tour_router(
                 status.HTTP_409_CONFLICT, "the telescope is on that target: stop it first"
             )
         await _kept(tours().put(body))
+        if (
+            current is not None
+            and followed
+            and body.mode == "stack"
+            and _taken_as(current[1]) != _taken_as(body.target(current[1].id))
+        ):
+            _take_again()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    def _take_again() -> None:
+        """The target the run is on was edited: at once, even while it waits to try what
+        failed again; a paused run stays paused."""
+        if sequences().takes_taps:
+            sequences().look_again(resume=False)
 
     @router.delete("/tours/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete(list_id: str) -> Response:  # pyright: ignore[reportUnusedFunction]
@@ -129,7 +144,7 @@ def tour_router(
             yield
         except BaseException:
             with anyio.CancelScope(shield=True):
-                await _kept(undo())
+                await undo()
             raise
 
     async def _to_eyepiece(night: NightList, target: TourTarget, at: Coordinates) -> JobStarted:
@@ -139,13 +154,14 @@ def tour_router(
         await _give_way()
         with sequence_errors():
             await sequences().take_over_guiding()
-        if target.body == "moon":
-            with finder_errors():
-                job = finder().start(FinderOptions(Body.MOON))
-        else:
-            with solver_errors():
-                job = centering().start(at.ra, at.dec, CenterOptions())
-        await _kept(tours().select(night.id, target.id, job))
+        async with _selected(night, target):
+            if target.body == "moon":
+                with finder_errors():
+                    job = finder().start(FinderOptions(Body.MOON))
+            else:
+                with solver_errors():
+                    job = centering().start(at.ra, at.dec, CenterOptions())
+            tours().goes_in(job)
         return JobStarted(job=job)
 
     async def _end_run() -> None:
@@ -158,11 +174,15 @@ def tour_router(
         if sequences().active:
             raise HTTPException(status.HTTP_409_CONFLICT, "the list before is still ending")
 
-    async def _give_way() -> None:
+    async def _give_way() -> list[str]:
+        """The jobs that outlive their time: they still hold the mount or the camera, which
+        whatever wants them next is refused for."""
         ending = [job for job in jobs().running(GIVES_WAY) if jobs().cancel(job)]
         with anyio.move_on_after(GIVE_WAY_TIME):
             for job in ending:
                 await jobs().wait(job)
+        still = jobs().running(GIVES_WAY)
+        return [job for job in ending if job in still]
 
     def _where(target: TourTarget) -> Coordinates:
         """The target's J2000 coordinates, a planet's as of now."""
@@ -185,16 +205,29 @@ def tour_router(
     @router.post("/tour/stop", status_code=status.HTTP_204_NO_CONTENT)
     async def stop() -> Response:  # pyright: ignore[reportUnusedFunction]
         """Follow the list no more: the stack is saved, or the way to the target ends where
-        the telescope is; the mount goes on tracking."""
+        the telescope is. The mount goes on tracking, unless a slew was cut short: it may
+        not track then. Refused while the mount does not confirm that it stopped."""
         async with turn:
             current = tours().current
             sequences().forget_interrupted_tour()
+            moving: list[str] = []
             if sequences().running_tour:
                 await _end_run()
             elif current is not None and current[0].mode == "eyepiece":
-                await _give_way()
-            await _kept(tours().clear())
+                moving = await _give_way()
+            await _stopped(moving)
+            await tours().clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    async def _stopped(moving: list[str]) -> None:
+        if moving:
+            raise HTTPException(
+                status.HTTP_504_GATEWAY_TIMEOUT,
+                "the mount does not confirm that it stopped: look at it, and stop it again",
+            )
+        if mount().not_stopped is not None:
+            with solver_errors():
+                await mount().abort()
 
     @router.post("/eyepiece", status_code=status.HTTP_202_ACCEPTED)
     async def mark(body: EyepieceMarkRequest) -> JobStarted:  # pyright: ignore[reportUnusedFunction]
@@ -216,6 +249,13 @@ def tour_router(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return router
+
+
+def _taken_as(target: TourTarget | None) -> object:
+    """What of a target a run takes: a change starts it again."""
+    if target is None:
+        return None
+    return target.model_dump(exclude={"visited", "name", "object"})
 
 
 async def _kept[T](saving: Awaitable[T]) -> T:

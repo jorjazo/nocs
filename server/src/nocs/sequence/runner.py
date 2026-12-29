@@ -17,7 +17,8 @@ A **schedule** takes a plan's targets from a ``Scheduler``: the first in priorit
 that is up with frames left runs in a container of its own (``<schedule>.<target
 id>``), built from the schedule's ``each``. Before a frame, once ``every`` minutes
 went by or a line ended, it asks again, and leaves the target (never a frame in
-progress) when another comes first or the target changed. The scheduler keeps the
+progress) when another comes first or the target changed. A target chosen by hand
+(``look_again``) is taken at once, the step in progress dropped. The scheduler keeps the
 frames each line has, across runs: a target chosen again takes only what is left.
 
 *End* always runs, once *targets* is done, stopped with ``run_end`` or failed.
@@ -36,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 import anyio
 from pydantic import AwareDatetime, Field, ValidationError
@@ -191,9 +192,8 @@ class Executor(Protocol):
 
     def focuser_temperature(self) -> float | None: ...
 
-    def pier_side(self) -> str | None:
-        """The side of the pier the mount is on, ``unknown`` when it does not say; ``None``
-        when there is no mount to ask."""
+    def pier_side(self) -> Literal["east", "west"] | None:
+        """The side of the pier the mount is on; ``None`` when nothing says it."""
         ...
 
     async def stop_tracking(self) -> None:
@@ -248,7 +248,8 @@ class Checkpoint(SequenceModel):
     """Frames taken since the pointing was last checked or centred."""
     pointed_ha: float | None = None
     """The target's hour angle when the mount last went to it: negative, east of the
-    meridian, it flips once the target crosses (ADR 0033)."""
+    meridian, it flips once the target crosses (ADR 0033). Kept negative for a target in
+    ``unflipped``: its flip is still due."""
     pointed: Target | None = None
     """That target."""
     pointed_side: str | None = None
@@ -264,7 +265,7 @@ class Checkpoint(SequenceModel):
     ending: bool = False
     """*End* has begun: a resumed run goes straight to it."""
     saved: AwareDatetime | None = None
-    """When this was written: how long ago the run was interrupted."""
+    """When this was written: the run was interrupted after it (long after, if paused)."""
     ended: AwareDatetime | None = None
 
 
@@ -400,8 +401,8 @@ class _SkipTarget(Exception):
 
 
 class _Preempt(Exception):
-    """A schedule leaves its target between frames: another comes first (``priority``),
-    or it changed or left the plan (``changed``)."""
+    """A schedule leaves its target: another comes first (``priority``), it changed or left
+    the plan (``changed``), or another was chosen by hand (``asked``)."""
 
     def __init__(self, why: str) -> None:
         self.why = why
@@ -467,6 +468,8 @@ class Runner:
         """Targets a schedule leaves out, until when."""
         self._uncounted = False
         """A frame could not be counted in the plan (said once)."""
+        self._unsaved = False
+        """The checkpoint could not be written (said once, until it can again)."""
         self._sleep = sleep
         self._guard_sleep = guard_sleep
         """The guard's own clock: real time, even when the steps' waits are faked."""
@@ -516,7 +519,7 @@ class Runner:
         """A failure ends the run: what is left is to keep what it has."""
         self._waiting_meridian = False
         self._guarded = False
-        """The guard stopped tracking (once per pointing)."""
+        """The guard stopped tracking (once per pointing, and per try of a flip)."""
         self._prompt: Prompt | None = None
         """The prompt the run waits on."""
         self._flats: dict[PathKey, int] = {}
@@ -549,14 +552,14 @@ class Runner:
         over = (RunState.STOPPING, RunState.ENDING, RunState.FINISHED)
         return self._failing or self._state in over
 
-    async def abandoned(self) -> None:
-        """The run was cancelled by the user (the mount's stop, its job): it is over, and
-        its end does not run."""
+    def abandon(self, outcome: Outcome, error: str | None = None) -> None:
+        """The run is over without its end: the user cancelled it (the mount's stop, its
+        job), or it broke."""
         self._scopes.clear()
-        self._outcome = Outcome.STOPPED
+        self._outcome, self._error = outcome, error
         self._checkpoint.ended = self._now()
         self._set_state(RunState.FINISHED)
-        self._event(EventKind.ENDED, Outcome.STOPPED.value, data={"error": None})
+        self._event(EventKind.ENDED, outcome.value, data={"error": error})
 
     def resume(self) -> None:
         if self._state is RunState.PAUSING:
@@ -764,20 +767,16 @@ class Runner:
         if before is None:
             if place not in checkpoint.unflipped and checkpoint.pointed == target:
                 before = checkpoint.pointed_side
-            before = before or self._known_side()
+            before = before or self._executor.pier_side()
             checkpoint.unflipped[place] = before
             await self._save()
         done = await self._executor.action(action, target)
         side = self._executor.pier_side()
-        if side == "unknown":
+        if side is None:
             raise StepError("flip", "the mount does not say which side of the pier it is on")
-        if before is not None and side == before:
+        if side == before:
             raise StepError("flip", f"the mount is still on the {before} side of the pier")
         return done
-
-    def _known_side(self) -> str | None:
-        side = self._executor.pier_side()
-        return side if side != "unknown" else None
 
     async def _take_flats(self, action: Flats, path: PathKey) -> dict[str, Json]:
         """One attempt at a flats step: each flat kept counts in its progress and the
@@ -873,7 +872,7 @@ class Runner:
                 await self._count(scheduled.choice, index)
             focus = self._checkpoint.focus
             past = self._minutes_past(target)
-            if past is not None and past < 0 and (side := self._known_side()) is not None:
+            if past is not None and past < 0 and (side := self._executor.pier_side()) is not None:
                 self._checkpoint.pointed_side = side
             focus.frames += 1
             self._checkpoint.since_dither += 1
@@ -1056,8 +1055,9 @@ class Runner:
         return True
 
     def _minutes_past(self, target: Target | None) -> float | None:
-        """Minutes the target is past the meridian, when the mount went to it east of the
-        meridian and has not flipped since; else None (nothing to flip)."""
+        """Minutes the target is past the meridian, when a flip is still due: the mount went
+        to it east of the meridian, or its last flip is not known to have worked; else None
+        (nothing to flip)."""
         checkpoint = self._checkpoint
         if checkpoint.pointed_ha is None or checkpoint.pointed_ha >= 0:
             return None
@@ -1085,12 +1085,13 @@ class Runner:
     async def _guard(self) -> None:
         """Stop tracking a target well past its flip point with no flip under way, paused
         included: a mount tracking into its pier is what must never happen (ADR 0033)."""
+        refused = False
         while True:
             await self._guard_sleep(GUARD_POLL)
             if self._state in (RunState.ENDING, RunState.FINISHED):
                 continue
             if self._flipping and self._step is not None:
-                continue  # but between the tries of a flip that fails, it tracks on
+                continue  # a try moves the mount; between tries it tracks: guarded then
             after = max(
                 (t.after for t in self._flip_triggers()),
                 default=None,
@@ -1108,7 +1109,13 @@ class Runner:
             try:
                 await self._executor.stop_tracking()
             except Exception as e:
+                self._guarded = False  # at every look, until it stops
+                if refused:
+                    continue  # said already
+                refused = True
                 message = f"{ha:.0f} min past the meridian without a flip; tracking on: {e}"
+            else:
+                refused = False
             log.warning("sequence %s: %s", self._sequence.name, message)
             self._event(EventKind.RECOVERY, message, self._current, {"guard": True})
 
@@ -1511,9 +1518,21 @@ class Runner:
         self._on_event(Event(self._now(), kind, message, path, data or {}))
 
     async def _save(self) -> None:
-        if self._save_to is not None:
-            self._checkpoint.saved = self._now()
+        """Write the checkpoint. One that cannot be written costs only resuming from here
+        after a restart: the run goes on."""
+        if self._save_to is None:
+            return
+        self._checkpoint.saved = self._now()
+        try:
             await self._save_to(self._checkpoint)
+        except OSError as e:
+            log.warning("sequence %s: cannot keep where it is: %s", self._sequence.name, e)
+            if not self._unsaved:
+                self._unsaved = True
+                message = f"cannot keep where the run is, to go on after a restart: {e}"
+                self._event(EventKind.FAILED, message, self._current, {"kind": "storage"})
+        else:
+            self._unsaved = False
 
 
 def _place_of(target: Target) -> str:

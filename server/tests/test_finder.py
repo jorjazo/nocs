@@ -236,7 +236,16 @@ class Rig:
         self.clock = Clock(self.store, system=lambda: when)
         self.mount = FakeMount(self.jobs)
         self.capture = FakeCapture(self.jobs, self.mount, self.clock, directory)
-        self.service = FinderService(self.store, self.jobs, self.capture, self.mount, self.clock)
+        self.point: tuple[float, float] | None = None
+        """The eyepiece's place."""
+        self.service = FinderService(
+            self.store,
+            self.jobs,
+            self.capture,
+            self.mount,
+            self.clock,
+            point=lambda: self.point,
+        )
 
     async def find(self, body: Body = Body.MOON, **options: Any) -> dict[str, Any]:
         self.capture.body = body
@@ -315,6 +324,21 @@ def test_the_warning_lasts_until_the_local_date_changes() -> None:
 
 
 # -- Finding ------------------------------------------------------------------------------
+
+
+async def test_the_moon_goes_where_the_eyepiece_looks(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.point = (0.7, 0.4)
+    job = await rig.find()
+    assert job["state"] == "succeeded", job
+    disc = rig.state()["disc"]
+    width, height = SIZE
+    pixels = 2.0 / (FIELD[0] * 60) * width  # the tolerance
+    assert disc["x"] == pytest.approx(0.7 * width - 0.5, abs=pixels)
+    assert disc["y"] == pytest.approx(0.4 * height - 0.5, abs=pixels)
+    # The mount is told it points at the Moon: the eyepiece does.
+    moon = position(Body.MOON, SITE, rig.clock.now()).jnow
+    assert separation(rig.synced(), moon) * 60 < 2.5
 
 
 async def test_finds_and_centres_the_moon(tmp_path: Path) -> None:

@@ -2,7 +2,8 @@
   // The slew pad: the mount moves only while an arrow is held (two at once move
   // diagonally) and stops when it is let go, the page goes to the background or
   // the link drops; the server enforces it too (ADR 0015). Arrow keys work on a
-  // keyboard. Shown in the mount's sheet and in Explore's go to, where it is
+  // keyboard (with `focused`, only while the pad has the focus: elsewhere they scroll the
+  // page). Shown in the mount's sheet and in Explore's go to, where it is
   // compact and narrow: smaller arrows, the speed under them.
   import { untrack } from "svelte";
   import Button from "../../components/Button.svelte";
@@ -19,6 +20,7 @@
     reason = null,
     compact = false,
     narrow = false,
+    focused = false,
     onhide,
   }: {
     mount: MountState;
@@ -28,6 +30,7 @@
     compact?: boolean;
     // In a narrow card (Explore's go to): the speed under smaller arrows.
     narrow?: boolean;
+    focused?: boolean;
     // Folds the pad away, offered beside the speed.
     onhide?: () => void;
   } = $props();
@@ -79,6 +82,8 @@
     ArrowRight: "west",
   };
 
+  let pad = $state<HTMLElement>();
+
   function typing(target: EventTarget | null): boolean {
     return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
   }
@@ -86,6 +91,7 @@
   function keydown(event: KeyboardEvent): void {
     const direction = KEYS[event.key];
     if (!direction || disabled || typing(event.target)) return;
+    if (focused && !pad?.contains(event.target as Node)) return;
     event.preventDefault();
     if (!event.repeat) link.press(direction);
   }
@@ -126,7 +132,7 @@
 
 <svelte:window onkeydown={keydown} onkeyup={keyup} />
 
-<div class="pad" class:compact class:narrow>
+<div class="pad" class:compact class:narrow bind:this={pad}>
   <div class="cross" role="group" aria-label={t.mount.pad}>
     {#each buttons as { direction, icon } (direction)}
       <button

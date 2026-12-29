@@ -1,7 +1,7 @@
 // A night's list in the client: targets gone to by hand, a tap each (docs/ux.md,
 // "By hand"), and what can be worked out without the page.
 
-import type { AppState, NightList, SequenceEvent, SkyVisibility, TourTarget } from "./types.ts";
+import type { AppState, CurrentStack, NightList, SequenceEvent, SkyVisibility, TourCurrent, TourTarget } from "./types.ts";
 
 export type TourBody = NonNullable<TourTarget["body"]>;
 export const TOUR_BODIES: readonly TourBody[] = [
@@ -15,6 +15,9 @@ export const TOUR_BODIES: readonly TourBody[] = [
   "neptune",
 ];
 export const DEFAULT_EXPOSURE = 10;
+export const MAX_EXPOSURE = 600;
+// Of a list, the server's.
+export const MAX_TARGETS = 50;
 
 // The evening's date where the site is: until noon it is still last night's.
 export function evening(now: Date, zone?: string): string {
@@ -22,9 +25,9 @@ export function evening(now: Date, zone?: string): string {
   return parts.format(new Date(now.getTime() - 12 * 3600_000));
 }
 
-// The active site's time zone, if it says one.
+// The active site's time zone.
 export function siteZone(sites: AppState["sites"]): string | undefined {
-  return (sites?.active ? sites.saved[sites.active]?.timezone : null) ?? undefined;
+  return (sites?.active ? sites.saved[sites.active]?.zone : null) ?? undefined;
 }
 
 // What GET /api/sky/visibility takes for a target.
@@ -91,6 +94,27 @@ export function troubleOf(events: Pick<SequenceEvent, "kind" | "message" | "data
   return null;
 }
 
+// Until when the run leaves its target alone, given up for a while; null: it does not.
+export function leftUntil(events: Pick<SequenceEvent, "kind" | "data">[]): string | null {
+  for (const event of [...events].reverse()) {
+    if (event.kind === "recovery" || (event.kind === "target" && event.data["why"] === "none")) continue;
+    const until = event.data["until"];
+    return event.kind === "target" && event.data["why"] === "left_out" && typeof until === "string" ? until : null;
+  }
+  return null;
+}
+
+// The stack visitors see: the one in progress, or between two targets of a list that
+// stacks, the one `before`, until the next has its first image.
+export function stackToShow(
+  stack: CurrentStack | null,
+  before: CurrentStack | null,
+  tour: Pick<TourCurrent, "mode"> | null,
+): CurrentStack | null {
+  if (stack?.preview) return stack;
+  return tour?.mode === "stack" ? before : null;
+}
+
 const KIND = "nocs-night-list";
 
 // A list as a file, for the other telescope's box.
@@ -99,8 +123,32 @@ export function exportList(list: NightList): string {
   return `${JSON.stringify({ kind: KIND, night: list.night, targets }, null, 2)}\n`;
 }
 
+function within(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && value >= min && value <= max;
+}
+
+// What a file says of a target, if it is one the server would take: a file may have been
+// edited by hand. Settings that make no sense are left at their defaults.
+function readTarget(value: unknown): Omit<TourTarget, "id"> | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { name, object, body, ra, dec, exposure, gain, offset, filter } = value as Record<string, unknown>;
+  if (typeof name !== "string" || name.length > 80 || !/[\p{L}\p{N}]/u.test(name)) return null;
+  const known = TOUR_BODIES.find((one) => one === body);
+  if (body ? !known : !within(ra, 0, 24) || ra === 24 || !within(dec, -90, 90)) return null;
+  return {
+    name: name.trim(),
+    object: typeof object === "string" && object.length <= 50 ? object : null,
+    ...(known ? { body: known } : { ra: ra as number, dec: dec as number }),
+    exposure: within(exposure, 0.001, MAX_EXPOSURE) ? exposure : DEFAULT_EXPOSURE,
+    gain: within(gain, 0, 1e6) ? gain : null,
+    offset: within(offset, 0, 1e6) ? offset : null,
+    filter: typeof filter === "string" && filter.length > 0 && filter.length <= 80 ? filter : null,
+  };
+}
+
 // The targets of such a file that `list` can take: a list that stacks takes neither the
-// Moon nor the planets, and one it has already is not repeated. Null: not such a file.
+// Moon nor the planets, one it has already is not repeated, and it holds so many. Null:
+// not such a file.
 export function importTargets(
   text: string,
   list: NightList,
@@ -119,10 +167,12 @@ export function importTargets(
   const keys = new Set(have.map(skyKey));
   const ids = new Set(have.map((target) => target.id));
   const targets: TourTarget[] = [];
-  for (const target of file.targets as TourTarget[]) {
+  for (const value of file.targets as unknown[]) {
+    const target = readTarget(value);
+    if (!target || have.length + targets.length >= MAX_TARGETS) continue;
     if (list.mode !== "eyepiece" && target.body) continue;
-    if (keys.has(skyKey(target))) continue;
-    const fresh = { ...target, id: id(ids), visited: null };
+    const fresh = { ...target, id: id(ids) };
+    if (keys.has(skyKey(fresh))) continue;
     ids.add(fresh.id);
     keys.add(skyKey(fresh));
     targets.push(fresh);

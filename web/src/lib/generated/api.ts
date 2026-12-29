@@ -1245,7 +1245,7 @@ export interface CenteringState {
 export interface CenteringAttempt {
   aim: SkyPosition;
   /**
-   * From the target to the frame's centre.
+   * From the target to where the frame points.
    */
   error: PointingOffset | null;
   /**
@@ -1253,7 +1253,7 @@ export interface CenteringAttempt {
    */
   failure: CenteringFailure | null;
   /**
-   * Centre of the frame; None: not solved.
+   * Where the frame points: its centre, or the eyepiece's place; None: not solved.
    */
   solution: SkyPosition1 | null;
   /**
@@ -1533,7 +1533,7 @@ export interface FinderState {
   body: FinderBody;
   disc: FinderDisc | null;
   /**
-   * Arcminutes from the disc's centre to the frame's.
+   * Arcminutes from the disc's centre to where it goes: the frame's centre, or the eyepiece's place.
    */
   error: number | null;
   /**
@@ -2956,6 +2956,10 @@ export interface SequenceState {
    * The run's latest master of a group of darks, bias or flats.
    */
   master?: GroupMasterState | null;
+  /**
+   * Id of the sequence a restart interrupted, while NOCS waits for the rig to go on with it; None: none.
+   */
+  resuming?: string | null;
   run: SequenceRun | null;
 }
 /**
@@ -3276,7 +3280,7 @@ export interface SolutionState {
    */
   mount: SkyPosition1 | null;
   /**
-   * From the mount's position to the solution.
+   * From the mount's position to where the frame points: its centre, or the eyepiece's place when there is one.
    */
   offset: PointingOffset | null;
   /**
@@ -3848,9 +3852,17 @@ export interface TourState {
    */
   current: TourCurrent | null;
   /**
+   * The list that stopped by itself, and why, until the next tap; None for observers.
+   */
+  ended: TourEnded | null;
+  /**
    * By night; empty for observers.
    */
   lists: NightList[];
+  /**
+   * Why the lists kept before could not be read; None for observers.
+   */
+  problem: string | null;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -3858,7 +3870,7 @@ export interface TourState {
  */
 export interface TourCurrent {
   /**
-   * The job that takes, or took, it there.
+   * The eyepiece's job that takes, or took, it there; None for a list that stacks: its run is the sequence's.
    */
   job: string | null;
   list: string;
@@ -3899,6 +3911,14 @@ export interface TourStop {
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourEnded".
+ */
+export interface TourEnded {
+  list: string;
+  why: string;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "NightList".
  */
 export interface NightList {
@@ -3927,6 +3947,9 @@ export interface NightList {
    * The evening's date.
    */
   night: string;
+  /**
+   * @maxItems 50
+   */
   targets?: TourTarget[];
 }
 /**

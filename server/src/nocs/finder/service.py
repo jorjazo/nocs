@@ -11,8 +11,8 @@ centring locks. It:
    near the Sun before its warning is acknowledged. A frame without the disc and
    brighter than half the scale is taken again at a quarter of the exposure;
 3. calibrates: moves east, then north, and measures how the disc moved in the frame;
-4. centres: moves so the disc's centre lands on the frame's, until within the
-   tolerance;
+4. centres: moves so the disc's centre lands on the frame's (or on the eyepiece's
+   place), until within the tolerance;
 5. syncs the mount to where it then points: the body's position, less what is left
    of the centring.
 

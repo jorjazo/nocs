@@ -2782,7 +2782,7 @@
               "type": "null"
             }
           ],
-          "description": "From the target to the frame's centre."
+          "description": "From the target to where the frame points."
         },
         "failure": {
           "anyOf": [
@@ -2804,7 +2804,7 @@
               "type": "null"
             }
           ],
-          "description": "Centre of the frame; None: not solved."
+          "description": "Where the frame points: its centre, or the eyepiece's place; None: not solved."
         },
         "synced": {
           "description": "The mount was synced to the solution.",
@@ -4507,7 +4507,7 @@
               "type": "null"
             }
           ],
-          "description": "Arcminutes from the disc's centre to the frame's."
+          "description": "Arcminutes from the disc's centre to where it goes: the frame's centre, or the eyepiece's place."
         },
         "exposure": {
           "description": "Seconds of the frames now.",
@@ -8669,6 +8669,7 @@
           "items": {
             "$ref": "#/$defs/TourTarget"
           },
+          "maxItems": 50,
           "type": "array"
         }
       },
@@ -11481,6 +11482,18 @@
           "default": null,
           "description": "The run's latest master of a group of darks, bias or flats."
         },
+        "resuming": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of the sequence a restart interrupted, while NOCS waits for the rig to go on with it; None: none."
+        },
         "run": {
           "anyOf": [
             {
@@ -12253,7 +12266,7 @@
               "type": "null"
             }
           ],
-          "description": "From the mount's position to the solution."
+          "description": "From the mount's position to where the frame points: its centre, or the eyepiece's place when there is one."
         },
         "ra": {
           "description": "Centre of the frame, J2000, hours.",
@@ -14179,7 +14192,7 @@
               "type": "null"
             }
           ],
-          "description": "The job that takes, or took, it there."
+          "description": "The eyepiece's job that takes, or took, it there; None for a list that stacks: its run is the sequence's."
         },
         "list": {
           "type": "string"
@@ -14211,6 +14224,23 @@
         "targets"
       ],
       "title": "TourCurrent",
+      "type": "object"
+    },
+    "TourEnded": {
+      "additionalProperties": false,
+      "properties": {
+        "list": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "list",
+        "why"
+      ],
+      "title": "TourEnded",
       "type": "object"
     },
     "TourGoRequest": {
@@ -14248,17 +14278,41 @@
           ],
           "description": "None: the telescope follows no list."
         },
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourEnded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The list that stopped by itself, and why, until the next tap; None for observers."
+        },
         "lists": {
           "description": "By night; empty for observers.",
           "items": {
             "$ref": "#/$defs/NightList"
           },
           "type": "array"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the lists kept before could not be read; None for observers."
         }
       },
       "required": [
         "lists",
-        "current"
+        "current",
+        "ended",
+        "problem"
       ],
       "title": "TourState",
       "type": "object"

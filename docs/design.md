@@ -269,8 +269,8 @@ camera of its profile. The two never point quite alike, so the owner brings an o
 the middle of the eyepiece (with NOCS's pad or the mount's hand controller), says so, and
 NOCS takes a frame and keeps where in it the object is (`eyepiece.json`, a place per
 profile, as fractions of the frame). From then on centring, the Moon's disc included, is
-to that place instead of the frame's centre, and syncs give the mount what the eyepiece
-sees.
+to that place instead of the frame's centre, and syncs (a solve and sync by hand too) give
+the mount what the eyepiece sees.
 
 ### 9.2 Polar alignment
 
@@ -325,18 +325,23 @@ each, kept in `tours.json`. Nothing is chosen by NOCS and no frame is counted. A
 stacks runs as a sequence too, with the same schedule: it offers the target tapped last,
 with a line of frames without an end, and a tap makes the schedule look at once, dropping
 the frame in progress. Each target gets a new live stack, which is saved when it is left;
-its frames are not, unless the list says so. It does not focus on its own, and whatever
-fails (clouds, a solve, guiding, a device) is tried again every 30 s until it works or
-another target is tapped. Only a meridian flip has a few tries: after them the target is
+its frames are not, unless the list says so. It does not focus on its own, and what
+fails (clouds, a solve, guiding, a device, a setting the camera refuses) is tried again
+every 30 s until it works, the target is edited or another one is tapped; frames that
+cannot be stored end the list, which says why. Only a meridian flip has a few tries: after them the target is
 left for a while, the guard stops the tracking meanwhile, and it still has to flip when it
 is taken again. After a restart it goes on only when it was interrupted less than
 15 minutes ago: a box switched off at the end of the night does not move the telescope the
-next time. A list for the eyepiece runs no sequence: each tap is a go to
+next time. Stop is answered once the mount confirms that it stopped, and refused, with the
+list still followed, while it does not. A list for the eyepiece runs no sequence: each tap is a go to
 and centre (the finder for the Moon), after which nothing holds the mount.
 
 Explore, Sequences, Plan and Video exclude each other: Explore and Video take no
 frames while a run is active, and a run does not start while either holds the
-main camera.
+main camera. A tap on a night's list ends Explore's loop instead of being refused.
+
+A run's checkpoint that cannot be written (a full card) costs only going on after a
+restart: the run says so and goes on.
 
 ### 9.7 Video (lucky imaging)
 

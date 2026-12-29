@@ -15,7 +15,7 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 import anyio
 
@@ -575,7 +575,7 @@ class RigExecutor:
 
     async def _flip(self, action: Flip, aim: tuple[float, float]) -> dict[str, Json]:
         """Go to the target again on the other side of the pier (ADR 0033); whether it
-        crossed is the runner's to check, with the side it was on before the first try."""
+        crossed is the runner's to check, against the side it had before the meridian."""
         await self._stop_guiding()
         done: dict[str, Json] = {}
         if action.center is not None:
@@ -592,9 +592,9 @@ class RigExecutor:
             done["calibration"] = "again"
         return done
 
-    def pier_side(self) -> str | None:
+    def pier_side(self) -> Literal["east", "west"] | None:
         side = self._store.get(("mount", "pier_side"))
-        return side if isinstance(side, str) else None
+        return side if side in ("east", "west") else None
 
     async def stop_tracking(self) -> None:
         mount = self._mount()
@@ -633,12 +633,14 @@ class RigExecutor:
         solved_here = False
         if parts.pointing is not None:
             try:
-                solved = await parts.pointing.solve_frame(self._context, SolveOptions(sync=False))
+                point = parts.centering.point if parts.centering is not None else None
+                options = SolveOptions(sync=False, point=point)
+                solved = await parts.pointing.solve_frame(self._context, options)
             except (SolveError, CenteringError, ValueError) as e:
                 log.info("aim: the frame did not solve (%s): taking the mount's position", e)
             else:
                 solution = solved.result.solution
-                ra, dec = solution.ra, solution.dec
+                ra, dec = solved.pointed.ra, solved.pointed.dec
                 solved_here = True
                 field = min(solution.width, solution.height) * solution.scale / 3600
                 radius = max(field / 2, 0.05)

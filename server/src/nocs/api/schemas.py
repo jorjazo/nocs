@@ -605,7 +605,10 @@ class SolutionState(StateModel):
     mount: SkyPosition | None = Field(
         description="Where the mount said it pointed as the frame started, J2000."
     )
-    offset: PointingOffset | None = Field(description="From the mount's position to the solution.")
+    offset: PointingOffset | None = Field(
+        description="From the mount's position to where the frame points: its centre, or the"
+        " eyepiece's place when there is one."
+    )
     synced: bool = Field(description="The mount was synced to this solution.")
 
 
@@ -652,8 +655,10 @@ class CenteringFailure(StateModel):
 
 class CenteringAttempt(StateModel):
     aim: SkyPosition = Field(description="Where the mount was sent.")
-    solution: SkyPosition | None = Field(description="Centre of the frame; None: not solved.")
-    error: PointingOffset | None = Field(description="From the target to the frame's centre.")
+    solution: SkyPosition | None = Field(
+        description="Where the frame points: its centre, or the eyepiece's place; None: not solved."
+    )
+    error: PointingOffset | None = Field(description="From the target to where the frame points.")
     synced: bool = Field(description="The mount was synced to the solution.")
     failure: CenteringFailure | None = Field(description="Why the frame was not solved.")
 
@@ -831,7 +836,10 @@ class FinderState(StateModel):
         description="Where the mount aims from the body; once centred: how far off the mount"
         " pointed, before the sync."
     )
-    error: float | None = Field(description="Arcminutes from the disc's centre to the frame's.")
+    error: float | None = Field(
+        description="Arcminutes from the disc's centre to where it goes: the frame's centre, or"
+        " the eyepiece's place."
+    )
     attempts: int = Field(description="Moves made to centre it.")
     track_mode: str | None = Field(description="The rate set; None: the mount's own.")
     synced: bool
@@ -1417,6 +1425,11 @@ class SequenceState(StateModel):
         default=None,
         description="The run's latest master of a group of darks, bias or flats.",
     )
+    resuming: str | None = Field(
+        default=None,
+        description="Id of the sequence a restart interrupted, while NOCS waits for the rig to go"
+        " on with it; None: none.",
+    )
 
 
 class FlatFilterState(StateModel):
@@ -1645,13 +1658,28 @@ class TourCurrent(StateModel):
     mode: TourMode
     target: str = Field(description="Where the telescope was last sent.")
     since: str
-    job: str | None = Field(description="The job that takes, or took, it there.")
+    job: str | None = Field(
+        description="The eyepiece's job that takes, or took, it there; None for a list that"
+        " stacks: its run is the sequence's."
+    )
     targets: list[TourStop] = Field(description="The list's, in its order.")
+
+
+class TourEnded(StateModel):
+    list: str
+    why: str
 
 
 class TourState(StateModel):
     lists: list[NightList] = Field(description="By night; empty for observers.")
     current: TourCurrent | None = Field(description="None: the telescope follows no list.")
+    ended: TourEnded | None = Field(
+        description="The list that stopped by itself, and why, until the next tap; None for"
+        " observers."
+    )
+    problem: str | None = Field(
+        description="Why the lists kept before could not be read; None for observers."
+    )
 
 
 class AppState(StateModel):

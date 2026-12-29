@@ -123,7 +123,7 @@ def test_a_tap_stacks_until_the_next(api: TestClient) -> None:
     job = response.json()["job"]
     wait(api, stacked("ONE", 2))
     assert state(api)["tour"]["current"]["target"] == "one"
-    # The eyepiece's lists, the plan and the sequences wait; the same run goes on.
+    # The same run goes on.
     response = api.post("/api/tours/stack/go", json={"target": "two"})
     assert response.json()["job"] == job
     wait(api, stacked("TWO", 2))
@@ -163,12 +163,26 @@ def test_the_eyepiece_is_taught_once(api: TestClient) -> None:
     assert not any(
         "mount" in job["resources"] for job in current["jobs"].values() if job["state"] == "running"
     )
+    # The next target goes there too: centred in the camera it is a quarter of a degree
+    # off. No further here: the stand-in's sky follows every sync, so it never gets there.
+    clear_alignment(api)
+    response = api.post("/api/tours/eyepiece/go", json={"target": "two"})
+    assert response.status_code == 202, response.text
+    job = response.json()["job"]
+
+    def looked(s: dict[str, Any]) -> bool:
+        return s["centering"]["job"] == job and bool(s["centering"]["attempts"])
+
+    wait(api, looked)
+    first_look = state(api)["centering"]["attempts"][0]
+    assert first_look["error"]["angle"] == pytest.approx(15, abs=2), first_look
+    assert api.post("/api/tour/stop").status_code == 204
     assert api.delete("/api/eyepiece").status_code == 204
     assert state(api)["eyepiece"] == {}
 
 
 def test_stop_ends_the_way_there(api: TestClient) -> None:
-    keep(api, "eyepiece", target("one", 100), target("two", 260))
+    keep(api, "eyepiece", target("one", 260), target("two", 100))
     first = api.post("/api/tours/eyepiece/go", json={"target": "one"}).json()["job"]
     # Another tap on the way: the telescope turns to that one.
     second = api.post("/api/tours/eyepiece/go", json={"target": "two"}).json()["job"]

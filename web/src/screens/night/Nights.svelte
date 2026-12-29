@@ -94,6 +94,8 @@
     }} />
   <p class="muted">{n.hint}</p>
 
+  {#if live.app.tour?.problem}<Banner icon="alert" tone="error">{n.unreadable}</Banner>{/if}
+
   {#if !owner}
     <p class="muted">{n.ownerOnly}</p>
   {:else if !lists.length}
