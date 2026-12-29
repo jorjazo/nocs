@@ -210,7 +210,7 @@ class PlanRow(SequenceModel):
         le=MAX_EXPOSURE,
         description="Seconds; None only for bias: the camera's shortest.",
     )
-    count: int = Field(ge=1, le=10000)
+    count: int = Field(ge=1, le=1_000_000)
     gain: float | None = None
     offset: float | None = None
     binning: int | None = Field(default=None, ge=1, le=8)
@@ -227,6 +227,9 @@ class ExposurePlan(SequenceModel):
     )
     batch: int = Field(default=5, ge=1, le=1000)
     frame_type: FrameKind = "light"
+    save: bool = Field(
+        default=True, description="False: the frames only go to the live stack, which is kept."
+    )
 
     @model_validator(mode="after")
     def _exposures(self) -> Self:
@@ -514,6 +517,9 @@ class Schedule(SequenceModel):
     )
     focus_first: bool = Field(
         default=False, description="Focus on the first target, unless the run focused already."
+    )
+    save: bool = Field(
+        default=True, description="False: the frames only go to the live stack, which is kept."
     )
 
 

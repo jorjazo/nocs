@@ -36,14 +36,14 @@ def finder_router(
             sync=request.sync,
             track=request.track,
         )
-        with _errors():
+        with finder_errors():
             # Refused before PHD2 stops, not after: the Sun's warning, a body that is down.
             finder().check(options)
         if body is Body.SUN:
             await stop_phd2(guiding())
         else:
             await stop_guiding_first(guiding(), request.stop_guiding)
-        with _errors():
+        with finder_errors():
             return JobStarted(job=finder().start(options))
 
     return router
@@ -62,7 +62,7 @@ async def stop_phd2(guiding: GuidingService) -> None:
 
 
 @contextlib.contextmanager
-def _errors() -> Generator[None]:
+def finder_errors() -> Generator[None]:
     try:
         yield
     except (ResourceBusyError, PointingError, FinderError) as e:

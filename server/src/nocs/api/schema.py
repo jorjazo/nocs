@@ -41,6 +41,7 @@ from nocs.api.schemas import (
     EjectRequest,
     EquatorialGoto,
     ExposeRequest,
+    EyepieceMarkRequest,
     FilterNamesRequest,
     FilterSelectRequest,
     FinderRequest,
@@ -107,6 +108,7 @@ from nocs.api.schemas import (
     TargetRequest,
     TemperatureRecord,
     TemplateRequest,
+    TourGoRequest,
     TrackingRequest,
     VideoRecordRequest,
     VideoRecordStarted,
@@ -120,6 +122,7 @@ from nocs.sequence import Sequence
 from nocs.sequence.model import Template
 from nocs.sites import Site
 from nocs.stacking.settings import StackLook
+from nocs.tour import NightList
 
 type Mode = Literal["validation", "serialization"]
 
@@ -179,6 +182,9 @@ MODELS: list[tuple[type[BaseModel], Mode]] = [
     (Sequence, "validation"),
     (Template, "validation"),
     (NightPlan, "validation"),
+    (NightList, "validation"),
+    (TourGoRequest, "validation"),
+    (EyepieceMarkRequest, "validation"),
     (SequenceEstimate, "serialization"),
     (SessionSummary, "serialization"),
     (SessionReport, "serialization"),

@@ -46,6 +46,7 @@ from nocs.sequence.runner import (
     Event,
     Outcome,
     Runner,
+    RunState,
     Scheduler,
 )
 from nocs.sequence.sky import Place
@@ -72,6 +73,10 @@ RECOVERY_WAIT = 600.0
 """Seconds a restarted nocsd waits for the rig and the time before it only runs *end*."""
 PLAN_ID = "plan"
 """The sequence the plan runs as (``nocs.plan``)."""
+TOUR_ID = "tour"
+"""The sequence a night's list runs as when it stacks (``nocs.tour``)."""
+OWNED = {PLAN_ID: "the plan", TOUR_ID: "the night's list"}
+"""Sequences that are something else's: never listed, nor written through here."""
 
 
 class SequenceBusyError(Exception):
@@ -104,7 +109,9 @@ class SequenceService:
         profile: Callable[[], str | None] = lambda: None,
         place: Callable[[], Place | None] = lambda: None,
         scheduler: Scheduler | None = None,
+        tour: Scheduler | None = None,
     ) -> None:
+        """``scheduler``: the plan's targets; ``tour``: the night's list's."""
         self._store = store
         self._jobs = jobs
         self._definitions = definitions
@@ -114,7 +121,8 @@ class SequenceService:
         self._recorder = recorder
         self._profile = profile
         self._place = place
-        self._scheduler = scheduler
+        schedulers = {PLAN_ID: scheduler, TOUR_ID: tour}
+        self._schedulers = {key: s for key, s in schedulers.items() if s is not None}
         self._runner: Runner | None = None
         self._job: str | None = None
         self._running: str | None = None
@@ -127,11 +135,10 @@ class SequenceService:
 
     def all(self) -> dict[str, Sequence]:
         found = self._definitions.load_all()
-        found.pop(PLAN_ID, None)
-        return found
+        return {key: value for key, value in found.items() if key not in OWNED}
 
     def get(self, sequence_id: str) -> Sequence | None:
-        if sequence_id == PLAN_ID:
+        if sequence_id in OWNED:
             return None
         return self._definitions.get(sequence_id)
 
@@ -171,6 +178,10 @@ class SequenceService:
     def running_plan(self) -> bool:
         return self._running == PLAN_ID
 
+    @property
+    def running_tour(self) -> bool:
+        return self._running == TOUR_ID
+
     def start(self, sequence_id: str) -> str:
         """Run a sequence as a job; returns the job id."""
         sequence = self.get(sequence_id)
@@ -180,12 +191,29 @@ class SequenceService:
 
     def start_plan(self, sequence: Sequence) -> str:
         """Run the plan (its sequence, from ``nocs.plan.expand``) as a job."""
-        if self._scheduler is None:
-            raise ValueError("there is no plan")
+        return self._start_owned(PLAN_ID, sequence)
+
+    def start_tour(self, sequence: Sequence) -> str:
+        """Run a night's list (its sequence, from ``nocs.tour.expand``) as a job."""
+        return self._start_owned(TOUR_ID, sequence)
+
+    def look_again(self) -> str:
+        """The night's list has another target now: go to it at once, resuming if
+        paused; returns the run's job."""
+        runner = self._active()
+        assert self._job is not None
+        if runner.state is RunState.PAUSED:
+            self.resume()
+        runner.look_again()
+        return self._job
+
+    def _start_owned(self, sequence_id: str, sequence: Sequence) -> str:
+        if sequence_id not in self._schedulers:
+            raise ValueError(f"there is no {sequence_id}")
         if self._running is not None:
             raise SequenceBusyError(f"sequence {self._running} is running")
-        self._definitions.put(PLAN_ID, sequence)
-        return self._start_checked(PLAN_ID, sequence)
+        self._definitions.put(sequence_id, sequence)
+        return self._start_checked(sequence_id, sequence)
 
     def _start_checked(self, sequence_id: str, sequence: Sequence) -> str:
         if any(kind in EXPLORE_KINDS for kind in self._jobs.active()):
@@ -226,7 +254,7 @@ class SequenceService:
 
     def stop(self, *, run_end: bool = True, now: bool = False) -> None:
         # A plan the user stops leaves the rig as it is: its end is for a night it ends.
-        self._active().stop(run_end=run_end and not self.running_plan, now=now)
+        self._active().stop(run_end=run_end and self._running not in OWNED, now=now)
 
     async def recover(
         self,
@@ -303,7 +331,7 @@ class SequenceService:
             on_event=self._on_event,
             on_change=self._publish,
             place=self._place,
-            scheduler=self._scheduler,
+            scheduler=self._schedulers.get(sequence_id),
         )
         runner.checkpoint.sequence = sequence_id
         self._runner = runner
@@ -411,8 +439,8 @@ class SequenceService:
 
 
 def _not_the_plan(sequence_id: str) -> None:
-    if sequence_id == PLAN_ID:
-        raise SequenceError("the plan's sequence is the plan's: edit the plan")
+    if (owner := OWNED.get(sequence_id)) is not None:
+        raise SequenceError(f"that sequence is {owner}'s: edit {owner}")
 
 
 def _ready(events: MemoryObjectReceiveStream[Event]) -> list[Event]:

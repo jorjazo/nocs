@@ -93,6 +93,8 @@ RULES: tuple[Rule, ...] = (
     Rule(("network", "last_join"), _none),
     # The tailnet, its addresses and the owner's login.
     Rule(("tailscale",), _none),
+    # The nights' lists name the groups to come; visitors see the one being followed.
+    Rule(("tour", "lists"), _empty),
     # Who else is connected is the owner's business: observers get the count only.
     Rule(("clients", "devices"), _empty),
     Rule(("indi", "devices", "*", "properties", "GEOGRAPHIC_COORD"), _remove),

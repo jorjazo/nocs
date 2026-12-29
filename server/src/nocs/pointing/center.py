@@ -12,6 +12,10 @@ mount, so re-centring after a meridian flip and sequences call it from their own
    points), or with ``offset`` at the last aim moved by the error, for mounts that
    should not be synced (after a meridian flip, say).
 
+With a *point* (the eyepiece's place in a guide scope's frame, ``nocs.pointing.eyepiece``)
+the target goes there instead of to the frame's centre, and syncs tell the mount what
+that point sees.
+
 A frame that does not solve (no stars, no solution) counts as an attempt and is
 taken again without moving; no ASTAP or no star database ends the run at once.
 
@@ -25,7 +29,8 @@ goes (the most recent one, finished or not)::
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Literal, Protocol
@@ -77,6 +82,9 @@ class CenterOptions:
     binning: int | None = None
     force: bool = False
     """Go below the horizon."""
+    point: tuple[float, float] | None = None
+    """Where in the frame the target goes (``SolveOptions.point``); ``None``: the place
+    marked for the eyepiece, if there is one, else the frame's centre."""
 
     def check(self) -> None:
         if not 0 < self.tolerance <= 60:
@@ -95,6 +103,7 @@ class CenterOptions:
             sync=self.method == "sync",
             # The next frame shows whether the sync took.
             check_sync=False,
+            point=self.point,
         )
 
 
@@ -151,12 +160,20 @@ class _Run:
 
 class CenteringService:
     def __init__(
-        self, store: StateStore, jobs: JobManager, pointing: PointingService, mount: Mounts
+        self,
+        store: StateStore,
+        jobs: JobManager,
+        pointing: PointingService,
+        mount: Mounts,
+        point: Callable[[], tuple[float, float] | None] = lambda: None,
     ) -> None:
+        """``point``: where in the frame targets go when the options do not say (the
+        eyepiece's place); ``None``: the centre."""
         self._store = store
         self._jobs = jobs
         self._pointing = pointing
         self._mount = mount
+        self._point = point
         self._run: _Run | None = None
         store.set(ROOT, None)
 
@@ -212,6 +229,8 @@ class CenteringService:
         frames cannot be solved at all.
         """
         options.check()
+        if options.point is None:
+            options = replace(options, point=self._point())
         run = _Run(context.id, Coordinates(ra, dec), options)
         self._run = run
         self._publish()
@@ -264,15 +283,15 @@ class CenteringService:
                 report(f"{prefix}: not solved ({e.reason.value})")
                 move = False
                 continue
-            solution = solved.result.solution
-            error = offset(target.ra, target.dec, solution.ra, solution.dec)
+            landed = solved.pointed
+            error = offset(target.ra, target.dec, landed.ra, landed.dec)
             run.attempts.append(Attempt(aim, solved, error))
             log.info("centring, %s: %.2f arcminutes from the target", prefix, error.angle)
             report(f"{prefix}: {error.angle:.1f} arcminutes from the target")
             if error.angle <= options.tolerance:
                 return
             if options.method == "offset":
-                aim = _corrected(aim, target, Coordinates(solution.ra, solution.dec))
+                aim = _corrected(aim, target, landed)
             move = True
         last = next((a.error for a in reversed(run.attempts) if a.error is not None), None)
         raise CenteringError(
@@ -299,9 +318,7 @@ def _attempt(attempt: Attempt) -> dict[str, Json]:
     failure = attempt.failure
     return {
         "aim": {"ra": attempt.aim.ra, "dec": attempt.aim.dec},
-        "solution": (
-            {"ra": solved.result.solution.ra, "dec": solved.result.solution.dec} if solved else None
-        ),
+        "solution": ({"ra": solved.pointed.ra, "dec": solved.pointed.dec} if solved else None),
         "error": {"angle": error.angle, "ra": error.ra, "dec": error.dec} if error else None,
         "synced": solved.synced if solved else False,
         "failure": ({"reason": failure.reason.value, "message": str(failure)} if failure else None),

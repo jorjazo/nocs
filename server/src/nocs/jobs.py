@@ -136,6 +136,15 @@ class JobManager:
         """Kinds of the running jobs and reservations: what a reboot would interrupt."""
         return [self._kinds[token] for token in [*self._tasks, *sorted(self._reservations)]]
 
+    def running(self, kinds: Iterable[str]) -> list[str]:
+        """Ids of the running jobs of these kinds."""
+        wanted = set(kinds)
+        found: list[str] = []
+        for job_id, task in self._tasks.items():
+            if not task.done() and self._store.get((*ROOT, job_id, "kind")) in wanted:
+                found.append(job_id)
+        return found
+
     def job_holding(self, resource: str) -> str | None:
         """Id of the running job that locks ``resource``; ``None`` for a reservation."""
         holder = self._locks.get(resource)

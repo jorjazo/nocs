@@ -57,7 +57,10 @@ import type {
   OutputRequest,
   PairedDevice,
   PairRequest,
+  EyepieceMarkRequest,
+  NightList,
   NightPlan,
+  TourGoRequest,
   PolarAlignRequest,
   Profile,
   Role,
@@ -732,9 +735,11 @@ export function searchUp(query: string, limit = 10): Promise<SkyMatch[]> {
 }
 
 // Tonight's altitude curves of targets: catalog ids or "RA,Dec" (J2000 hours, degrees).
-export function getVisibility(targets: string[], minAltitude?: number): Promise<SkyVisibility> {
+// `night`: that date's instead.
+export function getVisibility(targets: string[], minAltitude?: number, night?: string): Promise<SkyVisibility> {
   const params = new URLSearchParams(targets.map((target) => ["target", target]));
   if (minAltitude !== undefined) params.set("min_altitude", String(minAltitude));
+  if (night !== undefined) params.set("date", night);
   return request("GET", `/api/sky/visibility?${params}`);
 }
 
@@ -754,6 +759,35 @@ export function resetPlanTarget(id: string): Promise<void> {
 export async function startPlan(): Promise<string> {
   const started = await request<JobStarted>("POST", "/api/plan/start");
   return started.job;
+}
+
+// -- The nights' lists, gone to by hand -----------------------------------------
+
+export function saveTour(list: NightList): Promise<void> {
+  return request("PUT", `/api/tours/${encodeURIComponent(list.id)}`, list);
+}
+
+export function deleteTour(id: string): Promise<void> {
+  return request("DELETE", `/api/tours/${encodeURIComponent(id)}`);
+}
+
+// Go to a target of the list now, leaving the one before.
+export async function goTour(id: string, target: string): Promise<string> {
+  const body: TourGoRequest = { target };
+  return (await request<JobStarted>("POST", `/api/tours/${encodeURIComponent(id)}/go`, body)).job;
+}
+
+export function stopTour(): Promise<void> {
+  return request("POST", "/api/tour/stop");
+}
+
+// What is in the middle of the eyepiece now: targets are centred there from then on.
+export async function markEyepiece(body: EyepieceMarkRequest): Promise<string> {
+  return (await request<JobStarted>("POST", "/api/eyepiece", body)).job;
+}
+
+export function forgetEyepiece(): Promise<void> {
+  return request("DELETE", "/api/eyepiece");
 }
 
 // -- Sequences (ADR 0031) -----------------------------------------------------

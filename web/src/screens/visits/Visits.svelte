@@ -23,7 +23,7 @@
   import { stackView, type StackView } from "../../lib/stackview.svelte";
   import { objectName, objectSummary } from "../../lib/targets";
   import { followedBody, forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
-  import type { CatalogObject, PointedBody } from "../../lib/types";
+  import type { CatalogObject, PointedBody, TourCurrent } from "../../lib/types";
   import { VideoFrames } from "../../lib/videoframes.svelte";
   import { bodyName, bodySummary, showsVideo, videoFileName } from "../../lib/visits";
   import Viewer from "../explore/Viewer.svelte";
@@ -43,7 +43,15 @@
   const camera = $derived(live.app.cameras?.main_camera ?? null);
   const preview = $derived(camera?.preview ?? null);
   const stack = $derived(live.app.stack?.current ?? null);
-  const stacked = $derived(stack?.preview ?? null);
+  // Between two targets of a night's list the stack before stays on screen until the
+  // next one has its first image.
+  const tour = $derived(live.app.tour?.current ?? null);
+  let before = $state<NonNullable<typeof stack>["preview"]>(null);
+  $effect(() => {
+    if (stack?.preview) before = stack.preview;
+    else if (!tour) before = null;
+  });
+  const stacked = $derived(stack?.preview ?? (tour?.mode === "stack" ? before : null));
   // The stack when the visitor asked for it and there is one, or when it is all there
   // is; else the last capture.
   const showStack = $derived(stacked !== null && (stackView.view === "stack" || preview === null));
@@ -100,9 +108,17 @@
   const radius = $derived(frameRadius(camera?.field));
   const at = $derived<Sky | null>(mount ? { ra: mount.ra_j2000, dec: mount.dec_j2000 } : null);
   const watch = new AroundMount();
+  const stop = $derived(tour?.targets.find((target) => target.id === tour.target) ?? null);
+  function stopName(target: TourCurrent["targets"][number]): string {
+    return target.body ? bodyName(target.body, t) : plannedName(target, locale);
+  }
   $effect(() => watch.look(at, radius, now, !!mount?.slewing, followedBody(mount)));
   const pointed = $derived(at ? pointedAt(at, radius, live.app.plan?.targets ?? [], watch.around) : null);
   const object = $derived.by((): { name: string; about: CatalogObject | null; body?: PointedBody } | null => {
+    // A list's target is what it is of, whatever else is near.
+    if (stop && !stop.body) {
+      return { name: plannedName(stop, locale), about: stop.object ? catalogObjects.get(stop.object) : null };
+    }
     switch (pointed?.kind) {
       case "planned": {
         const about = pointed.target.object ? catalogObjects.get(pointed.target.object) : null;
@@ -167,7 +183,9 @@
       else if (!videoOn) list.push({ text: v.stopped, tone: "neutral" });
       if (video?.recording) list.push({ text: v.recording, tone: "accent" });
     }
-    if (mount?.slewing) list.push({ text: v.slewing, tone: "warning" });
+    if (stop && (mount?.slewing || (tour?.mode === "stack" && !stack?.preview))) {
+      list.push({ text: v.goingTo(stopName(stop)), tone: "warning" });
+    } else if (mount?.slewing) list.push({ text: v.slewing, tone: "warning" });
     return list;
   });
 
@@ -344,6 +362,18 @@
         </dl>
       </section>
     {/if}
+    {#if tour && tour.targets.length > 1}
+      <section aria-label={v.list}>
+        <h3 class="label muted">{v.list}</h3>
+        <ol class="stops">
+          {#each tour.targets as target (target.id)}
+            <li class:muted={target.visited && target.id !== tour.target} aria-current={target.id === tour.target ? "step" : undefined}>
+              {stopName(target)}{target.id === tour.target ? ` · ${v.now}` : target.visited ? ` · ${v.seen}` : ""}
+            </li>
+          {/each}
+        </ol>
+      </section>
+    {/if}
     {#if air}
       <section aria-label={v.air}>
         <h3 class="label muted">{air.forecast ? v.airForecast : v.air}</h3>
@@ -438,6 +468,15 @@
     margin: 0;
     font-size: 17px;
     line-height: 24px;
+  }
+  .stops {
+    margin: 0;
+    padding-left: 1.4em;
+    font-size: 15px;
+    line-height: 24px;
+  }
+  .stops [aria-current] {
+    font-weight: 600;
   }
   .error {
     color: var(--error);

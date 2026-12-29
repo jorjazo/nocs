@@ -254,6 +254,13 @@ export function frameLabel(data: Record<string, unknown>): string {
 // The sequence the plan runs as (the server's): its runs are the Plan view's.
 export const PLAN_ID = "plan";
 
+// The one a night's list that stacks runs as: the Plan tab's too, on its by-hand side.
+export const TOUR_ID = "tour";
+
+export function isTourRun(run: SequenceRun | null | undefined): boolean {
+  return run?.sequence === TOUR_ID;
+}
+
 export function isPlanRun(run: SequenceRun | null | undefined): boolean {
   return run?.sequence === PLAN_ID;
 }
@@ -272,7 +279,7 @@ export function workingView(
   run: SequenceRun | null | undefined,
   jobs: Record<string, { kind: string; state: string }> | null | undefined,
 ): WorkingView | null {
-  if (isActive(run)) return isPlanRun(run) ? "plan" : "sequence";
+  if (isActive(run)) return isPlanRun(run) || isTourRun(run) ? "plan" : "sequence";
   for (const job of Object.values(jobs ?? {})) {
     if ((job.kind === "loop" || job.kind === "expose") && job.state === "running") return "explore";
     if (job.kind === "video" && job.state === "running") return "video";

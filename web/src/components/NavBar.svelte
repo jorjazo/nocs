@@ -3,6 +3,7 @@
   import { auth } from "../lib/auth.svelte";
   import { i18n } from "../lib/i18n";
   import { live } from "../lib/live.svelte";
+  import { planSide } from "../lib/planside.svelte";
   import { rigAttention } from "../lib/rigsections";
   import { href, router, TABS, type Tab } from "../lib/router.svelte";
   import { isWorkView, workingView } from "../lib/sequence";
@@ -14,7 +15,7 @@
   const current = $derived.by<Tab>(() => {
     const screen = router.route.screen;
     if (screen === "dev" || screen === "profile" || screen === "site") return "rig";
-    if (screen === "target" || screen === "plan-edit" || screen === "plan-add" || screen === "plan-new" || screen === "plan-target") {
+    if (screen === "target" || screen === "plan-edit" || screen === "plan-add" || screen === "plan-new" || screen === "plan-target" || screen === "nights" || screen === "night") {
       return "plan";
     }
     if (screen === "sequence-edit") return "sequence";
@@ -47,7 +48,7 @@
     {#each TABS as tab (tab)}
       <li>
         <a
-          href={href({ screen: blocked(tab) && working ? working : tab })}
+          href={tab === "plan" && planSide.side === "hand" && !blocked(tab) ? href({ screen: "nights" }) : href({ screen: blocked(tab) && working ? working : tab })}
           aria-current={tab === current ? "page" : undefined}
           class:blocked={blocked(tab)}
           title={blocked(tab) && working ? i18n.t.tabs.busy(i18n.t.tabs[working]) : undefined}>

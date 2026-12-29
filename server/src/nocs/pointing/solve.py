@@ -30,7 +30,7 @@ import logging
 import math
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path as FsPath
 from typing import Protocol
@@ -130,6 +130,10 @@ class SolveOptions:
     sync, yet aims by it."""
     blind: bool = True
     """Search the whole sky when the frame is not where the mount says."""
+    point: tuple[float, float] | None = None
+    """The place of the frame that counts as where the rig points, as fractions of its
+    width and height (``Solution.at``): an eyepiece's, when the camera is on a guide
+    scope. ``None``: the frame's centre."""
 
     def check(self) -> None:
         if self.exposure is not None and not 0 < self.exposure <= MAX_EXPOSURE:
@@ -172,6 +176,16 @@ class FrameSolve:
     stars: int
     hfr: float | None
     synced: bool = False
+    point: tuple[float, float] | None = None
+    """``SolveOptions.point`` of the solve."""
+
+    @property
+    def pointed(self) -> Coordinates:
+        """Where the rig points, J2000: the frame's centre, or its ``point``."""
+        solution = self.result.solution
+        if self.point is None:
+            return Coordinates(solution.ra, solution.dec)
+        return Coordinates(*solution.at(*self.point))
 
 
 class PointingService:
@@ -333,15 +347,18 @@ class PointingService:
         finally:
             await anyio.to_thread.run_sync(lambda: shot.path.unlink(missing_ok=True))
 
-        solution = result.solution
         solved = FrameSolve(
             result,
             taken=shot.taken - timedelta(seconds=shot.exposure / 2),
             mount=mount,
-            offset=offset(mount.ra, mount.dec, solution.ra, solution.dec) if mount else None,
+            offset=None,
             stars=stars.stars,
             hfr=stars.hfr,
+            point=options.point,
         )
+        if mount is not None:
+            at = solved.pointed
+            solved = replace(solved, offset=offset(mount.ra, mount.dec, at.ra, at.dec))
         self._last = solved
         self._describe(solved)
         if options.sync:
@@ -371,17 +388,9 @@ class PointingService:
     async def _sync(
         self, solved: FrameSolve, job: str | None = None, check: bool = True
     ) -> FrameSolve:
-        solution = solved.result.solution
-        await self._mount.sync(solution.ra, solution.dec, solved.taken, job=job, check=check)
-        synced = FrameSolve(
-            solved.result,
-            solved.taken,
-            solved.mount,
-            solved.offset,
-            solved.stars,
-            solved.hfr,
-            synced=True,
-        )
+        at = solved.pointed
+        await self._mount.sync(at.ra, at.dec, solved.taken, job=job, check=check)
+        synced = replace(solved, synced=True)
         if self._last is solved:
             self._last = synced
         self._describe(synced)

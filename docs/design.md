@@ -264,6 +264,14 @@ frame is downloaded. To be validated early.
 Expose → solve with ASTAP using mount position and train FOV as hints → sync
 mount → slew to correct → repeat until within tolerance. Blind solve fallback.
 
+A telescope one looks through can be pointed with a camera on a guide scope: the main
+camera of its profile. The two never point quite alike, so the owner brings an object to
+the middle of the eyepiece (with NOCS's pad or the mount's hand controller), says so, and
+NOCS takes a frame and keeps where in it the object is (`eyepiece.json`, a place per
+profile, as fractions of the frame). From then on centring, the Moon's disc included, is
+to that place instead of the frame's centre, and syncs give the mount what the eyepiece
+sees.
+
 ### 9.2 Polar alignment
 
 Three-point method: solve at three RA positions, compute the mount axis error,
@@ -311,6 +319,15 @@ frames goes to a target that now comes first. The plan counts each line's frames
 across nights, so editing it while it runs changes what comes next, not the
 sequence. A plan the user stops leaves the rig as it is; its end runs only when it
 ends by itself.
+
+The nights' lists are for showing the sky to people: targets gone to by hand, a tap
+each, kept in `tours.json`. Nothing is chosen by NOCS and no frame is counted. A list that
+stacks runs as a sequence too, with the same schedule: it offers the target tapped last,
+with a line of frames without an end, and a tap makes the schedule look at once, dropping
+the frame in progress. Each target gets a new live stack, which is saved when it is left;
+its frames are not, unless the list says so. It does not focus on its own, and with clouds
+it tries again every 30 s. A list for the eyepiece runs no sequence: each tap is a go to
+and centre (the finder for the Moon), after which nothing holds the mount.
 
 Explore, Sequences, Plan and Video exclude each other: Explore and Video take no
 frames while a run is active, and a run does not start while either holds the
@@ -381,7 +398,7 @@ parks the mount. Observatory devices will plug into this later.
 - Optional **observer** role, off by default: read-only access without pairing
   for showing the night to others. Observers see only the Visitors view (the
   image, or the Video view's stream at a slower pace, what it is of, how it was
-  taken, the weather) and may download its full-size JPEG, never a FITS. Their state has no site coordinates, Wi-Fi names or tailnet
+  taken, the night's list when one is followed, the weather) and may download its full-size JPEG, never a FITS. Their state has no site coordinates, Wi-Fi names or tailnet
   (ADR 0047), and the JPEG no location.
 - Commands and WebSockets are refused from other origins (CSRF).
 - Browsers keep geolocation, the wake lock, sharing files and the clipboard for secure

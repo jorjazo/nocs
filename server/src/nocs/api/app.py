@@ -84,6 +84,7 @@ from nocs.api.solver import align_router, saved_frames_router, solver_router
 from nocs.api.stacking import stacking_router
 from nocs.api.system import system_router
 from nocs.api.targets import targets_router
+from nocs.api.tour import tour_router
 from nocs.api.video import video_router
 from nocs.api.visit import visit_router
 from nocs.api.web import WebFiles
@@ -131,6 +132,7 @@ from nocs.jobs import JobManager, ResourceBusyError
 from nocs.mount.service import MountNotReadyError, MountService
 from nocs.plan import PlanService
 from nocs.pointing import CenteringService, PointingService, SavedFrames
+from nocs.pointing.eyepiece import EyepieceService
 from nocs.power.service import (
     PowerCycleError,
     PowerNotReadyError,
@@ -170,6 +172,7 @@ from nocs.system.client import HelperUnavailableError
 from nocs.system.protocol import HelperError
 from nocs.targets import TargetCatalog, bundled_catalog, loaded_catalog
 from nocs.targets.catalog import separation
+from nocs.tour import TourService
 from nocs.video import VideoService
 
 log = logging.getLogger(__name__)
@@ -298,6 +301,14 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     def pictures() -> Pictures:
         assert services.pictures is not None
         return services.pictures
+
+    def tours() -> TourService:
+        assert services.tours is not None
+        return services.tours
+
+    def eyepiece() -> EyepieceService:
+        assert services.eyepiece is not None
+        return services.eyepiece
 
     def sequences() -> SequenceService:
         assert services.sequences is not None
@@ -534,11 +545,31 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             services.saved_frames,
             exposure=solve_exposure,
         )
+        services.eyepiece = EyepieceService(
+            store,
+            services.jobs,
+            services.pointing,
+            services.capture,
+            services.mount,
+            services.clock,
+            settings.config_dir,
+            profile=lambda: equipment().active,
+            site=lambda: sites().location(),
+        )
         services.centering = CenteringService(
-            store, services.jobs, services.pointing, services.mount
+            store,
+            services.jobs,
+            services.pointing,
+            services.mount,
+            point=services.eyepiece.point,
         )
         services.finder = FinderService(
-            store, services.jobs, services.capture, services.mount, services.clock
+            store,
+            services.jobs,
+            services.capture,
+            services.mount,
+            services.clock,
+            point=services.eyepiece.point,
         )
         services.polar = PolarAlignmentService(
             store,
@@ -553,6 +584,9 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             store, services.solver, site=lambda: sites().location()
         )
         services.plan = PlanService(store, settings.config_dir, place=sequence_place)
+        services.tours = TourService(
+            store, settings.config_dir, now=services.clock.now, place=sequence_place
+        )
         services.capture.use_guider(services.guiding)
         services.capture.use_pointing(lambda: _pointing(services.mount))
         services.capture.use_namer(_nearest_object)
@@ -605,6 +639,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             profile=lambda: equipment().active,
             place=sequence_place,
             scheduler=services.plan,
+            tour=services.tours,
         )
         task = asyncio.create_task(bridge.run(), name="indi-bridge")
         guiding_task = asyncio.create_task(services.guiding.run(), name="phd2")
@@ -710,6 +745,18 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     app.include_router(sites_router(sites))
     app.include_router(targets_router())
     app.include_router(plan_router(plan, sequences))
+    app.include_router(
+        tour_router(
+            tours,
+            sequences,
+            centering,
+            finder,
+            mount,
+            eyepiece,
+            jobs,
+            lambda: sites().location(),
+        )
+    )
     app.include_router(visit_router(pictures, video))
     app.include_router(stacking_router(stacking, storage))
     app.include_router(video_router(video, lambda: explore_allowed("Video")))
@@ -1161,6 +1208,8 @@ class _Services:
     pointing: PointingService | None = None
     saved_frames: SavedFrames | None = None
     centering: CenteringService | None = None
+    eyepiece: EyepieceService | None = None
+    tours: TourService | None = None
     polar: PolarAlignmentService | None = None
     finder: FinderService | None = None
     preparation: PreparationService | None = None

@@ -48,6 +48,8 @@ FOLLOWED_REACH = 5.0
 """Degrees beyond the frame a body the mount follows at its rate may be: the finder
 centres a disc by its brightness without a sync, leaving the coordinates a degree or
 two off; a rate set by hand and left after a go to elsewhere names nothing."""
+BODY = "body:"
+"""Before a body's name, where a target is asked for."""
 SEARCHED = 200
 """Catalog matches looked at for the ones above the horizon."""
 
@@ -179,15 +181,24 @@ def sky_router(
                 min_length=1,
                 max_length=MAX_TARGETS,
                 description='"RA,Dec" (J2000 hours and degrees, e.g. "0.88,-72.8") '
-                "or a catalog id (NGC 292).",
+                "or a catalog id (NGC 292), or body:saturn for the Moon or a planet, where it "
+                "is in the middle of that night.",
             ),
         ],
         date: Annotated[date | None, Query(description="The night's first date.")] = None,
         min_altitude: Annotated[float, Query(ge=-10, le=90)] = 30.0,
     ) -> SkyVisibility:
         # The first catalog lookup loads the catalog (0.36 s on the Pi 5).
-        targets = await anyio.to_thread.run_sync(lambda: [_target(t, resolve) for t in target])
+        fixed = await anyio.to_thread.run_sync(
+            lambda: [None if t.startswith(BODY) else _target(t, resolve) for t in target]
+        )
         where, n = await night_at(_checked(date))
+        middle = datetime.fromtimestamp(float(n.sky.times[len(n.sky.times) // 2]), UTC)
+        location = Location(where.latitude, where.longitude, where.elevation)
+        targets = [
+            t if t is not None else _body_target(name, location, middle)
+            for name, t in zip(target, fixed, strict=True)
+        ]
         results = await anyio.to_thread.run_sync(
             lambda: visibility(n, targets, min_altitude=min_altitude, horizon=where.horizon)
         )
@@ -222,6 +233,19 @@ def sky_router(
         )
 
     return router
+
+
+def _body_target(text: str, site: Location, when: datetime) -> Target:
+    """``"body:saturn"``: where it is at ``when``, near enough for that night's curve."""
+    try:
+        body = Body(text.removeprefix(BODY))
+    except ValueError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"{text!r} is not the Moon or a planet"
+        ) from e
+    jnow = position(body, site, when).jnow
+    at = jnow_to_j2000(jnow.ra, jnow.dec, when)
+    return Target(at.ra, at.dec)
 
 
 def _target(text: str, resolve: Resolver | None) -> Target:

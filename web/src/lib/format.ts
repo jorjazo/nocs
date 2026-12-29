@@ -98,6 +98,13 @@ export function formatTime(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: zone }).format(new Date(iso));
 }
 
+// A night by its evening's date ("2026-12-28"), whatever the zone: "Mon, Dec 28".
+export function formatNight(date: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(
+    new Date(`${date}T12:00:00Z`),
+  );
+}
+
 // Times with seconds (a frame's, a solve's).
 export function formatClock(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { timeStyle: "medium", timeZone: zone }).format(new Date(iso));

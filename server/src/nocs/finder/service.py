@@ -32,6 +32,7 @@ State under ``("finder",)``: ``None`` until the first run, then that run as it g
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -274,12 +275,16 @@ class FinderService:
         frames: Frames,
         mount: Mounts,
         clock: Clock,
+        point: Callable[[], tuple[float, float] | None] = lambda: None,
     ) -> None:
+        """``point``: where in the frame the disc goes, as fractions of its width and
+        height (the eyepiece's place); ``None``: the centre."""
         self._store = store
         self._jobs = jobs
         self._frames = frames
         self._mount = mount
         self._clock = clock
+        self._point = point
         self._run: _Run | None = None
         store.set(ROOT, None)
 
@@ -452,10 +457,11 @@ class FinderService:
 
         run.phase = Phase.CENTRING
         move = Offset(0.0, 0.0)
+        x, y = self._point() or (0.5, 0.5)
         for attempt in range(options.attempts + 1):
             assert disc.x is not None
             assert disc.y is not None
-            move = axes.move((disc.width - 1) / 2 - disc.x, (disc.height - 1) / 2 - disc.y)
+            move = axes.move(x * disc.width - 0.5 - disc.x, y * disc.height - 0.5 - disc.y)
             run.error = move.size
             self._publish()
             if move.size <= options.tolerance:

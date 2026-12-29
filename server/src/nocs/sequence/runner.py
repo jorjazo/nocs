@@ -471,6 +471,9 @@ class Runner:
         self._scopes: list[_Scope] = []
         self._current: PathKey | None = None
         self._step: anyio.CancelScope | None = None
+        self._nap: anyio.CancelScope | None = None
+        """A wait under way, which ``look_again`` ends."""
+        self._look_asked = False
         self._pause_asked = False
         self._stop_asked: bool | None = None
         """``run_end`` of a stop asked for, until it takes effect."""
@@ -524,6 +527,16 @@ class Runner:
         self._resume.set()
         if now and self._step is not None:
             self._step.cancel()
+
+    def look_again(self) -> None:
+        """The scheduler's choice changed by hand: leave the target being taken now, its
+        step in progress (a frame, a slew) dropped, and take what it chooses."""
+        self._skipped.clear()
+        self._look_asked = True
+        if self._scheduled is not None and self._step is not None:
+            self._step.cancel()
+        if self._nap is not None:
+            self._nap.cancel()
 
     # -- running --------------------------------------------------------------------
 
@@ -891,7 +904,14 @@ class Runner:
         while seconds > 0:
             await self._safe_point()
             chunk = min(seconds, WAIT_STEP)
-            await self._sleep(chunk)
+            with anyio.CancelScope() as nap:
+                self._nap = nap
+                try:
+                    await self._sleep(chunk)
+                finally:
+                    self._nap = None
+            if self._look_asked and self._scheduled is None:
+                return  # the schedule waits for a target: it asks again now
             seconds -= chunk
         await self._safe_point()
 
@@ -1068,6 +1088,8 @@ class Runner:
             if not self._pause_asked:
                 break
             await self._pause()
+        if self._look_asked and self._scheduled is not None:
+            raise _Preempt("asked")
         now = self._now()
         for scope in self._scopes:
             for condition in scope.container.conditions:
@@ -1164,6 +1186,7 @@ class Runner:
         while True:
             await self._safe_point()
             now = self._now()
+            self._look_asked = False
             choice = scheduler.choose(now, self._left_out(now))
             if choice is None:
                 if not scheduler.pending():
@@ -1186,7 +1209,7 @@ class Runner:
         children = list(schedule.each.children)
         if schedule.focus_first and self._checkpoint.focus.time is None:
             children.append(Autofocus())
-        children.append(ExposurePlan(rows=choice.rows, order="in_turn"))
+        children.append(ExposurePlan(rows=choice.rows, order="in_turn", save=schedule.save))
         container = schedule.each.model_copy(
             update={"name": choice.target.name, "target": choice.target, "children": children}
         )

@@ -52,18 +52,18 @@ def solver_router(
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     "the last frame is solved as it is: no exposure, binning nor sync",
                 )
-            with _errors():
+            with solver_errors():
                 return JobStarted(job=pointing().start_kept())
         options = SolveOptions(
             exposure=request.exposure, binning=request.binning, sync=request.sync
         )
-        with _errors():
+        with solver_errors():
             return JobStarted(job=pointing().start(options))
 
     @router.post("/sync", status_code=status.HTTP_204_NO_CONTENT)
     async def sync() -> Response:  # pyright: ignore[reportUnusedFunction]
         """Sync the mount to the last solution."""
-        with _errors():
+        with solver_errors():
             await pointing().sync()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -81,13 +81,13 @@ def solver_router(
             force=request.force,
         )
         afterwards = None
-        with _errors():
+        with solver_errors():
             # Refused before guiding stops, not after: a target below the horizon.
             centering().check(request.ra, request.dec, options)
             if request.resume_guiding:
                 afterwards = guide_afterwards(guiding())
         await stop_guiding_first(guiding(), request.stop_guiding or request.resume_guiding)
-        with _errors():
+        with solver_errors():
             job = centering().start(request.ra, request.dec, options, afterwards=afterwards)
         return JobStarted(job=job)
 
@@ -108,7 +108,7 @@ def saved_frames_router(saved: Callable[[], SavedFrames]) -> APIRouter:
         ] = None,
     ) -> SolvedFrames:
         """Solved frames whose centre is within ``radius`` of a point, newest first."""
-        with _errors():
+        with solver_errors():
             found = await anyio.to_thread.run_sync(saved().near, ra, dec, radius, target)
         frames: list[SolvedFrame] = []
         for located, solution, has_image in found.solved:
@@ -146,7 +146,7 @@ def saved_frames_router(saved: Callable[[], SavedFrames]) -> APIRouter:
     @router.post("/{frame_id}/solve", status_code=status.HTTP_202_ACCEPTED)
     async def solve_saved(frame_id: int) -> JobStarted:  # pyright: ignore[reportUnusedFunction]
         """Solve a saved light, for the framing chart; a job of kind ``solve_saved``."""
-        with _errors():
+        with solver_errors():
             return JobStarted(job=saved().start(frame_id))
 
     return router
@@ -168,13 +168,13 @@ def align_router(polar: Callable[[], PolarAlignmentService]) -> APIRouter:
             min_altitude=request.min_altitude,
             back=request.back,
         )
-        with _errors():
+        with solver_errors():
             return JobStarted(job=polar().start(options))
 
     @router.post("/polar/finish", status_code=status.HTTP_204_NO_CONTENT)
     async def finish() -> Response:  # pyright: ignore[reportUnusedFunction]
         """End the knobs' phase: back to the start and done."""
-        with _errors():
+        with solver_errors():
             polar().finish()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -182,7 +182,7 @@ def align_router(polar: Callable[[], PolarAlignmentService]) -> APIRouter:
 
 
 @contextlib.contextmanager
-def _errors() -> Generator[None]:
+def solver_errors() -> Generator[None]:
     try:
         yield
     except SolveError as e:

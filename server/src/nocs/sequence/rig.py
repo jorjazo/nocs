@@ -459,7 +459,7 @@ class RigExecutor:
             CAMERA,
             exposure,
             FRAME_TYPES[plan.frame_type],
-            save=True,
+            save=plan.save,
             target=target.name if target is not None and plan.frame_type == "light" else None,
         )
         guiding = captured.result.get("guiding")

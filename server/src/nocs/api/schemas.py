@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -19,11 +19,13 @@ from nocs.devices.crop import Crop
 from nocs.equipment import Role
 from nocs.forecast import ForecastHour, ForecastProvider
 from nocs.plan.model import NightPlan
+from nocs.pointing.eyepiece import EyepiecePlace
 from nocs.sites import Site
 from nocs.stacking.settings import StackLook
 from nocs.state import Patch
 from nocs.system.network import COUNTRIES
 from nocs.targets import TargetType
+from nocs.tour.model import NightList, TourBody, TourMode
 
 # -- State -------------------------------------------------------------------
 # These models document the shape of the state tree for clients (and generate the
@@ -1626,6 +1628,29 @@ class VideoState(StateModel):
     error: str | None = Field(description="Why the stream stopped, if it failed.")
 
 
+class TourStop(StateModel):
+    """A target of the list the telescope follows, as visitors see it."""
+
+    id: str
+    name: str
+    object: str | None = Field(description="Catalog id, when it is one.")
+    body: TourBody | None
+    visited: bool
+
+
+class TourCurrent(StateModel):
+    list: str
+    mode: TourMode
+    target: str = Field(description="Where the telescope was last sent.")
+    since: str
+    targets: list[TourStop] = Field(description="The list's, in its order.")
+
+
+class TourState(StateModel):
+    lists: list[NightList] = Field(description="By night; empty for observers.")
+    current: TourCurrent | None = Field(description="None: the telescope follows no list.")
+
+
 class AppState(StateModel):
     """The whole state tree sent in snapshots and modified by patches."""
 
@@ -1661,6 +1686,12 @@ class AppState(StateModel):
     finder: FinderState | None = Field(default=None, description="None: never run.")
     preparation: PreparationState | None = None
     plan: NightPlan | None = Field(default=None, description="The plan's targets, in priority.")
+    tour: TourState | None = Field(default=None, description="The nights' lists.")
+    eyepiece: dict[str, EyepiecePlace] | None = Field(
+        default=None,
+        description="Where the eyepiece looks in the camera's frame, by profile: targets are "
+        "centred there.",
+    )
     stack: StackState | None = None
     video: VideoState | None = None
     guiding: GuidingState | None = None
@@ -2269,6 +2300,29 @@ class CenterRequest(BaseModel):
         description="Stop guiding first and guide again once centred, in the same job: PHD2 "
         "selects a new star, calibrating again only if the mount changed sides of the pier.",
     )
+
+
+class TourGoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = Field(description="Its id in the list.")
+
+
+class EyepieceMarkRequest(BaseModel):
+    """What is in the middle of the eyepiece: J2000 coordinates, or the Moon or a planet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=80)
+    ra: float | None = Field(default=None, ge=0, lt=24, description="J2000, hours.")
+    dec: float | None = Field(default=None, ge=-90, le=90, description="J2000, degrees.")
+    body: TourBody | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.body is None) == (self.ra is None or self.dec is None):
+            raise ValueError("give the coordinates, or the Moon or a planet")
+        return self
 
 
 class FinderRequest(BaseModel):
