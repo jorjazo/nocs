@@ -136,6 +136,11 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClient, 
         assert client.post("/api/clock", json={"utc": utc, "utc_offset": -3}).status_code == 200
         if state(client)["mount"]["parked"]:
             assert client.post("/api/mount/unpark").status_code == 204
+        # The module before may have used another site. The mount's RA is that site's until
+        # the driver's next poll: read before, it sends the mount across the pole, while
+        # the frames are taken if that poll ends the go to's job. In CI one was 31° away.
+        wait(client, lambda s: s["mount"]["site_sent"] and s["mount"]["time_sent"])
+        time.sleep(3)
         try:
             yield client, data_dir
         finally:
