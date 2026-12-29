@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -19,11 +19,13 @@ from nocs.devices.crop import Crop
 from nocs.equipment import Role
 from nocs.forecast import ForecastHour, ForecastProvider
 from nocs.plan.model import NightPlan
+from nocs.pointing.eyepiece import EyepiecePlace
 from nocs.sites import Site
 from nocs.stacking.settings import StackLook
 from nocs.state import Patch
 from nocs.system.network import COUNTRIES
 from nocs.targets import TargetType
+from nocs.tour.model import NightList, TourBody, TourMode
 
 # -- State -------------------------------------------------------------------
 # These models document the shape of the state tree for clients (and generate the
@@ -603,7 +605,10 @@ class SolutionState(StateModel):
     mount: SkyPosition | None = Field(
         description="Where the mount said it pointed as the frame started, J2000."
     )
-    offset: PointingOffset | None = Field(description="From the mount's position to the solution.")
+    offset: PointingOffset | None = Field(
+        description="From the mount's position to where the frame points: its centre, or the"
+        " eyepiece's place when there is one."
+    )
     synced: bool = Field(description="The mount was synced to this solution.")
 
 
@@ -650,8 +655,10 @@ class CenteringFailure(StateModel):
 
 class CenteringAttempt(StateModel):
     aim: SkyPosition = Field(description="Where the mount was sent.")
-    solution: SkyPosition | None = Field(description="Centre of the frame; None: not solved.")
-    error: PointingOffset | None = Field(description="From the target to the frame's centre.")
+    solution: SkyPosition | None = Field(
+        description="Where the frame points: its centre, or the eyepiece's place; None: not solved."
+    )
+    error: PointingOffset | None = Field(description="From the target to where the frame points.")
     synced: bool = Field(description="The mount was synced to the solution.")
     failure: CenteringFailure | None = Field(description="Why the frame was not solved.")
 
@@ -829,7 +836,10 @@ class FinderState(StateModel):
         description="Where the mount aims from the body; once centred: how far off the mount"
         " pointed, before the sync."
     )
-    error: float | None = Field(description="Arcminutes from the disc's centre to the frame's.")
+    error: float | None = Field(
+        description="Arcminutes from the disc's centre to where it goes: the frame's centre, or"
+        " the eyepiece's place."
+    )
     attempts: int = Field(description="Moves made to centre it.")
     track_mode: str | None = Field(description="The rate set; None: the mount's own.")
     synced: bool
@@ -1415,6 +1425,11 @@ class SequenceState(StateModel):
         default=None,
         description="The run's latest master of a group of darks, bias or flats.",
     )
+    resuming: str | None = Field(
+        default=None,
+        description="Id of the sequence a restart interrupted, while NOCS waits for the rig to go"
+        " on with it; None: none.",
+    )
 
 
 class FlatFilterState(StateModel):
@@ -1626,6 +1641,47 @@ class VideoState(StateModel):
     error: str | None = Field(description="Why the stream stopped, if it failed.")
 
 
+class TourStop(StateModel):
+    """A target of the list the telescope follows, as visitors see it."""
+
+    id: str
+    name: str
+    object: str | None = Field(description="Catalog id, when it is one.")
+    body: TourBody | None
+    ra: float | None = Field(description="J2000 hours; None: a body.")
+    dec: float | None = Field(description="J2000 degrees; None: a body.")
+    visited: bool
+
+
+class TourCurrent(StateModel):
+    list: str
+    mode: TourMode
+    target: str = Field(description="Where the telescope was last sent.")
+    since: str
+    job: str | None = Field(
+        description="The eyepiece's job that takes, or took, it there; None for a list that"
+        " stacks: its run is the sequence's."
+    )
+    targets: list[TourStop] = Field(description="The list's, in its order.")
+
+
+class TourEnded(StateModel):
+    list: str
+    why: str
+
+
+class TourState(StateModel):
+    lists: list[NightList] = Field(description="By night; empty for observers.")
+    current: TourCurrent | None = Field(description="None: the telescope follows no list.")
+    ended: TourEnded | None = Field(
+        description="The list that stopped by itself, and why, until the next tap; None for"
+        " observers."
+    )
+    problem: str | None = Field(
+        description="Why the lists kept before could not be read; None for observers."
+    )
+
+
 class AppState(StateModel):
     """The whole state tree sent in snapshots and modified by patches."""
 
@@ -1661,6 +1717,12 @@ class AppState(StateModel):
     finder: FinderState | None = Field(default=None, description="None: never run.")
     preparation: PreparationState | None = None
     plan: NightPlan | None = Field(default=None, description="The plan's targets, in priority.")
+    tour: TourState | None = Field(default=None, description="The nights' lists.")
+    eyepiece: dict[str, EyepiecePlace] | None = Field(
+        default=None,
+        description="Where the eyepiece looks in the camera's frame, by profile: targets are "
+        "centred there.",
+    )
     stack: StackState | None = None
     video: VideoState | None = None
     guiding: GuidingState | None = None
@@ -2269,6 +2331,29 @@ class CenterRequest(BaseModel):
         description="Stop guiding first and guide again once centred, in the same job: PHD2 "
         "selects a new star, calibrating again only if the mount changed sides of the pier.",
     )
+
+
+class TourGoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = Field(description="Its id in the list.")
+
+
+class EyepieceMarkRequest(BaseModel):
+    """What is in the middle of the eyepiece: J2000 coordinates, or the Moon or a planet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=80)
+    ra: float | None = Field(default=None, ge=0, lt=24, description="J2000, hours.")
+    dec: float | None = Field(default=None, ge=-90, le=90, description="J2000, degrees.")
+    body: TourBody | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.body is None) == (self.ra is None or self.dec is None):
+            raise ValueError("give the coordinates, or the Moon or a planet")
+        return self
 
 
 class FinderRequest(BaseModel):

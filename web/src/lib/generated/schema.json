@@ -492,6 +492,21 @@
           ],
           "default": null
         },
+        "eyepiece": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/EyepiecePlace"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the eyepiece looks in the camera's frame, by profile: targets are centred there."
+        },
         "filter_wheel": {
           "anyOf": [
             {
@@ -772,6 +787,18 @@
           ],
           "default": null,
           "description": "None where Tailscale is not installed or not running."
+        },
+        "tour": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The nights' lists."
         },
         "updates": {
           "anyOf": [
@@ -2755,7 +2782,7 @@
               "type": "null"
             }
           ],
-          "description": "From the target to the frame's centre."
+          "description": "From the target to where the frame points."
         },
         "failure": {
           "anyOf": [
@@ -2777,7 +2804,7 @@
               "type": "null"
             }
           ],
-          "description": "Centre of the frame; None: not solved."
+          "description": "Where the frame points: its centre, or the eyepiece's place; None: not solved."
         },
         "synced": {
           "description": "The mount was synced to the solution.",
@@ -3958,12 +3985,129 @@
           },
           "minItems": 1,
           "type": "array"
+        },
+        "save": {
+          "default": true,
+          "description": "False: the frames only go to the live stack, which is kept.",
+          "type": "boolean"
         }
       },
       "required": [
         "rows"
       ],
       "title": "ExposurePlan",
+      "type": "object"
+    },
+    "EyepieceMarkRequest": {
+      "additionalProperties": false,
+      "description": "What is in the middle of the eyepiece: J2000 coordinates, or the Moon or a planet.",
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dec": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "J2000, degrees."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ra": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 24,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "J2000, hours."
+        }
+      },
+      "title": "EyepieceMarkRequest",
+      "type": "object"
+    },
+    "EyepiecePlace": {
+      "additionalProperties": false,
+      "description": "Where the eyepiece looks in the main camera's frame.",
+      "properties": {
+        "marked": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arcminutes from the frame's centre; None by the Moon."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What was in the eyepiece."
+        },
+        "x": {
+          "description": "Of the frame's width, from its first column.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "description": "Of the frame's height, from its first row.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "marked"
+      ],
+      "title": "EyepiecePlace",
       "type": "object"
     },
     "FailureKind": {
@@ -4363,7 +4507,7 @@
               "type": "null"
             }
           ],
-          "description": "Arcminutes from the disc's centre to the frame's."
+          "description": "Arcminutes from the disc's centre to where it goes: the frame's centre, or the eyepiece's place."
         },
         "exposure": {
           "description": "Seconds of the frames now.",
@@ -8474,6 +8618,68 @@
       "title": "NightInfo",
       "type": "object"
     },
+    "NightList": {
+      "additionalProperties": false,
+      "properties": {
+        "dither_every": {
+          "anyOf": [
+            {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "stack: dither every so many frames, guiding."
+        },
+        "guide": {
+          "default": false,
+          "description": "stack: guide each target with PHD2.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Chosen by the client; kept.",
+          "pattern": "^[a-z0-9]{1,16}$",
+          "type": "string"
+        },
+        "keep_frames": {
+          "default": false,
+          "description": "stack: save each frame too, not only the stacks.",
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/TourMode",
+          "default": "stack"
+        },
+        "name": {
+          "default": "",
+          "description": "The group's, say; visitors do not see it.",
+          "maxLength": 80,
+          "type": "string"
+        },
+        "night": {
+          "description": "The evening's date.",
+          "format": "date",
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/TourTarget"
+          },
+          "maxItems": 50,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "night"
+      ],
+      "title": "NightList",
+      "type": "object"
+    },
     "NightPlan": {
       "additionalProperties": false,
       "description": "What the Plan view edits.",
@@ -9125,7 +9331,7 @@
           "default": null
         },
         "count": {
-          "maximum": 10000,
+          "maximum": 1000000,
           "minimum": 1,
           "type": "integer"
         },
@@ -10809,6 +11015,11 @@
           "const": "schedule",
           "default": "schedule",
           "type": "string"
+        },
+        "save": {
+          "default": true,
+          "description": "False: the frames only go to the live stack, which is kept.",
+          "type": "boolean"
         }
       },
       "title": "Schedule",
@@ -11270,6 +11481,18 @@
           ],
           "default": null,
           "description": "The run's latest master of a group of darks, bias or flats."
+        },
+        "resuming": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of the sequence a restart interrupted, while NOCS waits for the rig to go on with it; None: none."
         },
         "run": {
           "anyOf": [
@@ -12043,7 +12266,7 @@
               "type": "null"
             }
           ],
-          "description": "From the mount's position to the solution."
+          "description": "From the mount's position to where the frame points: its centre, or the eyepiece's place when there is one."
         },
         "ra": {
           "description": "Centre of the frame, J2000, hours.",
@@ -13942,6 +14165,353 @@
         "end"
       ],
       "title": "TimeInterval",
+      "type": "object"
+    },
+    "TourBody": {
+      "enum": [
+        "moon",
+        "mercury",
+        "venus",
+        "mars",
+        "jupiter",
+        "saturn",
+        "uranus",
+        "neptune"
+      ],
+      "type": "string"
+    },
+    "TourCurrent": {
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The eyepiece's job that takes, or took, it there; None for a list that stacks: its run is the sequence's."
+        },
+        "list": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/TourMode"
+        },
+        "since": {
+          "type": "string"
+        },
+        "target": {
+          "description": "Where the telescope was last sent.",
+          "type": "string"
+        },
+        "targets": {
+          "description": "The list's, in its order.",
+          "items": {
+            "$ref": "#/$defs/TourStop"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "list",
+        "mode",
+        "target",
+        "since",
+        "job",
+        "targets"
+      ],
+      "title": "TourCurrent",
+      "type": "object"
+    },
+    "TourEnded": {
+      "additionalProperties": false,
+      "properties": {
+        "list": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "list",
+        "why"
+      ],
+      "title": "TourEnded",
+      "type": "object"
+    },
+    "TourGoRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "description": "Its id in the list.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "TourGoRequest",
+      "type": "object"
+    },
+    "TourMode": {
+      "enum": [
+        "stack",
+        "eyepiece"
+      ],
+      "type": "string"
+    },
+    "TourState": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourCurrent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None: the telescope follows no list."
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourEnded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The list that stopped by itself, and why, until the next tap; None for observers."
+        },
+        "lists": {
+          "description": "By night; empty for observers.",
+          "items": {
+            "$ref": "#/$defs/NightList"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the lists kept before could not be read; None for observers."
+        }
+      },
+      "required": [
+        "lists",
+        "current",
+        "ended",
+        "problem"
+      ],
+      "title": "TourState",
+      "type": "object"
+    },
+    "TourStop": {
+      "additionalProperties": false,
+      "description": "A target of the list the telescope follows, as visitors see it.",
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "J2000 degrees; None: a body."
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "object": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Catalog id, when it is one."
+        },
+        "ra": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "J2000 hours; None: a body."
+        },
+        "visited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "object",
+        "body",
+        "ra",
+        "dec",
+        "visited"
+      ],
+      "title": "TourStop",
+      "type": "object"
+    },
+    "TourTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TourBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The Moon or a planet, found where it is at that moment."
+        },
+        "dec": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "J2000 degrees; None: a body."
+        },
+        "exposure": {
+          "default": 10,
+          "description": "Seconds of each frame of the stack.",
+          "exclusiveMinimum": 0,
+          "maximum": 7200.0,
+          "type": "number"
+        },
+        "filter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: whatever the wheel holds."
+        },
+        "gain": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: as the camera is."
+        },
+        "id": {
+          "description": "Chosen by the client; kept.",
+          "pattern": "^[a-z0-9]{1,16}$",
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "The stack carries it, and visitors read it."
+        },
+        "object": {
+          "anyOf": [
+            {
+              "maxLength": 50,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Catalog id (NGC 292), when it is one."
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ra": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 24,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "J2000 hours; None: a body."
+        },
+        "visited": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the telescope last went there; the server's (a client's is ignored)."
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "TourTarget",
       "type": "object"
     },
     "TrackingRequest": {

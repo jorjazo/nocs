@@ -266,6 +266,18 @@ class ProfileStore:
         return self._dir / f"{check_id(profile_id)}.json"
 
 
+def set_aside(path: Path, error: Exception) -> Path:
+    """Move a file that cannot be read out of the way of the one written next, which would
+    replace it; where it is now."""
+    aside = path.with_name(path.name + ".unreadable")
+    log.warning("cannot read %s (moved to %s): %s", path, aside.name, error)
+    try:
+        path.replace(aside)
+    except OSError as e:
+        log.warning("cannot move %s aside: %s", path, e)
+    return aside
+
+
 def write_atomic(path: Path, data: str) -> None:
     """Write through a temporary file, so a crash never leaves half a file behind."""
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -17,7 +17,7 @@ Navigation follows the night, not the device tree.
 | **Explore** | Try the sky tonight: the image, its histogram and status, the tools over it (guiding, focus, go to), loop, capture, save what is on screen (ADR 0054) | Explore |
 | **Sequences** | Run groups of frames of what the camera has framed (lights per filter, darks, bias, flats), with the meridian flip and the night's rules; the same base as Explore, with the sequence's widget instead of go to. Explore, Sequences and Plan exclude each other | Sequences · Configure the sequence |
 | **Visitors** | The night's image for people watching: the stack or the last capture, what it is of, how it was taken, the weather, a full-size JPEG to keep. The only view of a device that is not paired when the owner lets others watch | Visitors |
-| **Plan** | Targets over one night or many, in priority, each with its lines of lights; the run takes the first that is up with frames left. The same base as Explore, with the plan's widget instead of go to | Plan · its targets · add a target · a target's page (search, framing, lines) |
+| **Plan** | Targets over one night or many, in priority, each with its lines of lights; the run takes the first that is up with frames left. The same base as Explore, with the plan's widget instead of go to. Its other side, By hand, holds the nights' lists: targets gone to with a tap each, in front of people | Plan · its targets · add a target · a target's page (search, framing, lines) · Nights · a night's list |
 | **Video** | Lucky imaging of the Moon, the Sun and the planets: the main camera's video live, a region read out for speed, SER recordings straight to the storage drive. The same base as Explore, with focus by hand on a sharpness number and go to (planets included) | Video |
 | **Session** | The night's frames, their calibration and downloads, past sessions and their reports | Session · report |
 | **Rig** | Equipment profile, optical trains, devices, the site, the box, settings | Rig · device details |
@@ -709,6 +709,31 @@ Plan:
   frames, its exposure so far and what is left, "Taking now" and how it does tonight;
   up and down change its priority, a tap opens its page, Add a target finds another.
 
+Plan, by hand (nights in front of people):
+
+- Automatic / By hand at the top of Plan; the browser remembers the side, and a list
+  that is stacking opens it by hand.
+- `#/plan/nights`: the lists, tonight's and later first, then past nights. A new one asks
+  for the evening (tonight), a name (visitors do not see it) and what happens at each
+  target: Stack or Eyepiece, as in the last list.
+- `#/plan/nights/<id>`: its targets in order, each a whole row to tap, with how high it is
+  and until when it is up, or when it rises. A tap goes there at once, without asking: a
+  number becomes a check once visited. In tonight's list those that are not up are dimmed
+  and cannot be tapped (the Moon and the planets can: their times are approximate). A
+  parked mount is unparked.
+- On top, where the telescope is: going, stacking (the stack, its frames and time, and why
+  the last frame was left out), not stacking and why, trying again and why, set aside until
+  when, waiting for the rig after a restart, or why it could not be centred; a warning in
+  the last 20 minutes before it sets, and Stop, which also ends a go to on its way. A stack
+  that could not be saved is said, and so is why a list stopped by itself. The arrow keys
+  move the mount only while the pad has the focus: elsewhere they scroll. For the eyepiece, the arrows and **It is in the
+  eyepiece**, the primary button until it has been measured once; then it says with what
+  and when it was measured, and can forget it.
+- Edit: order, remove (not the target the telescope is on), exposure and gain, Add a target (a sheet that stays open: a tap
+  adds one), guiding, save every frame, Export and Import (a file, for the other
+  telescope's box), Delete. Each change is saved as it is made; numbers, once the typing
+  stops. Another device's changes show in the fields as they come.
+
 Visitors:
 
 - `#/visits`: a tab for the owner, and the only screen of a device that is not paired
@@ -723,6 +748,10 @@ Visitors:
   the box's own Wi-Fi carries the owner's controls too). Chips over the image say
   Live, Recording, the telescope moving; once the video stops its last image stays,
   "Video stopped", until a newer capture comes. No stack or capture choice meanwhile.
+- While a night's list is followed, the image is named after its target; on the way to the
+  next one the last stack stays, with "Going to …" over it ("One moment" in clouds or a
+  pause) and its own figures and download, and the panel lists the
+  targets: the one now, those seen and those to come.
 - The panel: what the image is of, as Tonight's Pointing names it (one of tonight's
   objects, the Sun, the Moon or a planet, else the nearest catalog object) with what
   it is (type, constellation, magnitude, size; for the Sun, the Moon and the planets

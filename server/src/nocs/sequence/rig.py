@@ -15,7 +15,7 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 import anyio
 
@@ -166,6 +166,11 @@ class Guiding(Protocol):
 
 
 class Centering(Protocol):
+    @property
+    def point(self) -> tuple[float, float] | None:
+        """Where in the frame it puts targets; ``None``: the centre."""
+        ...
+
     async def center(
         self,
         context: JobContext,
@@ -391,11 +396,14 @@ class RigExecutor:
                 ra, dec = _aim(target)
                 if parts.pointing is None:
                     raise ValueError("the rig cannot solve frames")
-                options = SolveOptions(exposure=action.center.exposure, sync=False)
+                # Where centring puts it, which an eyepiece's place moves off the centre.
+                options = SolveOptions(
+                    exposure=action.center.exposure, sync=False, point=self._point()
+                )
                 # A check that fails (a cloud, a satellite) costs the check, not the target.
                 try:
                     solved = await parts.pointing.solve_frame(context, options)
-                    at = solved.result.solution
+                    at = solved.pointed
                     drift = offset(ra, dec, at.ra, at.dec).angle
                     done: dict[str, Json] = {"drift": round(drift, 2)}
                     if drift > action.drift:
@@ -459,7 +467,7 @@ class RigExecutor:
             CAMERA,
             exposure,
             FRAME_TYPES[plan.frame_type],
-            save=True,
+            save=plan.save,
             target=target.name if target is not None and plan.frame_type == "light" else None,
         )
         guiding = captured.result.get("guiding")
@@ -567,18 +575,15 @@ class RigExecutor:
         return None
 
     async def _flip(self, action: Flip, aim: tuple[float, float]) -> dict[str, Json]:
-        """Go to the target again on the other side of the pier (ADR 0033)."""
-        before = self._store.get(("mount", "pier_side"))
+        """Go to the target again on the other side of the pier (ADR 0033); whether it
+        crossed is the runner's to check, against the side it had before the meridian."""
         await self._stop_guiding()
         done: dict[str, Json] = {}
         if action.center is not None:
             done.update(await self._center(action.center, aim))
         else:
             await self._mount().slew(self._context, *aim)
-        after = self._store.get(("mount", "pier_side"))
-        done["pier_side"] = after
-        if isinstance(before, str) and before == after:
-            raise StepError("flip", f"the mount is still on the {after} side of the pier")
+        done["pier_side"] = self.pier_side()
         if self._guided:
             # PHD2 turns its calibration for the new side when the mount reports one,
             # but whether Dec must be reversed too depends on the mount: on the
@@ -587,6 +592,10 @@ class RigExecutor:
             self._recalibrate = True
             done["calibration"] = "again"
         return done
+
+    def pier_side(self) -> Literal["east", "west"] | None:
+        side = self._store.get(("mount", "pier_side"))
+        return side if side in ("east", "west") else None
 
     async def stop_tracking(self) -> None:
         mount = self._mount()
@@ -625,12 +634,13 @@ class RigExecutor:
         solved_here = False
         if parts.pointing is not None:
             try:
-                solved = await parts.pointing.solve_frame(self._context, SolveOptions(sync=False))
+                options = SolveOptions(sync=False, point=self._point())
+                solved = await parts.pointing.solve_frame(self._context, options)
             except (SolveError, CenteringError, ValueError) as e:
                 log.info("aim: the frame did not solve (%s): taking the mount's position", e)
             else:
                 solution = solved.result.solution
-                ra, dec = solution.ra, solution.dec
+                ra, dec = solved.pointed.ra, solved.pointed.dec
                 solved_here = True
                 field = min(solution.width, solution.height) * solution.scale / 3600
                 radius = max(field / 2, 0.05)
@@ -694,6 +704,11 @@ class RigExecutor:
             finally:
                 self._context.progress(None)
         return result
+
+    def _point(self) -> tuple[float, float] | None:
+        """Where in the frame centring puts targets; ``None``: the centre."""
+        centering = self._parts.centering
+        return centering.point if centering is not None else None
 
     def _mount(self) -> MountControl:
         if self._parts.mount is None:

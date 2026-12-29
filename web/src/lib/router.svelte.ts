@@ -9,7 +9,8 @@ export const TABS: readonly Tab[] = ["tonight", "explore", "sequence", "plan", "
 // Rig opens one of its sections, scrolled to it, at #/rig/<section> (#/rig/site).
 // The profile editor hangs off Rig: #/rig/profile/<id>, or #/rig/profile/new, and
 // so does a site's: #/rig/site/<id>, or #/rig/site/new; off Plan, its targets
-// (#/plan/edit), adding one (#/plan/add), a catalog object's page to add it
+// (#/plan/edit), the nights' lists gone to by hand (#/plan/nights, #/plan/nights/<id>),
+// adding a target (#/plan/add), a catalog object's page to add it
 // (#/plan/object/<catalog id>), one from coordinates (#/plan/new) and a target's own
 // page (#/plan/target/<id>); the sequence's groups off Sequences: #/sequence/edit; a
 // session's report off Session: #/session/<id>.
@@ -26,6 +27,8 @@ export type Route =
   | { screen: "guiding" }
   | { screen: "sequence-edit" }
   | { screen: "plan-edit" }
+  | { screen: "nights" }
+  | { screen: "night"; id: string }
   | { screen: "plan-add" }
   | { screen: "plan-new" }
   | { screen: "plan-target"; id: string }
@@ -48,6 +51,7 @@ function parse(hash: string): Route {
   if (first === "flats") return { screen: "flats", night: second && /^\d+$/.test(second) ? Number(second) : null };
   if (first === "sequence" && second === "edit") return { screen: "sequence-edit" };
   if (first === "session" && second && /^\d+$/.test(second)) return { screen: "report", id: Number(second) };
+  if (first === "plan" && second === "nights") return third ? { screen: "night", id: decodeURIComponent(third) } : { screen: "nights" };
   if (first === "plan" && second === "edit") return { screen: "plan-edit" };
   if (first === "plan" && second === "add") return { screen: "plan-add" };
   if (first === "plan" && second === "new") return { screen: "plan-new" };
@@ -69,6 +73,8 @@ export function href(route: Route): string {
   if (route.screen === "site") return `#/rig/site/${route.id === null ? "new" : encodeURIComponent(route.id)}`;
   if (route.screen === "target") return `#/plan/object/${encodeURIComponent(route.id)}`;
   if (route.screen === "plan-target") return `#/plan/target/${encodeURIComponent(route.id)}`;
+  if (route.screen === "nights") return "#/plan/nights";
+  if (route.screen === "night") return `#/plan/nights/${encodeURIComponent(route.id)}`;
   if (route.screen === "plan-edit") return "#/plan/edit";
   if (route.screen === "plan-add") return "#/plan/add";
   if (route.screen === "plan-new") return "#/plan/new";
@@ -84,16 +90,25 @@ class Router {
   route: Route = $state(parse(location.hash));
   // Where a full-screen flow was opened from, to return there when it closes.
   private previous: Route | null = null;
+  private replacing = false;
 
   constructor() {
     addEventListener("hashchange", () => {
-      this.previous = this.route;
+      if (!this.replacing) this.previous = this.route;
+      this.replacing = false;
       this.route = parse(location.hash);
     });
   }
 
   go(route: Route): void {
     location.hash = href(route);
+  }
+
+  // Go there instead of here: the browser's Back skips this screen.
+  replace(route: Route): void {
+    if (location.hash === href(route)) return;
+    this.replacing = true;
+    location.replace(href(route));
   }
 
   // Back to the screen before this one, or to `fallback` when the page was

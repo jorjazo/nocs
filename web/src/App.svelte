@@ -28,6 +28,8 @@
   import Explore from "./screens/explore/Explore.svelte";
   import Video from "./screens/video/Video.svelte";
   import Plan from "./screens/plan/Plan.svelte";
+  import Night from "./screens/night/Night.svelte";
+  import Nights from "./screens/night/Nights.svelte";
   import PlanEditor from "./screens/plan/PlanEditor.svelte";
   import AddTarget from "./screens/plan/AddTarget.svelte";
   import PromptDialog from "./screens/sequence/PromptDialog.svelte";
@@ -186,6 +188,10 @@
           <SequenceEditor />
         {:else if router.route.screen === "visits"}
           <Visits />
+        {:else if router.route.screen === "nights"}
+          <Nights />
+        {:else if router.route.screen === "night"}
+          {#key router.route.id}<Night id={router.route.id} />{/key}
         {:else if router.route.screen === "plan-edit"}
           <PlanEditor />
         {:else if router.route.screen === "plan-add"}

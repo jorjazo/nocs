@@ -39,6 +39,17 @@ class Solution:
         """Degrees across x and y."""
         return self.width * self.scale / 3600, self.height * self.scale / 3600
 
+    def at(self, x: float, y: float) -> tuple[float, float]:
+        """J2000 (hours, degrees) at a place of the frame, as fractions of its width and
+        height from the file's first pixel, which binning does not change."""
+        return self.wcs.to_sky(0.5 + x * self.width, 0.5 + y * self.height)
+
+    def place(self, ra: float, dec: float) -> tuple[float, float]:
+        """Where J2000 ``ra``, ``dec`` falls in the frame, as ``at`` takes it: outside
+        0..1 when it is not in the frame."""
+        x, y = self.wcs.to_pixel(ra, dec)
+        return (x - 0.5) / self.width, (y - 0.5) / self.height
+
     def corners(self) -> list[tuple[float, float]]:
         """J2000 (hours, degrees) of the frame's corners, from its first pixel around."""
         w, h = self.width + 0.5, self.height + 0.5
@@ -68,6 +79,24 @@ class Wcs:
         ra = ra0 + math.atan2(xi, denominator)
         dec = math.atan2(math.sin(dec0) + eta * math.cos(dec0), math.hypot(xi, denominator))
         return math.degrees(ra) / 15 % 24, math.degrees(dec)
+
+    def to_pixel(self, ra: float, dec: float) -> tuple[float, float]:
+        """The pixel, 1-based, of J2000 ``ra`` (hours) and ``dec`` (degrees), inside the
+        image or not; ValueError for a point 90° away or more, which has none."""
+        ra0, dec0 = math.radians(self.crval1), math.radians(self.crval2)
+        a, d = math.radians(ra * 15) - ra0, math.radians(dec)
+        denominator = math.sin(dec0) * math.sin(d) + math.cos(dec0) * math.cos(d) * math.cos(a)
+        if denominator <= 0:
+            raise ValueError("the point is on the other side of the sky")
+        xi = math.degrees(math.cos(d) * math.sin(a) / denominator)
+        eta = math.degrees(
+            (math.cos(dec0) * math.sin(d) - math.sin(dec0) * math.cos(d) * math.cos(a))
+            / denominator
+        )
+        determinant = self.cd1_1 * self.cd2_2 - self.cd1_2 * self.cd2_1
+        dx = (self.cd2_2 * xi - self.cd1_2 * eta) / determinant
+        dy = (self.cd1_1 * eta - self.cd2_1 * xi) / determinant
+        return self.crpix1 + dx, self.crpix2 + dy
 
 
 def read_ini(path: Path) -> dict[str, str]:

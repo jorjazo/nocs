@@ -273,6 +273,16 @@ export type OutputKindName = "dc" | "dew" | "usb" | "variable";
 export type HealthWarningName = "under_voltage" | "throttled" | "hot" | "memory" | "disk";
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourMode".
+ */
+export type TourMode = "stack" | "eyepiece";
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourBody".
+ */
+export type TourBody = "moon" | "mercury" | "venus" | "mars" | "jupiter" | "saturn" | "uranus" | "neptune";
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "ClientRole".
  */
 export type ClientRole = "owner" | "observer";
@@ -713,6 +723,12 @@ export interface AppState {
   clock?: ClockState | null;
   equipment?: EquipmentState | null;
   /**
+   * Where the eyepiece looks in the camera's frame, by profile: targets are centred there.
+   */
+  eyepiece?: {
+    [k: string]: EyepiecePlace;
+  } | null;
+  /**
    * None: no filter wheel is ready.
    */
   filter_wheel?: FilterWheelState | null;
@@ -780,6 +796,10 @@ export interface AppState {
    * None where Tailscale is not installed or not running.
    */
   tailscale?: TailscaleState | null;
+  /**
+   * The nights' lists.
+   */
+  tour?: TourState | null;
   /**
    * None where NOCS does not install updates (a PC).
    */
@@ -1225,7 +1245,7 @@ export interface CenteringState {
 export interface CenteringAttempt {
   aim: SkyPosition;
   /**
-   * From the target to the frame's centre.
+   * From the target to where the frame points.
    */
   error: PointingOffset | null;
   /**
@@ -1233,7 +1253,7 @@ export interface CenteringAttempt {
    */
   failure: CenteringFailure | null;
   /**
-   * Centre of the frame; None: not solved.
+   * Where the frame points: its centre, or the eyepiece's place; None: not solved.
    */
   solution: SkyPosition1 | null;
   /**
@@ -1438,6 +1458,31 @@ export interface ProfileSummary {
   solve_exposure: number;
 }
 /**
+ * Where the eyepiece looks in the main camera's frame.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "EyepiecePlace".
+ */
+export interface EyepiecePlace {
+  marked: string;
+  /**
+   * Arcminutes from the frame's centre; None by the Moon.
+   */
+  offset?: number | null;
+  /**
+   * What was in the eyepiece.
+   */
+  target?: string | null;
+  /**
+   * Of the frame's width, from its first column.
+   */
+  x: number;
+  /**
+   * Of the frame's height, from its first row.
+   */
+  y: number;
+}
+/**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "FilterWheelState".
  */
@@ -1488,7 +1533,7 @@ export interface FinderState {
   body: FinderBody;
   disc: FinderDisc | null;
   /**
-   * Arcminutes from the disc's centre to the frame's.
+   * Arcminutes from the disc's centre to where it goes: the frame's centre, or the eyepiece's place.
    */
   error: number | null;
   /**
@@ -2911,6 +2956,10 @@ export interface SequenceState {
    * The run's latest master of a group of darks, bias or flats.
    */
   master?: GroupMasterState | null;
+  /**
+   * Id of the sequence a restart interrupted, while NOCS waits for the rig to go on with it; None: none.
+   */
+  resuming?: string | null;
   run: SequenceRun | null;
 }
 /**
@@ -3231,7 +3280,7 @@ export interface SolutionState {
    */
   mount: SkyPosition1 | null;
   /**
-   * From the mount's position to the solution.
+   * From the mount's position to where the frame points: its centre, or the eyepiece's place when there is one.
    */
   offset: PointingOffset | null;
   /**
@@ -3792,6 +3841,163 @@ export interface TailscaleHttps {
    * What tailscale serve passes requests to; on a PC, the owner runs it.
    */
   target: string;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourState".
+ */
+export interface TourState {
+  /**
+   * None: the telescope follows no list.
+   */
+  current: TourCurrent | null;
+  /**
+   * The list that stopped by itself, and why, until the next tap; None for observers.
+   */
+  ended: TourEnded | null;
+  /**
+   * By night; empty for observers.
+   */
+  lists: NightList[];
+  /**
+   * Why the lists kept before could not be read; None for observers.
+   */
+  problem: string | null;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourCurrent".
+ */
+export interface TourCurrent {
+  /**
+   * The eyepiece's job that takes, or took, it there; None for a list that stacks: its run is the sequence's.
+   */
+  job: string | null;
+  list: string;
+  mode: TourMode;
+  since: string;
+  /**
+   * Where the telescope was last sent.
+   */
+  target: string;
+  /**
+   * The list's, in its order.
+   */
+  targets: TourStop[];
+}
+/**
+ * A target of the list the telescope follows, as visitors see it.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourStop".
+ */
+export interface TourStop {
+  body: TourBody | null;
+  /**
+   * J2000 degrees; None: a body.
+   */
+  dec: number | null;
+  id: string;
+  name: string;
+  /**
+   * Catalog id, when it is one.
+   */
+  object: string | null;
+  /**
+   * J2000 hours; None: a body.
+   */
+  ra: number | null;
+  visited: boolean;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourEnded".
+ */
+export interface TourEnded {
+  list: string;
+  why: string;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "NightList".
+ */
+export interface NightList {
+  /**
+   * stack: dither every so many frames, guiding.
+   */
+  dither_every?: number | null;
+  /**
+   * stack: guide each target with PHD2.
+   */
+  guide?: boolean;
+  /**
+   * Chosen by the client; kept.
+   */
+  id: string;
+  /**
+   * stack: save each frame too, not only the stacks.
+   */
+  keep_frames?: boolean;
+  mode?: "stack" | "eyepiece";
+  /**
+   * The group's, say; visitors do not see it.
+   */
+  name?: string;
+  /**
+   * The evening's date.
+   */
+  night: string;
+  /**
+   * @maxItems 50
+   */
+  targets?: TourTarget[];
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourTarget".
+ */
+export interface TourTarget {
+  /**
+   * The Moon or a planet, found where it is at that moment.
+   */
+  body?: TourBody | null;
+  /**
+   * J2000 degrees; None: a body.
+   */
+  dec?: number | null;
+  /**
+   * Seconds of each frame of the stack.
+   */
+  exposure?: number;
+  /**
+   * None: whatever the wheel holds.
+   */
+  filter?: Name | null;
+  /**
+   * None: as the camera is.
+   */
+  gain?: number | null;
+  /**
+   * Chosen by the client; kept.
+   */
+  id: string;
+  /**
+   * The stack carries it, and visitors read it.
+   */
+  name: string;
+  /**
+   * Catalog id (NGC 292), when it is one.
+   */
+  object?: string | null;
+  offset?: number | null;
+  /**
+   * J2000 hours; None: a body.
+   */
+  ra?: number | null;
+  /**
+   * When the telescope last went there; the server's (a client's is ignored).
+   */
+  visited?: string | null;
 }
 /**
  * Updates of the appliance from apt, installed only when the owner asks (ADR 0025).
@@ -5008,6 +5214,10 @@ export interface ExposurePlan {
    * @minItems 1
    */
   rows: [PlanRow, ...PlanRow[]];
+  /**
+   * False: the frames only go to the live stack, which is kept.
+   */
+  save?: boolean;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -5048,6 +5258,10 @@ export interface Schedule {
    */
   focus_first?: boolean;
   kind?: "schedule";
+  /**
+   * False: the frames only go to the live stack, which is kept.
+   */
+  save?: boolean;
 }
 /**
  * What runs for the chosen target, its conditions and triggers included.
@@ -5353,6 +5567,24 @@ export interface ExposeRequest {
    * Defaults to true for the main camera; the guide camera never saves.
    */
   save?: boolean | null;
+}
+/**
+ * What is in the middle of the eyepiece: J2000 coordinates, or the Moon or a planet.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "EyepieceMarkRequest".
+ */
+export interface EyepieceMarkRequest {
+  body?: TourBody | null;
+  /**
+   * J2000, degrees.
+   */
+  dec?: number | null;
+  name?: string | null;
+  /**
+   * J2000, hours.
+   */
+  ra?: number | null;
 }
 /**
  * What sits in each slot of the wheel connected now (ADR 0016).
@@ -6957,6 +7189,16 @@ export interface TemplateRequest {
    * Fields: {target} {night} {type} {filter} {exposure} {gain} {offset} {temperature} {binning} {camera} {datetime} {seq}.
    */
   template: string;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TourGoRequest".
+ */
+export interface TourGoRequest {
+  /**
+   * Its id in the list.
+   */
+  target: string;
 }
 /**
  * Only the fields present are changed.

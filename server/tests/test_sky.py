@@ -346,10 +346,23 @@ def test_visibility_of_catalog_objects(client: TestClient) -> None:
     assert by_id["transit"][:15] == by_position["transit"][:15]
 
 
+def test_visibility_of_a_planet(client: TestClient) -> None:
+    params = {"target": ["body:saturn", "body:moon"], "date": "2026-11-15"}
+    response = client.get("/api/sky/visibility", params=params)
+    assert response.status_code == 200, response.text
+    saturn, moon = response.json()["targets"]
+    when = datetime.fromisoformat(saturn["transit"])
+    jnow = position(Body.SATURN, DIAGUITAS, when).jnow
+    at = jnow_to_j2000(jnow.ra, jnow.dec, when)
+    assert (saturn["ra"], saturn["dec"]) == pytest.approx((at.ra, at.dec), abs=0.02)
+    assert abs(saturn["ra"] - moon["ra"]) > 0.1
+
+
 @pytest.mark.parametrize(
     "params",
     [
         {"target": "Nowhere Nebula"},
+        {"target": "body:pluto"},
         {"target": "25,10"},
         {"target": "1,-91"},
         {"target": "1,2", "min_altitude": "95"},

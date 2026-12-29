@@ -15,7 +15,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from nocs.devices import Coordinates, Location
-from nocs.mount.coords import horizontal_to_jnow
+from nocs.mount.coords import horizontal_to_jnow, jnow_to_j2000
 from nocs.sky.ephemeris import planet, sky
 
 
@@ -74,6 +74,12 @@ def position(body: Body, site: Location, when: datetime) -> BodyPosition:
         float(seen.semidiameter[0]),
         float(seen.distance[0]),
     )
+
+
+def position_j2000(body: Body, site: Location, when: datetime) -> Coordinates:
+    """Where ``body`` is in ``site``'s sky at ``when``, J2000."""
+    jnow = position(body, site, when).jnow
+    return jnow_to_j2000(jnow.ra, jnow.dec, when)
 
 
 def separation(a: Coordinates, b: Coordinates) -> float:

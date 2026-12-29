@@ -75,7 +75,7 @@ server/   Python package `nocs` (nocsd): indi/ (protocol + async client, driver
           mount/, focus/, filters/ (services by role; filter names per wheel),
           guiding/ (PHD2: service, settings it imports, JSON-RPC client,
           guide steps and RMS),
-          solving/ (ASTAP, fields of view), pointing/ (solve and sync, centre),
+          solving/ (ASTAP, fields of view), pointing/ (solve and sync, centre, the eyepiece's place),
           align/ (polar alignment: axis from three solves, knobs),
           finder/ (the Sun and the Moon found and centred by brightness),
           video/ (the Video view: the stream, linear previews, SER recordings),
@@ -86,6 +86,7 @@ server/   Python package `nocs` (nocsd): indi/ (protocol + async client, driver
           stars for the framing chart),
           plan/ (the plan's targets and lines, run as a sequence whose
           schedule asks it for the first target up),
+          tour/ (the nights' lists, gone through by hand in front of people),
           system/ (nocs-system, the root helper: stdlib + anyio only),
           state/ (versioned store), services/ (indi_bridge), api/ (FastAPI
           REST + WebSocket, schemas, schema export)

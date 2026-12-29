@@ -20,10 +20,12 @@
   import { live } from "../../lib/live.svelte";
   import { AroundMount } from "../../lib/pointed.svelte";
   import { ImageShare } from "../../lib/share.svelte";
+  import { stackToShow, troubleOf } from "../../lib/night";
   import { stackView, type StackView } from "../../lib/stackview.svelte";
   import { objectName, objectSummary } from "../../lib/targets";
+  import { separation } from "../../lib/sky/projection";
   import { followedBody, forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
-  import type { CatalogObject, PointedBody } from "../../lib/types";
+  import type { CatalogObject, CurrentStack, PointedBody, TourCurrent } from "../../lib/types";
   import { VideoFrames } from "../../lib/videoframes.svelte";
   import { bodyName, bodySummary, showsVideo, videoFileName } from "../../lib/visits";
   import Viewer from "../explore/Viewer.svelte";
@@ -43,7 +45,17 @@
   const camera = $derived(live.app.cameras?.main_camera ?? null);
   const preview = $derived(camera?.preview ?? null);
   const stack = $derived(live.app.stack?.current ?? null);
-  const stacked = $derived(stack?.preview ?? null);
+  // Between two targets of a night's list the stack before stays on screen until the
+  // next one has its first image.
+  const tour = $derived(live.app.tour?.current ?? null);
+  const stacks = $derived(tour?.mode === "stack");
+  let before = $state.raw<CurrentStack | null>(null);
+  $effect(() => {
+    if (stack?.preview) before = stack;
+    else if (!tour) before = null;
+  });
+  const onScreen = $derived(stackToShow(stack, before, tour));
+  const stacked = $derived(onScreen?.preview ?? null);
   // The stack when the visitor asked for it and there is one, or when it is all there
   // is; else the last capture.
   const showStack = $derived(stacked !== null && (stackView.view === "stack" || preview === null));
@@ -100,9 +112,20 @@
   const radius = $derived(frameRadius(camera?.field));
   const at = $derived<Sky | null>(mount ? { ra: mount.ra_j2000, dec: mount.dec_j2000 } : null);
   const watch = new AroundMount();
+  const stop = $derived(tour?.targets.find((target) => target.id === tour.target) ?? null);
+  function stopName(target: TourCurrent["targets"][number]): string {
+    return target.body ? bodyName(target.body, t) : plannedName(target, locale);
+  }
   $effect(() => watch.look(at, radius, now, !!mount?.slewing, followedBody(mount)));
   const pointed = $derived(at ? pointedAt(at, radius, live.app.plan?.targets ?? [], watch.around) : null);
   const object = $derived.by((): { name: string; about: CatalogObject | null; body?: PointedBody } | null => {
+    // A list's target is what it is of, whatever else is near; on the way to the next one,
+    // the target of the stack still on screen. Not once the telescope was taken elsewhere.
+    const shownOf = onScreen?.target;
+    const of = stacks && shownOf ? tour?.targets.find((target) => target.name === shownOf) : stop;
+    if (of && of.ra !== null && of.dec !== null && (stacks || (at && separation(at, { ra: of.ra, dec: of.dec }) <= radius + 1))) {
+      return { name: plannedName(of, locale), about: of.object ? catalogObjects.get(of.object) : null };
+    }
     switch (pointed?.kind) {
       case "planned": {
         const about = pointed.target.object ? catalogObjects.get(pointed.target.object) : null;
@@ -137,13 +160,14 @@
         ...(filter ? [{ label: v.filter, value: filter }] : []),
       ];
     }
-    if (showStack && stack) {
+    if (showStack && onScreen) {
+      const { frames, exposure, setup, filter } = onScreen;
       return [
-        { label: v.frames, value: formatPlain(stack.frames, locale) },
-        { label: v.totalTime, value: formatDuration(stack.exposure) },
-        { label: v.exposure, value: `${formatPlain(stack.setup.exposure, locale)} s` },
-        ...(stack.setup.gain !== null ? [{ label: v.gain, value: formatPlain(stack.setup.gain, locale) }] : []),
-        ...(stack.filter ? [{ label: v.filter, value: stack.filter }] : []),
+        { label: v.frames, value: formatPlain(frames, locale) },
+        { label: v.totalTime, value: formatDuration(exposure) },
+        { label: v.exposure, value: `${formatPlain(setup.exposure, locale)} s` },
+        ...(setup.gain !== null ? [{ label: v.gain, value: formatPlain(setup.gain, locale) }] : []),
+        ...(filter ? [{ label: v.filter, value: filter }] : []),
       ];
     }
     const last = camera?.last_frame ?? null;
@@ -167,7 +191,13 @@
       else if (!videoOn) list.push({ text: v.stopped, tone: "neutral" });
       if (video?.recording) list.push({ text: v.recording, tone: "accent" });
     }
-    if (mount?.slewing) list.push({ text: v.slewing, tone: "warning" });
+    if (mount?.slewing) {
+      list.push({ text: stop ? v.goingTo(stopName(stop)) : v.slewing, tone: "warning" });
+    } else if (stop && stacks && !stack?.preview) {
+      // Clouds, or a pause: it goes nowhere yet.
+      const held = live.app.sequence?.run?.state === "paused" || troubleOf(live.app.sequence?.events ?? []) !== null;
+      list.push({ text: held ? v.moment : v.goingTo(stopName(stop)), tone: "warning" });
+    }
     return list;
   });
 
@@ -220,8 +250,13 @@
       return frames.blob && new File([frames.blob], videoFileName(object?.name ?? null, new Date()), { type });
     }
     const asked = kind;
+    // The box let go of the stack of the target before: the picture on screen is what is
+    // left of it, in this browser.
+    const kept = asked === "stack" && !stack?.preview ? stacked?.url : null;
     try {
-      const response = await fetch(`/api/visit/${asked}.jpg`, { credentials: "same-origin" });
+      const response = await (kept
+        ? fetch(kept, { credentials: "same-origin", cache: "force-cache" })
+        : fetch(`/api/visit/${asked}.jpg`, { credentials: "same-origin" }));
       if (!response.ok) {
         failed = { 401: v.closed, 404: v.notReady, 502: v.unreachable }[response.status] ?? v.failed;
         return null;
@@ -344,6 +379,19 @@
         </dl>
       </section>
     {/if}
+    {#if tour && tour.targets.length > 1}
+      <section aria-label={v.list}>
+        <h3 class="label muted">{v.list}</h3>
+        <ol class="stops">
+          {#each tour.targets as target (target.id)}
+            {@const here = target.id === tour.target}
+            <li class:muted={target.visited && !here} aria-current={here ? "step" : undefined}>
+              {stopName(target)}{#if here}{` · ${v.now}`}{:else if target.visited}{` · ${v.seen}`}{/if}
+            </li>
+          {/each}
+        </ol>
+      </section>
+    {/if}
     {#if air}
       <section aria-label={v.air}>
         <h3 class="label muted">{air.forecast ? v.airForecast : v.air}</h3>
@@ -438,6 +486,15 @@
     margin: 0;
     font-size: 17px;
     line-height: 24px;
+  }
+  .stops {
+    margin: 0;
+    padding-left: 1.4em;
+    font-size: 15px;
+    line-height: 24px;
+  }
+  .stops [aria-current] {
+    font-weight: 600;
   }
   .error {
     color: var(--error);

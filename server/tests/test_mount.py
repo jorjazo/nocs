@@ -26,7 +26,7 @@ from nocs.devices import (
 )
 from nocs.indi import Property, PropertyState, PropertyType
 from nocs.indi.properties import NumberElement, TextElement
-from nocs.jobs import JobManager, ResourceBusyError
+from nocs.jobs import JobContext, JobManager, ResourceBusyError
 from nocs.mount import service as service_module
 from nocs.mount.coords import (
     horizontal_to_jnow,
@@ -84,6 +84,8 @@ class MotionDriver:
         self.client = client
         self.refuse = False
         self.fail_stop = False
+        self.fail_abort = False
+        self.slow_abort = 0.0
         self.aborted = 0
         self.tracking = False
         """Whether the simulated mount really tracks, whatever its switch says."""
@@ -107,7 +109,8 @@ class MotionDriver:
                 assert prop is not None
                 off = {k: "Off" for k in prop.elements}
                 loop.call_soon(update, device, axis, PropertyState.IDLE, off)
-            loop.call_soon(update, device, name, PropertyState.OK, {"ABORT": "Off"})
+            state = PropertyState.ALERT if self.fail_abort else PropertyState.OK
+            loop.call_later(self.slow_abort, update, device, name, state, {"ABORT": "Off"})
         elif name in (
             "TELESCOPE_SLEW_RATE",
             "TIME_UTC",
@@ -278,7 +281,11 @@ class _Rig:
 
 
 def mount_service(
-    client: FakeClient, *, unpark: bool, site: Location | None = None
+    client: FakeClient,
+    *,
+    unpark: bool,
+    site: Location | None = None,
+    jobs: JobManager | None = None,
 ) -> MountService:
     """With a site, the time is known too."""
     store = StateStore()
@@ -286,7 +293,7 @@ def mount_service(
     if site is not None:
         clock.report(datetime.now(UTC))
     stub = cast(Any, _Rig(client, unpark=unpark, site=site))
-    return MountService(store, JobManager(store), stub, stub, clock, stub)
+    return MountService(store, jobs or JobManager(store), stub, stub, clock, stub)
 
 
 def park_commands(client: FakeClient) -> list[dict[str, str | float | bool]]:
@@ -686,3 +693,55 @@ async def test_a_sync_the_mount_goes_back_from_fails() -> None:
     mount = Drifting(synced, synced, Coordinates(5.0, -90.0))
     with pytest.raises(SyncNotKeptError, match=r"AM5 did not keep the sync: it went back 4\.0°"):
         await check_sync_kept(mount, synced, watch=1, every=0.01)
+
+
+# -- a slew cut short -----------------------------------------------------------
+
+
+async def slewing(client: FakeClient, jobs: JobManager) -> MountService:
+    """A mount that may go anywhere, and whose driver never says that it got there."""
+    service = mount_service(client, unpark=False, site=SITE, jobs=jobs)
+    service.acknowledge_sun()
+    await client.wait_for(lambda _: "TIME_UTC" in [name for _, name, _ in client.sent], 1)
+    await anyio.sleep(0.01)
+    return service
+
+
+async def test_a_slew_a_sequence_leaves_waits_for_the_mount_to_stop(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    jobs = JobManager(StateStore())
+    service = await slewing(client, jobs)
+    driver.slow_abort, driver.fail_abort = 0.05, True
+
+    async def run(context: JobContext) -> None:
+        # As a sequence's step: its scope insists on cancelling until the slew ends.
+        with anyio.move_on_after(0.02):
+            await service.slew(context, 1, -72, force=True)
+
+    await jobs.wait(jobs.start("sequence", ["mount"], run))
+    assert driver.aborted == 1
+    assert service.not_stopped is not None
+    with pytest.raises(DeviceError):
+        await service.abort()
+    assert service.not_stopped is not None
+    driver.fail_abort = False
+    await service.abort()
+    assert service.not_stopped is None
+
+
+async def test_a_job_cancelled_twice_does_not_say_that_the_mount_stopped(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    jobs = JobManager(StateStore())
+    service = await slewing(client, jobs)
+    driver.slow_abort = 0.1
+    job = service.goto(1, -72, force=True)
+    for _ in range(2):
+        await anyio.sleep(0.01)
+        jobs.cancel(job)
+    await jobs.wait(job)
+    assert driver.aborted == 1
+    assert service.not_stopped is not None
+    await anyio.sleep(0.15)  # the abort went on by itself, and the mount took it
+    assert service.not_stopped is None

@@ -12,14 +12,14 @@
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
   import { router } from "../../lib/router.svelte";
-  import { isActive, isPlanRun } from "../../lib/sequence";
+  import { isActive, isPlanRun, isTourRun } from "../../lib/sequence";
   import NightFrames from "./NightFrames.svelte";
   import PastSessions from "./PastSessions.svelte";
 
   const t = $derived(i18n.t);
   const run = $derived(live.app.sequence?.run ?? null);
   const active = $derived(isActive(run));
-  const planRuns = $derived(isPlanRun(run));
+  const planRuns = $derived(isPlanRun(run) || isTourRun(run));
 </script>
 
 <ScreenHeader title={t.tabs.session}>

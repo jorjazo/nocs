@@ -26,7 +26,7 @@
   import { isPlanRun, targetLeft, targetSeconds } from "../../lib/plan";
   import { plan } from "../../lib/plan.svelte";
   import { router } from "../../lib/router.svelte";
-  import { currentRow, isActive, workingView } from "../../lib/sequence";
+  import { currentRow, isActive, isTourRun, workingView } from "../../lib/sequence";
   import {
     coolingSummary,
     endSummary,
@@ -71,6 +71,12 @@
   const working = $derived(workingView(anyRun, live.app.jobs));
 
   $effect(() => plan.sync(livePlan));
+  // A night's list that runs is Plan's too, on its by-hand side.
+  $effect(() => {
+    if (!isTourRun(anyRun) || !isActive(anyRun)) return;
+    const list = live.app.tour?.current?.list;
+    router.replace(list ? { screen: "night", id: list } : { screen: "nights" });
+  });
   const draft = $derived(plan.draft);
   const around = $derived(draft?.actions ?? null);
   const editable = $derived(owner && !active && around !== null);
@@ -278,6 +284,14 @@
       <FrameStatus {camera} preview={showStack ? null : preview} stack={stackStatus} {status} {solved} {mount} {longitude} />
     {/snippet}
     {#snippet body()}
+      <SegmentedControl
+        label={t.byHand.side}
+        options={[
+          { value: "auto" as const, label: t.byHand.auto },
+          { value: "hand" as const, label: t.byHand.hand },
+        ]}
+        value="auto"
+        onchange={(side) => side === "hand" && router.go({ screen: "nights" })} />
       <SegmentedControl
         label={s.show}
         options={[
