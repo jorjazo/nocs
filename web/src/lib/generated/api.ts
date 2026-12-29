@@ -3857,6 +3857,10 @@ export interface TourState {
  * via the `definition` "TourCurrent".
  */
 export interface TourCurrent {
+  /**
+   * The job that takes, or took, it there.
+   */
+  job: string | null;
   list: string;
   mode: TourMode;
   since: string;
@@ -3877,12 +3881,20 @@ export interface TourCurrent {
  */
 export interface TourStop {
   body: TourBody | null;
+  /**
+   * J2000 degrees; None: a body.
+   */
+  dec: number | null;
   id: string;
   name: string;
   /**
    * Catalog id, when it is one.
    */
   object: string | null;
+  /**
+   * J2000 hours; None: a body.
+   */
+  ra: number | null;
   visited: boolean;
 }
 /**

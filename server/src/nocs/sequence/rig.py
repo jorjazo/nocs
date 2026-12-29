@@ -166,6 +166,11 @@ class Guiding(Protocol):
 
 
 class Centering(Protocol):
+    @property
+    def point(self) -> tuple[float, float] | None:
+        """Where in the frame it puts targets; ``None``: the centre."""
+        ...
+
     async def center(
         self,
         context: JobContext,
@@ -391,11 +396,13 @@ class RigExecutor:
                 ra, dec = _aim(target)
                 if parts.pointing is None:
                     raise ValueError("the rig cannot solve frames")
-                options = SolveOptions(exposure=action.center.exposure, sync=False)
+                # Where centring puts it, which an eyepiece's place moves off the centre.
+                point = parts.centering.point if parts.centering is not None else None
+                options = SolveOptions(exposure=action.center.exposure, sync=False, point=point)
                 # A check that fails (a cloud, a satellite) costs the check, not the target.
                 try:
                     solved = await parts.pointing.solve_frame(context, options)
-                    at = solved.result.solution
+                    at = solved.pointed
                     drift = offset(ra, dec, at.ra, at.dec).angle
                     done: dict[str, Json] = {"drift": round(drift, 2)}
                     if drift > action.drift:

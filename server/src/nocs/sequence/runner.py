@@ -247,6 +247,8 @@ class Checkpoint(SequenceModel):
     """What an ``aim`` found the camera framed: the target of containers naming none."""
     ending: bool = False
     """*End* has begun: a resumed run goes straight to it."""
+    saved: AwareDatetime | None = None
+    """When this was written: how long ago the run was interrupted."""
     ended: AwareDatetime | None = None
 
 
@@ -1420,6 +1422,7 @@ class Runner:
 
     async def _save(self) -> None:
         if self._save_to is not None:
+            self._checkpoint.saved = self._now()
             await self._save_to(self._checkpoint)
 
 

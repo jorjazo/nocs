@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -54,7 +55,8 @@ from nocs.sequence.model import (
     Warm,
 )
 from nocs.sequence.rig import Parts
-from nocs.sequence.service import SequenceBusyError, SequenceService
+from nocs.sequence.runner import Checkpoint
+from nocs.sequence.service import TOUR_ID, SequenceBusyError, SequenceService
 from nocs.sequence.template import expand
 from nocs.state import Json, StateStore
 from nocs.storage import SavedFrame, Session, SessionEvent
@@ -90,6 +92,8 @@ class Rig:
         self.hold_from: int | None = None
         """Frames from this one on never end (nocsd is about to crash)."""
         self.drifts: list[float] = []
+        self.point: tuple[float, float] | None = None
+        self.solved_at: list[tuple[float, float] | None] = []
         """Arcminutes each pointing check finds the frame off the target."""
         self.frame_guiding: list[dict[str, Json]] = []
         """How guiding went during each frame, first to last (none: not guided)."""
@@ -226,12 +230,15 @@ class Rig:
         self, context: JobContext, options: SolveOptions, role: Role = Role.MAIN_CAMERA
     ) -> FrameSolve:
         drift = self.drifts.pop(0)
+        self.solved_at.append(options.point)
         self.calls.append(f"solve (sync {options.sync})")
         # Only what the sequence reads of a solve: where the frame's centre is.
         solution = SimpleNamespace(
             ra=M42.ra, dec=(M42.dec or 0) + drift / 60, width=6248, height=4176, scale=0.6
         )
-        return cast(FrameSolve, SimpleNamespace(result=SimpleNamespace(solution=solution)))
+        return cast(
+            FrameSolve, SimpleNamespace(result=SimpleNamespace(solution=solution), pointed=solution)
+        )
 
     def parts(self) -> Parts:
         return Parts(
@@ -496,6 +503,11 @@ async def test_a_target_is_centred_and_checked_every_n_frames(setup: Any) -> Non
     assert data[1] == {"drift": 0.5}
     assert data[2]["drift"] == pytest.approx(3.0, abs=0.01)
     assert data[2]["centered"] is True
+    # An eyepiece's place is where the drift is measured, as it is where targets go.
+    assert rig.solved_at == [None, None]
+    rig.drifts, rig.point = [0.5, 0.5], (0.4, 0.6)
+    await jobs.wait(service.start("centre"))
+    assert rig.solved_at[2:] == [(0.4, 0.6), (0.4, 0.6)]
 
 
 def service_events(setup: Any) -> list[dict[str, Any]]:
@@ -780,6 +792,60 @@ async def test_without_the_rig_or_after_three_restarts_only_the_end_runs(
     await jobs.wait(job)
     assert "frame M 42 1" not in rig.calls
     assert rig.calls[-1] == "output dc:1 False"
+
+
+@pytest.mark.parametrize(
+    ("ago", "known", "resumes"),
+    [
+        (timedelta(minutes=1), True, True),
+        (timedelta(days=1), True, False),
+        (timedelta(days=1), False, False),
+    ],
+)
+async def test_a_nights_list_goes_on_only_if_just_interrupted(
+    tmp_path: Path, ago: timedelta, known: bool, resumes: bool
+) -> None:
+    """The box switched off with people gone does not move the telescope when it is next
+    switched on, whether it knew the time at once or only once a phone told it."""
+    now = [datetime.now(UTC)]
+    definitions = SequenceStore(tmp_path)
+    definitions.put(TOUR_ID, lrgb())
+    file = CheckpointFile(tmp_path / "data" / "sequence" / "run.json")
+    left = now[0] - ago
+    await file.save(
+        Checkpoint(run="r", sequence=TOUR_ID, digest=lrgb().digest(), started=left, saved=left)
+    )
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = Rig(jobs, store)
+    over: list[bool] = []
+
+    async def tour_over() -> None:
+        over.append(True)
+
+    clock = SimpleNamespace(now=lambda: now[0])
+    if not known:
+        now[0] = left  # no clock of its own: it goes on from when it was switched off
+    connected: list[bool] = []
+
+    def ready() -> bool:
+        now[0] = left + ago  # a phone connected
+        return True
+
+    service = SequenceService(
+        store, jobs, definitions, file, cast(Clock, clock), rig.parts, tour_over=tour_over
+    )
+    job = await service.recover(lambda: connected.append(True), ready)
+    if resumes:
+        assert job is not None
+        await jobs.wait(job)
+        assert "unpark" in rig.calls
+    else:
+        assert job is None
+        assert rig.calls == []
+        assert connected == ([] if known else [True])
+    assert over == [True]
+    assert file.load() is None
 
 
 async def test_a_run_of_a_deleted_sequence_is_forgotten(tmp_path: Path) -> None:

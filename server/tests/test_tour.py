@@ -8,7 +8,9 @@ from typing import Any
 
 import anyio
 import anyio.lowlevel
+import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from owner import pair_owner
 from pydantic import ValidationError
@@ -17,10 +19,14 @@ from test_sequence import Rig
 from nocs.api import create_app
 from nocs.api.observers import observer_state
 from nocs.api.schemas import AppState
+from nocs.api.tour import tour_router
 from nocs.config import Settings
 from nocs.devices import Location
+from nocs.jobs import JobContext, JobManager
 from nocs.sequence import Event, EventKind, Outcome, Runner, StepError
-from nocs.sequence.model import Center, Guide, Schedule
+from nocs.sequence.model import Center, ExposurePlan, Guide, PlanRow, Schedule, Target
+from nocs.sequence.runner import FrameResult
+from nocs.sequence.service import SequenceBusyError
 from nocs.sequence.sky import Place
 from nocs.state import StateStore
 from nocs.tour import NightList, TourService, expand
@@ -160,13 +166,25 @@ async def test_a_tap_leaves_a_target_at_once_and_its_stack_ends(tmp_path: Path) 
     assert len(rig.ended) == 2
 
 
-async def test_a_target_that_fails_waits_for_another_tap(tmp_path: Path) -> None:
+class Paced(Rig):
+    """Gives the thread that writes the lists its turn, as a real rig does."""
+
+    async def sleep(self, seconds: float) -> None:
+        await super().sleep(seconds)
+        await anyio.sleep(0.001)
+
+    async def frame(self, plan: ExposurePlan, row: PlanRow, target: Target | None) -> FrameResult:
+        await anyio.sleep(0.001)
+        return await super().frame(plan, row, target)
+
+
+async def test_a_target_that_fails_is_tried_until_it_works(tmp_path: Path) -> None:
     tours = service(tmp_path)
     await tours.put(night(SMC, TUC))
     await tours.select("a", "smc")
-    rig = Rig()
+    rig = Paced()
     rig.time = NIGHT
-    rig.errors["center"] = [StepError("solve", "no stars"), StepError("solve", "no stars")]
+    rig.errors["center"] = [StepError("solve", "a cloud")] * 5
     run = Runner(
         expand(night(SMC, TUC)),
         rig,
@@ -178,14 +196,21 @@ async def test_a_target_that_fails_waits_for_another_tap(tmp_path: Path) -> None
     with anyio.fail_after(10):
         async with anyio.create_task_group() as group:
             group.start_soon(run.run)
-            while rig.calls.count("center") < 2:
-                await anyio.lowlevel.checkpoint()
-            for _ in range(20):
-                await anyio.lowlevel.checkpoint()
-            assert rig.frames == 0
-            await tours.select("a", "smc")
-            run.look_again()  # the same one again: it is tried afresh, without a wait
             while rig.frames < 1:
+                await anyio.lowlevel.checkpoint()
+            assert rig.calls.count("center") == 6
+            assert rig.slept == 5 * 30
+            # Failing again, another tap does not wait for the next try.
+            rig.errors["center"] = [StepError("solve", "a cloud")] * 1000
+            await tours.select("a", "tuc")
+            run.look_again()
+            while rig.calls.count("center") < 8:
+                await anyio.lowlevel.checkpoint()
+            rig.errors["center"] = []
+            await tours.select("a", "smc")
+            run.look_again()
+            frames = rig.frames
+            while rig.frames <= frames:
                 await anyio.lowlevel.checkpoint()
             run.stop(run_end=False, now=True)
 
@@ -210,3 +235,126 @@ def test_the_api_keeps_lists_and_refuses_what_it_cannot_do(tmp_path: Path) -> No
         assert client.post("/api/tour/stop").status_code == 204
         assert client.delete("/api/tours/a").status_code == 204
         assert client.delete("/api/tours/a").status_code == 404
+
+
+class Telescope:
+    """What the tour's API drives, with the real jobs: ways there that last until let go,
+    and a run that may be refused."""
+
+    def __init__(self, tours: TourService, store: StateStore) -> None:
+        self.jobs = JobManager(store)
+        self.tours = tours
+        self.active = self.running_tour = self.parked = False
+        self.refuse: Exception | None = None
+        self.went: list[float] = []
+        self.release = anyio.Event()
+
+    def client(self) -> httpx.AsyncClient:
+        def me() -> Any:
+            return self
+
+        app = FastAPI()
+        app.include_router(
+            tour_router(lambda: self.tours, me, me, me, me, me, lambda: self.jobs, lambda: None)
+        )
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://nocs")
+
+    # The mount
+    def mount(self) -> "Telescope":
+        return self
+
+    async def unpark(self) -> None:
+        self.parked = False
+
+    def check_goto(self, ra: float, dec: float) -> None:
+        if self.parked:
+            raise ValueError("parked")
+
+    # Centring
+    def start(self, ra: float, dec: float, options: object) -> str:
+        async def run(context: JobContext) -> None:
+            self.went.append(ra)
+            try:
+                await self.release.wait()
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await anyio.sleep(0.02)  # the mount takes a while to stop
+
+        return self.jobs.start("center", ["mount"], run)
+
+    # The sequences
+    async def take_over_guiding(self) -> bool:
+        return False
+
+    def start_tour(self, sequence: object) -> str:
+        if self.refuse is not None:
+            raise self.refuse
+        self.active = self.running_tour = True
+        return "run"
+
+    def look_again(self) -> str:
+        if self.refuse is not None:
+            raise self.refuse
+        return "run"
+
+
+async def test_taps_are_taken_in_turn_and_stop_is_the_last_word(tmp_path: Path) -> None:
+    store = StateStore()
+    tours = service(tmp_path, store)
+    await tours.put(night(SMC, TUC, mode="eyepiece"))
+    telescope = Telescope(tours, store)
+    telescope.parked = True
+    answers: list[int] = []
+    async with telescope.client() as client:
+
+        async def post(path: str, **body: str) -> None:
+            answers.append((await client.post(path, json=body or None)).status_code)
+
+        await post("/api/tours/a/go", target="smc")  # a tap takes it out of its park
+        async with anyio.create_task_group() as group:
+            for target in ("tuc", "smc", "tuc"):
+                group.start_soon(lambda t=target: post("/api/tours/a/go", target=t))
+                await anyio.sleep(0.01)
+        assert answers == [202] * 4
+        assert tours.current is not None
+        assert tours.current[1].id == "tuc"
+        await anyio.lowlevel.checkpoint()
+        assert telescope.went[-1] == TUC["ra"]
+        assert len(telescope.jobs.running(["center"])) == 1
+        async with anyio.create_task_group() as group:
+            group.start_soon(lambda: post("/api/tours/a/go", target="smc"))
+            await anyio.sleep(0.01)
+            group.start_soon(lambda: post("/api/tour/stop"))
+        assert telescope.jobs.running(["center"]) == []
+        assert tours.current is None
+
+
+async def test_a_refused_tap_changes_nothing(tmp_path: Path) -> None:
+    store = StateStore()
+    tours = service(tmp_path, store)
+    await tours.put(night(SMC, TUC))
+    telescope = Telescope(tours, store)
+    async with telescope.client() as client:
+        telescope.refuse = SequenceBusyError("Video holds the camera")
+        response = await client.post("/api/tours/a/go", json={"target": "smc"})
+        assert response.status_code == 409
+        assert tours.current is None
+        assert tours.find("a", "smc")[1].visited is None
+        telescope.refuse = None
+        assert (await client.post("/api/tours/a/go", json={"target": "smc"})).status_code == 202
+        choice = tours.choose(NIGHT, ())
+        assert choice is not None
+        telescope.refuse = SequenceBusyError("the mount is in use")
+        response = await client.post("/api/tours/a/go", json={"target": "tuc"})
+        assert response.status_code == 409
+        assert tours.unchanged(choice)  # the first one goes on as it was
+        # The target it is on stays in the list; the others may go.
+        body = night(TUC).model_dump(mode="json")
+        assert (await client.put("/api/tours/a", json=body)).status_code == 409
+        body = night(SMC).model_dump(mode="json")
+        assert (await client.put("/api/tours/a", json=body)).status_code == 204
+        assert (await client.delete("/api/tours/a")).status_code == 409
+
+
+def test_visitors_never_get_the_groups_name() -> None:
+    assert "Perez" not in expand(night(SMC, name="Familia Perez")).model_dump_json()

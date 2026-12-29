@@ -1635,6 +1635,8 @@ class TourStop(StateModel):
     name: str
     object: str | None = Field(description="Catalog id, when it is one.")
     body: TourBody | None
+    ra: float | None = Field(description="J2000 hours; None: a body.")
+    dec: float | None = Field(description="J2000 degrees; None: a body.")
     visited: bool
 
 
@@ -1643,6 +1645,7 @@ class TourCurrent(StateModel):
     mode: TourMode
     target: str = Field(description="Where the telescope was last sent.")
     since: str
+    job: str | None = Field(description="The job that takes, or took, it there.")
     targets: list[TourStop] = Field(description="The list's, in its order.")
 
 

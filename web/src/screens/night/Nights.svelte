@@ -16,7 +16,7 @@
   import { formatNight } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { evening } from "../../lib/night";
+  import { evening, siteZone } from "../../lib/night";
   import { newId } from "../../lib/plan";
   import { planSide } from "../../lib/planside.svelte";
   import { href, router } from "../../lib/router.svelte";
@@ -27,11 +27,7 @@
   const owner = $derived(auth.owner);
   const lists = $derived(live.app.tour?.lists ?? []);
   const current = $derived(live.app.tour?.current ?? null);
-  const zone = $derived.by(() => {
-    const sites = live.app.sites;
-    return (sites?.active ? sites.saved[sites.active]?.timezone : null) ?? undefined;
-  });
-  const today = $derived(evening(new Date(), zone));
+  const today = $derived(evening(new Date(), siteZone(live.app.sites)));
   const coming = $derived(lists.filter((list) => list.night >= today));
   const past = $derived(lists.filter((list) => list.night < today).reverse());
 

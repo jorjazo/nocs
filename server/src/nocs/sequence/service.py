@@ -30,6 +30,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Protocol
 
 import anyio
@@ -75,6 +76,9 @@ PLAN_ID = "plan"
 """The sequence the plan runs as (``nocs.plan``)."""
 TOUR_ID = "tour"
 """The sequence a night's list runs as when it stacks (``nocs.tour``)."""
+TOUR_RESUMES = timedelta(minutes=15)
+"""A night's list goes on after a restart only when it was interrupted this recently: the
+box switched off at the end of the night must not move the telescope the next time."""
 OWNED = {PLAN_ID: "the plan", TOUR_ID: "the night's list"}
 """Sequences that are something else's: never listed, nor written through here."""
 
@@ -110,8 +114,11 @@ class SequenceService:
         place: Callable[[], Place | None] = lambda: None,
         scheduler: Scheduler | None = None,
         tour: Scheduler | None = None,
+        tour_over: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        """``scheduler``: the plan's targets; ``tour``: the night's list's."""
+        """``scheduler``: the plan's targets; ``tour``: the night's list's; ``tour_over``:
+        called when the telescope stops following a list, because its run ended or
+        another one starts."""
         self._store = store
         self._jobs = jobs
         self._definitions = definitions
@@ -122,6 +129,7 @@ class SequenceService:
         self._profile = profile
         self._place = place
         schedulers = {PLAN_ID: scheduler, TOUR_ID: tour}
+        self._tour_over = tour_over
         self._schedulers = {key: s for key, s in schedulers.items() if s is not None}
         self._runner: Runner | None = None
         self._job: str | None = None
@@ -200,9 +208,11 @@ class SequenceService:
     def look_again(self) -> str:
         """The night's list has another target now: go to it at once, resuming if
         paused; returns the run's job."""
+        if self._job is not None and self._runner is None:
+            return self._job  # it starts, and asks for its target then
         runner = self._active()
         assert self._job is not None
-        if runner.state is RunState.PAUSED:
+        if runner.state in (RunState.PAUSING, RunState.PAUSED):
             self.resume()
         runner.look_again()
         return self._job
@@ -269,7 +279,9 @@ class SequenceService:
 
         Connects the rig and waits up to ``wait`` seconds until ``ready`` (the roles
         and the time); after that, after ``MAX_RESTARTS``, or when the definition
-        changed, only *end* runs.
+        changed, only *end* runs. A night's list is resumed only while people may still
+        be there: one interrupted longer ago than ``TOUR_RESUMES``, or whose rig does not
+        come back, is over.
         """
         checkpoint = self._checkpoint.load()
         if checkpoint is None or checkpoint.ended is not None:
@@ -280,6 +292,9 @@ class SequenceService:
             log.warning(message, checkpoint.run, checkpoint.sequence)
             self._checkpoint.clear()
             return None
+        tour = checkpoint.sequence == TOUR_ID
+        if tour and self._tour_is_old(checkpoint):
+            return await self._forget_tour(checkpoint)
         reason = None
         if checkpoint.restarts >= MAX_RESTARTS:
             reason = f"restarted {checkpoint.restarts} times"
@@ -292,12 +307,32 @@ class SequenceService:
             waited += poll
         if reason is None and not ready():
             reason = f"the rig or the time was not ready after {wait:g} s"
+        # Asked again: without a clock of its own, the box knew the time only now.
+        if tour and (reason is not None or self._tour_is_old(checkpoint)):
+            return await self._forget_tour(checkpoint)
         if reason is not None:
             log.warning("run %s: only running the end of the session: %s", checkpoint.run, reason)
             checkpoint = checkpoint.model_copy(update={"ending": True, "digest": sequence.digest()})
         else:
             log.info("resuming run %s of sequence %s", checkpoint.run, checkpoint.sequence)
         return self._start(checkpoint.sequence, sequence, checkpoint)
+
+    def _tour_is_old(self, checkpoint: Checkpoint) -> bool:
+        saved = checkpoint.saved
+        return saved is None or abs(self._clock.now() - saved) > TOUR_RESUMES
+
+    async def _forget_tour(self, checkpoint: Checkpoint) -> None:
+        log.warning("run %s: the night's list is over, not resuming it", checkpoint.run)
+        self._checkpoint.clear()
+        await self._end_tour()
+
+    async def _end_tour(self) -> None:
+        if self._tour_over is None:
+            return
+        try:
+            await self._tour_over()
+        except OSError:
+            log.exception("the night's list could not be written")
 
     def _start(self, sequence_id: str, sequence: Sequence, checkpoint: Checkpoint | None) -> str:
         if self._job is not None:
@@ -343,6 +378,8 @@ class SequenceService:
                 parts.masters.forget()
             if parts.stacking is not None:
                 await parts.stacking.hold(True)
+            if sequence_id != TOUR_ID:
+                await self._end_tour()  # an eyepiece's list the telescope leaves now
             async with anyio.create_task_group() as group:
                 group.start_soon(self._write, receive, sequence_id, sequence, runner)
                 try:
@@ -351,6 +388,8 @@ class SequenceService:
                     self._record = None
                     send.close()
             self._checkpoint.clear()
+            if sequence_id == TOUR_ID:
+                await self._end_tour()
         finally:
             if parts.guiding is not None:
                 parts.guiding.guide_under(None)

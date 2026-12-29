@@ -640,6 +640,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             place=sequence_place,
             scheduler=services.plan,
             tour=services.tours,
+            tour_over=services.tours.clear,
         )
         task = asyncio.create_task(bridge.run(), name="indi-bridge")
         guiding_task = asyncio.create_task(services.guiding.run(), name="phd2")

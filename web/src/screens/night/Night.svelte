@@ -20,7 +20,7 @@
   import { formatDecimal, formatDuration, formatNight, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { DEFAULT_EXPOSURE, exportList, importTargets, sameList, setsSoon, skyKey, upNow, type Up } from "../../lib/night";
+  import { DEFAULT_EXPOSURE, evening, exportList, importTargets, sameList, setsSoon, siteZone, skyKey, upNow, type Up } from "../../lib/night";
   import { moved, newId } from "../../lib/plan";
   import { planSide } from "../../lib/planside.svelte";
   import { href, router } from "../../lib/router.svelte";
@@ -62,6 +62,8 @@
   let sky = $state<{ keys: string; night: SkyVisibility } | null>(null);
   const keys = $derived(targets.map(skyKey).join(";"));
   const night = $derived(list?.night);
+  // Another night's times say nothing of what is up now.
+  const tonight = $derived(night === evening(new Date(now), siteZone(live.app.sites)));
   $effect(() => {
     const asked = keys;
     const date = night;
@@ -94,27 +96,37 @@
   const marking = $derived(mountJob?.info.kind === "eyepiece");
   const stack = $derived(live.app.stack?.current ?? null);
   const picture = $derived(stack?.preview ?? null);
-  // The last centring or search, when it was for this target.
-  const missed = $derived.by((): string | null => {
-    if (!following || going) return null;
+  // How the way to this target ended, for an eyepiece: null once nothing is known of it (it
+  // was stopped, or nocsd started again).
+  const arrival = $derived.by((): { there: boolean; why: string } | null => {
     const last = target?.body === "moon" ? live.app.finder : live.app.centering;
-    if (!last || Date.parse(last.started) < Date.parse(following.since) - 60_000) return null;
+    if (!following?.job || last?.job !== following.job) return null;
+    if (last.state === "succeeded") return { there: true, why: "" };
     if (last.state !== "failed") return null;
-    return ("failure" in last ? last.failure : last.error) ?? "";
+    return { there: false, why: ("failure" in last ? last.failure : last.error) ?? "" };
   });
+  // What the run tries again, until it works or another target is tapped.
+  const trouble = $derived.by((): string | null => {
+    const last = running ? live.app.sequence?.events.at(-1) : null;
+    return last && (last.kind === "failed" || last.kind === "recovery") ? last.message : null;
+  });
+  // Why the list's run ended by itself.
+  const ended = $derived(isTourRun(run) && !running && run?.outcome === "failed" ? run.error : null);
 
   const standing = $derived.by((): { tone: Tone; text: string } | null => {
     if (!following) return null;
     if (stacks) {
       if (!running) return { tone: "neutral", text: n.stopped };
       if (run?.state === "paused") return { tone: "warning", text: t.session.states.paused };
+      if (trouble !== null) return { tone: "warning", text: n.retrying };
       if (run?.step?.kind === "expose") return { tone: "ok", text: n.stacking };
-      if (run?.target !== following.target) return { tone: missed !== null ? "error" : "warning", text: n.waiting };
+      if (run?.target !== following.target) return { tone: "warning", text: n.waiting };
       return { tone: "accent", text: n.going };
     }
     if (going) return { tone: "accent", text: n.going };
     if (marking) return { tone: "accent", text: n.marking };
-    if (missed !== null) return { tone: "error", text: n.notCentred };
+    if (measured) return { tone: "ok", text: n.inEyepiece };
+    if (!arrival?.there) return { tone: arrival ? "error" : "neutral", text: n.notCentred };
     return { tone: "ok", text: eyepiece ? n.inEyepiece : n.inCamera };
   });
 
@@ -122,6 +134,8 @@
 
   const profile = $derived(live.app.equipment?.active ?? null);
   const eyepiece = $derived(profile ? (live.app.eyepiece?.[profile] ?? null) : null);
+  // Brought there by hand and measured since.
+  const measured = $derived(!!following && !!eyepiece && Date.parse(eyepiece.marked) > Date.parse(following.since));
   const mount = $derived(live.app.mount ?? null);
   let markJob = $state<string | null>(null);
   const markFailed = $derived.by(() => {
@@ -269,7 +283,8 @@
           {#if standing}<span role="status"><Chip tone={standing.tone}>{standing.text}</Chip></span>{/if}
         </div>
         {#if soon !== null}<Banner icon="alert" tone="warning">{n.setsSoon(soon)}</Banner>{/if}
-        {#if missed}<Banner icon="alert" tone="error">{missed}</Banner>{/if}
+        {#if stacks && trouble}<Banner icon="alert" tone="warning">{trouble}</Banner>{/if}
+        {#if !stacks && !going && !measured && arrival?.why}<Banner icon="alert" tone="error">{arrival.why}</Banner>{/if}
         {#if stacks}
           {#if picture}
             <img src={picture.url} width={picture.width} height={picture.height} alt={n.stackOf(name(target))} />
@@ -293,6 +308,8 @@
         {/if}
         <Button wide busy={busy === "stop"} onclick={() => void act("stop", stopTour)}><Icon name="stop" size={20} />{n.stop}</Button>
       </section>
+    {:else if stacks && ended}
+      <Banner icon="alert" tone="error">{n.ended(ended)}</Banner>
     {/if}
     {#if error}<Banner icon="alert" tone="error">{error}</Banner>{/if}
 
@@ -302,7 +319,8 @@
     <ol>
       {#each targets as one, i (one.id)}
         {@const how = up(i)}
-        <li class:current={one.id === following?.target} class:away={how !== null && how.state !== "up"}>
+        {@const away = tonight && !one.body && (how?.state === "down" || how?.state === "later")}
+        <li class:current={one.id === following?.target} class:away>
           {#if editing}
             <div class="row">
               <span class="text">
@@ -311,7 +329,7 @@
               </span>
               <Button variant="text" disabled={i === 0} label={t.planView.up} onclick={() => save({ targets: moved(targets, i, -1) })}><Icon name="up" size={20} /></Button>
               <Button variant="text" disabled={i === targets.length - 1} label={t.planView.down} onclick={() => save({ targets: moved(targets, i, 1) })}><Icon name="down" size={20} /></Button>
-              <Button variant="text" label={n.remove(name(one))} onclick={() => save({ targets: targets.filter((other) => other.id !== one.id) })}><Icon name="close" size={20} /></Button>
+              <Button variant="text" disabled={one.id === following?.target} label={n.remove(name(one))} onclick={() => save({ targets: targets.filter((other) => other.id !== one.id) })}><Icon name="close" size={20} /></Button>
             </div>
             {#if stacks}
               <div class="settings">
@@ -330,7 +348,7 @@
               </div>
             {/if}
           {:else}
-            <button type="button" class="row go" disabled={!owner || busy !== null || (!one.body && (how?.state === "down" || how?.state === "later"))} aria-current={one.id === following?.target} onclick={() => go(one)}>
+            <button type="button" class="row go" disabled={!owner || (busy !== null && busy !== "save") || away} aria-current={one.id === following?.target} onclick={() => go(one)}>
               <span class="rank mono">{#if one.visited}<Icon name="check" size={18} />{:else}{i + 1}{/if}</span>
               <span class="text">
                 <span class="name">{name(one)}</span>

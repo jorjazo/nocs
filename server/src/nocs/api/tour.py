@@ -7,7 +7,8 @@ target. A list that stacks runs as the sequence ``tour`` (paused and stopped thr
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 import anyio
 from fastapi import APIRouter, HTTPException, Response, status
@@ -44,6 +45,8 @@ def tour_router(
     site: Callable[[], Location | None],
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
+    turn = anyio.Lock()
+    """One tap at a time, in order: the last one is where the telescope goes."""
 
     @router.put("/tours/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def put(list_id: str, body: NightList) -> Response:  # pyright: ignore[reportUnusedFunction]
@@ -52,10 +55,14 @@ def tour_router(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the ids differ")
         before = tours().get(list_id)
         current = tours().current
-        followed = sequences().running_tour and current is not None and current[0].id == list_id
+        followed = current is not None and current[0].id == list_id
         if followed and before is not None and before.mode != body.mode:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "the telescope follows this list: stop it first"
+            )
+        if followed and current is not None and body.target(current[1].id) is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "the telescope is on that target: stop it first"
             )
         await _kept(tours().put(body))
         return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -63,7 +70,7 @@ def tour_router(
     @router.delete("/tours/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete(list_id: str) -> Response:  # pyright: ignore[reportUnusedFunction]
         current = tours().current
-        if sequences().running_tour and current is not None and current[0].id == list_id:
+        if current is not None and current[0].id == list_id:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "the telescope follows this list: stop it first"
             )
@@ -77,6 +84,10 @@ def tour_router(
     async def go(list_id: str, body: TourGoRequest) -> JobStarted:  # pyright: ignore[reportUnusedFunction]
         """Go to a target of the list now, leaving the one before, and stack it or leave it
         in the eyepiece as the list says."""
+        async with turn:
+            return await _go(list_id, body)
+
+    async def _go(list_id: str, body: TourGoRequest) -> JobStarted:
         try:
             night, target = tours().find(list_id, body.target)
         except KeyError as e:
@@ -87,6 +98,8 @@ def tour_router(
             )
         at = _where(target)
         with solver_errors():
+            if mount().mount().parked:
+                await mount().unpark()
             # Refused before anything stops: the target before goes on.
             mount().check_goto(at.ra, at.dec)
         if night.mode == "stack":
@@ -97,16 +110,27 @@ def tour_router(
         service = sequences()
         following = tours().current
         if service.running_tour and following is not None and following[0].id == night.id:
-            await _kept(tours().select(night.id, target.id))
-            with sequence_errors():
-                return JobStarted(job=service.look_again())
+            async with _selected(night, target):
+                with sequence_errors():
+                    return JobStarted(job=service.look_again())
         if service.running_tour:
             await _end_run()
         await _give_way()
-        await _kept(tours().select(night.id, target.id))
-        with sequence_errors():
-            await service.take_over_guiding()
-            return JobStarted(job=service.start_tour(expand(night)))
+        async with _selected(night, target):
+            with sequence_errors():
+                await service.take_over_guiding()
+                return JobStarted(job=service.start_tour(expand(night)))
+
+    @asynccontextmanager
+    async def _selected(night: NightList, target: TourTarget) -> AsyncGenerator[None]:
+        """The target is the current one, unless going there is refused."""
+        undo = await _kept(tours().select(night.id, target.id))
+        try:
+            yield
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await _kept(undo())
+            raise
 
     async def _to_eyepiece(night: NightList, target: TourTarget, at: Coordinates) -> JobStarted:
         if sequences().running_tour:
@@ -120,7 +144,7 @@ def tour_router(
         else:
             with solver_errors():
                 job = centering().start(at.ra, at.dec, CenterOptions())
-        await _kept(tours().select(night.id, target.id))
+        await _kept(tours().select(night.id, target.id, job))
         return JobStarted(job=job)
 
     async def _end_run() -> None:
@@ -160,25 +184,27 @@ def tour_router(
     async def stop() -> Response:  # pyright: ignore[reportUnusedFunction]
         """Follow the list no more: the stack is saved, or the way to the target ends where
         the telescope is; the mount goes on tracking."""
-        current = tours().current
-        if sequences().running_tour:
-            await _end_run()
-        elif current is not None and current[0].mode == "eyepiece":
-            await _give_way()
-        await _kept(tours().clear())
+        async with turn:
+            current = tours().current
+            if sequences().running_tour:
+                await _end_run()
+            elif current is not None and current[0].mode == "eyepiece":
+                await _give_way()
+            await _kept(tours().clear())
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @router.post("/eyepiece", status_code=status.HTTP_202_ACCEPTED)
     async def mark(body: EyepieceMarkRequest) -> JobStarted:  # pyright: ignore[reportUnusedFunction]
         """The object is in the middle of the eyepiece now: remember where the camera sees
         it, and centre there from now on."""
-        await _give_way()
-        with solver_errors():
-            if body.body is not None:
-                return JobStarted(job=eyepiece().mark(body.name, body=Body(body.body)))
-            assert body.ra is not None
-            assert body.dec is not None
-            return JobStarted(job=eyepiece().mark(body.name, at=Coordinates(body.ra, body.dec)))
+        async with turn:
+            await _give_way()
+            with solver_errors():
+                if body.body is not None:
+                    return JobStarted(job=eyepiece().mark(body.name, body=Body(body.body)))
+                assert body.ra is not None
+                assert body.dec is not None
+                return JobStarted(job=eyepiece().mark(body.name, at=Coordinates(body.ra, body.dec)))
 
     @router.delete("/eyepiece", status_code=status.HTTP_204_NO_CONTENT)
     async def forget() -> Response:  # pyright: ignore[reportUnusedFunction]
@@ -189,9 +215,9 @@ def tour_router(
     return router
 
 
-async def _kept(saving: Awaitable[None]) -> None:
+async def _kept[T](saving: Awaitable[T]) -> T:
     try:
-        await saving
+        return await saving
     except OSError as e:
         raise HTTPException(
             status.HTTP_507_INSUFFICIENT_STORAGE, f"cannot write the lists: {e}"

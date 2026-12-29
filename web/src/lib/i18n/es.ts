@@ -1639,6 +1639,8 @@ export const es: Messages = {
     going: "Yendo",
     stacking: "Apilando",
     waiting: "Esperando un objetivo",
+    retrying: "Reintentando",
+    ended: (why) => `La lista se detuvo: ${why}`,
     stopped: "Detenido",
     marking: "Midiendo",
     notCentred: "No centrado",

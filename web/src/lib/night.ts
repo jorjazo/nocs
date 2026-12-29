@@ -1,7 +1,7 @@
 // A night's list in the client: targets gone to by hand, a tap each (docs/ux.md,
 // "By hand"), and what can be worked out without the page.
 
-import type { NightList, SkyVisibility, TourTarget } from "./types.ts";
+import type { AppState, NightList, SkyVisibility, TourTarget } from "./types.ts";
 
 export type TourBody = NonNullable<TourTarget["body"]>;
 export const TOUR_BODIES: readonly TourBody[] = [
@@ -20,6 +20,11 @@ export const DEFAULT_EXPOSURE = 10;
 export function evening(now: Date, zone?: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
   return parts.format(new Date(now.getTime() - 12 * 3600_000));
+}
+
+// The active site's time zone, if it says one.
+export function siteZone(sites: AppState["sites"]): string | undefined {
+  return (sites?.active ? sites.saved[sites.active]?.timezone : null) ?? undefined;
 }
 
 // What GET /api/sky/visibility takes for a target.

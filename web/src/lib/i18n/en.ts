@@ -1666,6 +1666,8 @@ export const en = {
     going: "Going",
     stacking: "Stacking",
     waiting: "Waiting for a target",
+    retrying: "Trying again",
+    ended: (why: string) => `The list stopped: ${why}`,
     stopped: "Stopped",
     marking: "Measuring",
     notCentred: "Not centered",

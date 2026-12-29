@@ -14170,6 +14170,17 @@
     "TourCurrent": {
       "additionalProperties": false,
       "properties": {
+        "job": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The job that takes, or took, it there."
+        },
         "list": {
           "type": "string"
         },
@@ -14196,6 +14207,7 @@
         "mode",
         "target",
         "since",
+        "job",
         "targets"
       ],
       "title": "TourCurrent",
@@ -14265,6 +14277,17 @@
             }
           ]
         },
+        "dec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "J2000 degrees; None: a body."
+        },
         "id": {
           "type": "string"
         },
@@ -14282,6 +14305,17 @@
           ],
           "description": "Catalog id, when it is one."
         },
+        "ra": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "J2000 hours; None: a body."
+        },
         "visited": {
           "type": "boolean"
         }
@@ -14291,6 +14325,8 @@
         "name",
         "object",
         "body",
+        "ra",
+        "dec",
         "visited"
       ],
       "title": "TourStop",

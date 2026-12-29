@@ -4,7 +4,7 @@ Kept in ``<config dir>/tours.json`` and published under ``("tour",)``::
 
     lists:   every list
     current: where the telescope was last sent from a list: {list, mode, target, since,
-             targets}, or None. ``targets`` are that list's, as visitors may see them.
+             job, targets}, or None. ``targets`` are that list's, as visitors may see them.
 
 The service is also the ``Scheduler`` of a list that stacks (``expand``): it chooses the
 current target, without a last frame, and none until one is tapped.
@@ -13,7 +13,7 @@ current target, without a last frame, and none until one is tapped.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime
 from pathlib import Path
 
@@ -39,6 +39,8 @@ class _Current(BaseModel):
     list: str
     target: str
     since: datetime
+    job: str | None = None
+    """What takes the telescope there: gone after a restart, as its result is."""
 
 
 class _File(BaseModel):
@@ -114,17 +116,32 @@ class TourService:
             raise KeyError(target_id)
         return night, target
 
-    async def select(self, list_id: str, target_id: str) -> None:
-        """The telescope goes to this target now."""
+    async def select(
+        self, list_id: str, target_id: str, job: str | None = None
+    ) -> Callable[[], Awaitable[None]]:
+        """The telescope goes to this target now, in ``job``; what undoes it, for a way
+        there that is refused."""
         _, target = self.find(list_id, target_id)
+        before = (self._file.current, self._taps, target.visited)
+
+        async def undo() -> None:
+            self._file.current, self._taps, visited = before
+            night = self.get(list_id)
+            if (undone := night.target(target_id) if night is not None else None) is not None:
+                undone.visited = visited
+            await self._save()
+
         now = self.now()
         target.visited = now
-        self._file.current = _Current(list=list_id, target=target_id, since=now)
+        self._file.current = _Current(list=list_id, target=target_id, since=now, job=job)
         self._taps += 1
         await self._save()
+        return undo
 
     async def clear(self) -> None:
         """The telescope follows no list any more."""
+        if self._file.current is None:
+            return
         self._file.current = None
         await self._save()
 
@@ -221,12 +238,15 @@ class TourService:
                 "mode": night.mode,
                 "target": target.id,
                 "since": self._file.current.since.isoformat(timespec="seconds"),
+                "job": self._file.current.job,
                 "targets": [
                     {
                         "id": t.id,
                         "name": t.name,
                         "object": t.object,
                         "body": t.body,
+                        "ra": t.ra,
+                        "dec": t.dec,
                         "visited": t.visited is not None,
                     }
                     for t in night.targets

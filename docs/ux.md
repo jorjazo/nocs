@@ -718,14 +718,15 @@ Plan, by hand (nights in front of people):
   target: Stack or Eyepiece, as in the last list.
 - `#/plan/nights/<id>`: its targets in order, each a whole row to tap, with how high it is
   and until when it is up, or when it rises. A tap goes there at once, without asking: a
-  number becomes a check once visited. Those that are not up are dimmed and cannot be
-  tapped (the Moon and the planets can: their times are approximate).
-- On top, where the telescope is: going, stacking (the stack, its frames and time), or why
-  it could not be centred, a warning in the last 20 minutes before it sets, and Stop,
+  number becomes a check once visited. In tonight's list those that are not up are dimmed
+  and cannot be tapped (the Moon and the planets can: their times are approximate). A
+  parked mount is unparked.
+- On top, where the telescope is: going, stacking (the stack, its frames and time), trying
+  again and why, or why it could not be centred, a warning in the last 20 minutes before it sets, and Stop,
   which also ends a go to on its way. For the eyepiece, the arrows and **It is in the
   eyepiece**, the primary button until it has been measured once; then it says with what
   and when it was measured, and can forget it.
-- Edit: order, remove, exposure and gain, Add a target (a sheet that stays open: a tap
+- Edit: order, remove (not the target the telescope is on), exposure and gain, Add a target (a sheet that stays open: a tap
   adds one), guiding, save every frame, Export and Import (a file, for the other
   telescope's box), Delete. Each change is saved as it is made; numbers, once the typing
   stops.

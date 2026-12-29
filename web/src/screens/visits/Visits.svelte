@@ -22,6 +22,7 @@
   import { ImageShare } from "../../lib/share.svelte";
   import { stackView, type StackView } from "../../lib/stackview.svelte";
   import { objectName, objectSummary } from "../../lib/targets";
+  import { separation } from "../../lib/sky/projection";
   import { followedBody, forecastHours, frameRadius, pointedAt, type Sky } from "../../lib/tonightcards";
   import type { CatalogObject, PointedBody, TourCurrent } from "../../lib/types";
   import { VideoFrames } from "../../lib/videoframes.svelte";
@@ -46,12 +47,12 @@
   // Between two targets of a night's list the stack before stays on screen until the
   // next one has its first image.
   const tour = $derived(live.app.tour?.current ?? null);
-  let before = $state<NonNullable<typeof stack>["preview"]>(null);
+  let before = $state.raw<{ preview: NonNullable<NonNullable<typeof stack>["preview"]>; target: string | null } | null>(null);
   $effect(() => {
-    if (stack?.preview) before = stack.preview;
+    if (stack?.preview) before = { preview: stack.preview, target: stack.target };
     else if (!tour) before = null;
   });
-  const stacked = $derived(stack?.preview ?? (tour?.mode === "stack" ? before : null));
+  const stacked = $derived(stack?.preview ?? (tour?.mode === "stack" ? (before?.preview ?? null) : null));
   // The stack when the visitor asked for it and there is one, or when it is all there
   // is; else the last capture.
   const showStack = $derived(stacked !== null && (stackView.view === "stack" || preview === null));
@@ -115,9 +116,11 @@
   $effect(() => watch.look(at, radius, now, !!mount?.slewing, followedBody(mount)));
   const pointed = $derived(at ? pointedAt(at, radius, live.app.plan?.targets ?? [], watch.around) : null);
   const object = $derived.by((): { name: string; about: CatalogObject | null; body?: PointedBody } | null => {
-    // A list's target is what it is of, whatever else is near.
-    if (stop && !stop.body) {
-      return { name: plannedName(stop, locale), about: stop.object ? catalogObjects.get(stop.object) : null };
+    // A list's target is what it is of, whatever else is near; on the way to the next one,
+    // the target of the stack still on screen. Not once the telescope was taken elsewhere.
+    const of = tour?.mode === "stack" && !stack?.preview && before ? tour.targets.find((target) => target.name === before?.target) : stop;
+    if (of && of.ra !== null && of.dec !== null && (tour?.mode === "stack" || (at && separation(at, { ra: of.ra, dec: of.dec }) <= radius + 1))) {
+      return { name: plannedName(of, locale), about: of.object ? catalogObjects.get(of.object) : null };
     }
     switch (pointed?.kind) {
       case "planned": {

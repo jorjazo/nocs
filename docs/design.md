@@ -325,8 +325,11 @@ each, kept in `tours.json`. Nothing is chosen by NOCS and no frame is counted. A
 stacks runs as a sequence too, with the same schedule: it offers the target tapped last,
 with a line of frames without an end, and a tap makes the schedule look at once, dropping
 the frame in progress. Each target gets a new live stack, which is saved when it is left;
-its frames are not, unless the list says so. It does not focus on its own, and with clouds
-it tries again every 30 s. A list for the eyepiece runs no sequence: each tap is a go to
+its frames are not, unless the list says so. It does not focus on its own, and whatever
+fails (clouds, a solve, guiding, a device) is tried again every 30 s until it works or
+another target is tapped. After a restart it goes on only when it was interrupted less than
+15 minutes ago: a box switched off at the end of the night does not move the telescope the
+next time. A list for the eyepiece runs no sequence: each tap is a go to
 and centre (the finder for the Moon), after which nothing holds the mount.
 
 Explore, Sequences, Plan and Video exclude each other: Explore and Video take no

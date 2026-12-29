@@ -39,8 +39,8 @@ from nocs.sequence.model import (
 from nocs.sequence.template import triggers
 
 ITEM_ID = re.compile(r"^[a-z0-9]{1,16}$")
-CLOUD_WAIT = 30.0
-"""Seconds before trying again under clouds: people are waiting."""
+RETRY_WAIT = 30.0
+"""Seconds before trying again what failed: people are waiting."""
 
 type TourMode = Literal["stack", "eyepiece"]
 type TourBody = Literal[
@@ -124,13 +124,18 @@ def expand(tour: NightList) -> Sequence:
         steps.append(Guide(on=True))
     up: list[Condition] = [WhileAbove(altitude=0)]
     each = Container(conditions=up, triggers=triggers(actions), children=steps)
+    # Whatever fails is tried again until it works or another target is tapped: giving the
+    # only target up would leave everyone in front of a still telescope.
+    again = Policy(retries=None, wait=RETRY_WAIT)
     return Sequence(
-        name=tour.name or "Night list",
+        name="Night list",  # not the group's: visitors' devices get the run's
         start=Container(children=[Unpark()]),
         targets=Container(children=[Schedule(each=each, save=tour.keep_frames)]),
         recovery={
-            "clouds": Policy(retries=None, wait=CLOUD_WAIT),
-            "guiding": Policy(retries=3, wait=10, then="skip_target"),
-            "device": Policy(retries=2, wait=20, then="skip_target"),
+            "clouds": again,
+            "solve": again,
+            "guiding": again,
+            "device": again,
+            "flip": again,
         },
     )

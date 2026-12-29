@@ -30,8 +30,12 @@ itself, which would leave everyone without an image for minutes.
 
 Tap a target. NOCS goes there, centres it by plate solving and starts a new stack; the
 one before is saved. Tap the next one when you want to: there is no number of frames to
-wait for. Clouds only make it wait and try again. It warns you when the target is about
-to set. **Stop** ends it all and leaves the mount tracking.
+wait for. When something fails (clouds, mostly) it says so and tries again every half a
+minute, until it works or you tap another target. It warns you when the target is about to
+set. **Stop** ends it all and leaves the mount tracking.
+
+If the box restarts in the middle, it goes on with the same target. Switched off for more
+than 15 minutes, it does not: the telescope stays still until you tap.
 
 Only the stacks are kept. Turn **Save every frame** on (Edit) to save the frames too, in
 case you want to process them later. **Guiding** needs a guide camera and PHD2; with
@@ -73,7 +77,8 @@ difference once, at the start of the night:
 From then on it centres every target at that place, tonight and other nights. If the
 targets start to land off centre (the tube bends a little as it moves, and a mirror can
 shift), bring one to the middle and tap the button again. Do it again too whenever you
-take the guide scope off or turn its camera.
+take the guide scope off, turn its camera or change the camera's crop. The place belongs to
+the equipment profile, and everything NOCS centres with that profile goes there.
 
 After each target the mount is free: correct with the hand controller as you like. That
 changes nothing until you tap the button.

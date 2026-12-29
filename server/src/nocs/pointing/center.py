@@ -177,6 +177,11 @@ class CenteringService:
         self._run: _Run | None = None
         store.set(ROOT, None)
 
+    @property
+    def point(self) -> tuple[float, float] | None:
+        """Where in the frame targets go; ``None``: the centre."""
+        return self._point()
+
     def check(
         self, ra: float, dec: float, options: CenterOptions, role: Role = Role.MAIN_CAMERA
     ) -> None:
