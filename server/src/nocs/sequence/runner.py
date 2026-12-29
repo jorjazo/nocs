@@ -191,6 +191,10 @@ class Executor(Protocol):
 
     def focuser_temperature(self) -> float | None: ...
 
+    def pier_side(self) -> str | None:
+        """The side of the pier the mount is on; ``None`` when it does not say."""
+        ...
+
     async def stop_tracking(self) -> None:
         """The meridian guard: the mount must not track into its pier (ADR 0033)."""
         ...
@@ -246,6 +250,10 @@ class Checkpoint(SequenceModel):
     meridian, it flips once the target crosses (ADR 0033)."""
     pointed: Target | None = None
     """That target."""
+    unflipped: dict[str, str | None] = Field(default_factory=dict[str, str | None])
+    """Targets whose flip was tried and is not known to have worked, by where they are,
+    with the side of the pier the mount was on before the first try: wherever it goes
+    meanwhile, pointed at one again it still has to flip."""
     aimed: Target | None = None
     """What an ``aim`` found the camera framed: the target of containers naming none."""
     ending: bool = False
@@ -499,8 +507,6 @@ class Runner:
         self._filter: str | None = None
         """The filter the runner last selected; ``None`` when it does not know."""
         self._flipping = False
-        self._unflipped: Target | None = None
-        """The target whose flip failed: pointed at again it still has to flip."""
         self._failing = False
         """A failure ends the run: what is left is to keep what it has."""
         self._waiting_meridian = False
@@ -713,6 +719,8 @@ class Runner:
             return True
         if isinstance(action, Flats):
             step = functools.partial(self._take_flats, action, here)
+        elif isinstance(action, Flip) and target is not None:
+            step = functools.partial(self._cross, action, target)
         else:
             step = functools.partial(self._executor.action, action, target)
         try:
@@ -736,12 +744,21 @@ class Runner:
             target = self._aimed(data)
         if isinstance(action, Center | Slew | Flip | Aim):
             self._checkpoint.since_recenter = 0  # pointed afresh
-            if isinstance(action, Flip):
-                self._unflipped = None
+            if isinstance(action, Flip) and target is not None:
+                self._checkpoint.unflipped.pop(_place_of(target), None)
             self._pointed_at(target)
         self._event(EventKind.ACTION, action.kind, here, data)
         await self._save()
         return True
+
+    async def _cross(self, action: Flip, target: Target) -> dict[str, Json] | None:
+        """One attempt at a flip: it worked when the mount left the side of the pier it was
+        on before the first one, which a try that failed later may have done already."""
+        done = await self._executor.action(action, target)
+        before = self._checkpoint.unflipped.get(_place_of(target))
+        if before is not None and self._executor.pier_side() == before:
+            raise StepError("flip", f"the mount is still on the {before} side of the pier")
+        return done
 
     async def _take_flats(self, action: Flats, path: PathKey) -> dict[str, Json]:
         """One attempt at a flats step: each flat kept counts in its progress and the
@@ -1009,12 +1026,14 @@ class Runner:
             return True
         self._waiting_meridian = False
         self._event(EventKind.TRIGGER, f"flip: {ha:+.1f} min past the meridian", path)
+        assert target is not None
+        unflipped = self._checkpoint.unflipped
+        if _place_of(target) not in unflipped:
+            unflipped[_place_of(target)] = self._executor.pier_side()
+            await self._save()
         self._flipping = True
         try:
             await self._action(trigger.flip, tuple(path.split(".")), target)
-        except _SkipTarget:
-            self._unflipped = target
-            raise
         finally:
             self._flipping = False
         return True
@@ -1038,7 +1057,7 @@ class Runner:
             checkpoint.pointed_ha, checkpoint.pointed = None, None
             return
         ha = sky.hour_angle(place, target.ra, target.dec, self._now())
-        if target == self._unflipped:
+        if _place_of(target) in checkpoint.unflipped:
             # Not proof of the other side of the pier: flip, and guard, as before.
             ha = min(ha, -1 / 3600)
         checkpoint.pointed_ha = ha
@@ -1477,6 +1496,10 @@ class Runner:
         if self._save_to is not None:
             self._checkpoint.saved = self._now()
             await self._save_to(self._checkpoint)
+
+
+def _place_of(target: Target) -> str:
+    return f"{target.ra},{target.dec}"
 
 
 def _ignore(_: Event) -> None:

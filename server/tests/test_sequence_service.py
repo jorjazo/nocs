@@ -951,22 +951,6 @@ async def test_stopped_twice_a_run_still_lets_others_start(setup: Any) -> None:
     assert not service.active
 
 
-async def test_a_flip_that_failed_is_not_asked_again_once_the_mount_crossed(setup: Any) -> None:
-    _, rig, _, jobs, _ = setup
-    from nocs.sequence import rig as rig_module
-    from nocs.sequence.runner import StepError
-
-    store = StateStore()
-    store.set(("mount", "pier_side"), "west")
-    executor = rig_module.RigExecutor(JobContext(jobs, "job"), jobs, store, rig.parts())
-    with pytest.raises(StepError, match="still on the west side"):
-        await executor.action(Flip(center=Center()), M42)
-    store.set(("mount", "pier_side"), "east")  # centring it again took it across
-    rig.calls.clear()
-    assert await executor.action(Flip(center=Center()), M42) == {"pier_side": "east"}
-    assert not any(call.startswith("center") for call in rig.calls)
-
-
 async def test_a_run_of_a_deleted_sequence_is_forgotten(tmp_path: Path) -> None:
     checkpoint = await interrupted(tmp_path, frames=1)
     SequenceStore(tmp_path).delete("m42")

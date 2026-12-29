@@ -344,8 +344,6 @@ class RigExecutor:
         self._store = store
         self._parts = parts
         self._sleep = sleep
-        self._unflipped: tuple[tuple[float, float], str] | None = None
-        """Where a flip failed, and the side of the pier the mount stayed on."""
         self._guided = False
         """The sequence asked for guiding: frames are taken guided."""
         self._recalibrate = False
@@ -576,23 +574,15 @@ class RigExecutor:
         return None
 
     async def _flip(self, action: Flip, aim: tuple[float, float]) -> dict[str, Json]:
-        """Go to the target again on the other side of the pier (ADR 0033)."""
-        before = self._store.get(("mount", "pier_side"))
+        """Go to the target again on the other side of the pier (ADR 0033); whether it
+        crossed is the runner's to check, with the side it was on before the first try."""
         await self._stop_guiding()
         done: dict[str, Json] = {}
-        stuck = self._unflipped
-        if stuck is not None and stuck[0] == aim and isinstance(before, str) and before != stuck[1]:
-            before = stuck[1]  # it crossed when it went there again: nothing to do
-        elif action.center is not None:
+        if action.center is not None:
             done.update(await self._center(action.center, aim))
         else:
             await self._mount().slew(self._context, *aim)
-        after = self._store.get(("mount", "pier_side"))
-        done["pier_side"] = after
-        if isinstance(before, str) and before == after:
-            self._unflipped = (aim, before)
-            raise StepError("flip", f"the mount is still on the {after} side of the pier")
-        self._unflipped = None
+        done["pier_side"] = self.pier_side()
         if self._guided:
             # PHD2 turns its calibration for the new side when the mount reports one,
             # but whether Dec must be reversed too depends on the mount: on the
@@ -601,6 +591,10 @@ class RigExecutor:
             self._recalibrate = True
             done["calibration"] = "again"
         return done
+
+    def pier_side(self) -> str | None:
+        side = self._store.get(("mount", "pier_side"))
+        return side if isinstance(side, str) else None
 
     async def stop_tracking(self) -> None:
         mount = self._mount()

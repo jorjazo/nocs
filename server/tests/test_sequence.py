@@ -81,6 +81,9 @@ class Rig:
         self.ended: list[tuple[str, list[int]]] = []
         """Exposure plans that ended: their frame type and frames."""
         self.aim: dict[str, Json] = {"name": "M 42", "ra": M42.ra, "dec": M42.dec}
+        self.side: str | None = None
+        """Of the pier the mount is on."""
+        self.on_flip: Callable[[int], None] = lambda _: None
         self.on_flat: Callable[[int], None] = lambda _: None
 
     async def sleep(self, seconds: float) -> None:
@@ -103,6 +106,8 @@ class Rig:
             name = f"slew {target.name}"
         self.calls.append(name)
         await anyio.lowlevel.checkpoint()
+        if action.kind == "flip":
+            self.on_flip(self.calls.count("flip"))
         if action.kind in self.fail:
             raise RuntimeError(f"{action.kind} failed")
         self._raise(action.kind)
@@ -142,6 +147,9 @@ class Rig:
 
     async def resumed(self) -> None:
         self.calls.append("resumed")
+
+    def pier_side(self) -> str | None:
+        return self.side
 
     async def stop_tracking(self) -> None:
         self.calls.append("stop tracking")
@@ -996,21 +1004,71 @@ async def test_the_guard_works_between_the_tries_of_a_flip_that_fails() -> None:
     assert "flip" in rig.calls[first:]
 
 
-async def test_a_target_left_after_a_failed_flip_still_has_to_flip() -> None:
-    """Taken again past the meridian, the mount may be on the same side of the pier."""
-    rig = Rig()
-    still = StepError("flip", "the mount is still on the west side of the pier")
-    rig.errors["flip"] = [still, still]
-    target = before_the_meridian(2)
-    imaging = flipping(target, row("L", 12)).targets.children[0]
+def twice(target: Target, *rows: PlanRow) -> Sequence:
+    """The target, and the same one again; a flip is given up after two tries."""
+    imaging = flipping(target, *rows).targets.children[0]
     assert isinstance(imaging, Container)
     sequence = night(imaging, imaging)
     sequence.recovery["flip"] = Policy(retries=1, then="skip_target")
-    assert await at_site(sequence, rig).run() is Outcome.COMPLETED
-    slews = [i for i, call in enumerate(rig.calls) if call.startswith("slew")]
-    assert len(slews) == 2
-    assert rig.calls[slews[1] + 1] == "flip"  # before any frame
-    assert rig.calls.count("flip") == 3
+    return sequence
+
+
+async def test_a_mount_that_does_not_cross_never_takes_frames_past_the_flip() -> None:
+    """Given up and taken again past the meridian, it is on the same side of the pier."""
+    rig = Rig()
+    rig.side = "west"
+    assert await at_site(twice(before_the_meridian(2), row("L", 12)), rig).run() is (
+        Outcome.COMPLETED
+    )
+    assert rig.calls.count("flip") == 4
+    first = rig.calls.index("flip")
+    assert not [c for c in rig.calls[first:] if c.startswith("L ")]
+
+
+async def test_a_flip_is_asked_again_when_the_mount_did_not_cross_or_a_cloud_came() -> None:
+    rig = Rig()
+    rig.side = "west"
+    # It crosses at the first try, but a cloud keeps its centring from ending; then again.
+    cloud = StepError("solve", "no stars")
+    rig.errors["flip"] = [cloud]
+    rig.on_flip = lambda _: setattr(rig, "side", "east")
+    events: list[Event] = []
+    sequence = flipping(before_the_meridian(2), row("L", 12))
+    run = at_site(sequence, rig, events)
+    assert await run.run() is Outcome.COMPLETED
+    assert rig.calls.count("flip") == 2  # crossed already: the second one is no failure
+    assert len(frames(rig)) == 12
+    assert run.checkpoint.unflipped == {}
+    assert [e.data["kind"] for e in events if e.kind is EventKind.FAILED] == ["solve"]
+
+
+async def test_a_tap_or_a_restart_does_not_forget_a_flip_that_failed() -> None:
+    """The run is left between two tries, as a tap on a list's target leaves it, and goes
+    on from its checkpoint: pointed at again, the target still has to flip."""
+    rig = Rig()
+    rig.side = "west"
+    sequence = flipping(before_the_meridian(2), row("L", 12))
+    sequence.recovery["flip"] = Policy(retries=None, wait=30)
+    run = at_site(sequence, rig)
+    rig.on_flip = lambda n: run.stop(run_end=False) if n == 2 else None
+    assert await run.run() is Outcome.STOPPED
+    assert list(run.checkpoint.unflipped.values()) == ["west"]
+
+    left = run.checkpoint.model_copy(deep=True, update={"ended": None})
+    again = Rig()
+    again.time, again.side = rig.time, "west"
+    again.on_flip = lambda _: setattr(again, "side", "east")
+    resumed = Runner(
+        sequence,
+        again,
+        now=again.now,
+        sleep=again.sleep,
+        place=lambda: DIAGUITAS,
+        checkpoint=left,
+    )
+    assert await resumed.run() is Outcome.COMPLETED
+    assert again.calls[:5] == ["cool", "unpark", "slew West soon", "filter L", "flip"]
+    assert resumed.checkpoint.unflipped == {}
 
 
 async def test_the_guard_stops_tracking_a_paused_run_past_the_meridian() -> None:
