@@ -29,6 +29,7 @@ from __future__ import annotations
 import functools
 import logging
 import statistics
+import threading
 import uuid
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
@@ -259,6 +260,8 @@ class CheckpointFile:
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self._writing = threading.Lock()
+        self._cleared = 0
 
     def load(self) -> Checkpoint | None:
         try:
@@ -271,10 +274,21 @@ class CheckpointFile:
 
     async def save(self, checkpoint: Checkpoint) -> None:
         data = checkpoint.model_dump_json(indent=1)
-        await anyio.to_thread.run_sync(write_atomic, self._path, data)
+        asked = self._cleared
+
+        def write() -> None:
+            # A cancelled run leaves its write to the thread: it must not bring back a
+            # file cleared meanwhile, which a restart would resume.
+            with self._writing:
+                if asked == self._cleared:
+                    write_atomic(self._path, data)
+
+        await anyio.to_thread.run_sync(write)
 
     def clear(self) -> None:
-        self._path.unlink(missing_ok=True)
+        with self._writing:
+            self._cleared += 1
+            self._path.unlink(missing_ok=True)
 
 
 # -- plans --------------------------------------------------------------------------
@@ -485,6 +499,10 @@ class Runner:
         self._filter: str | None = None
         """The filter the runner last selected; ``None`` when it does not know."""
         self._flipping = False
+        self._unflipped: Target | None = None
+        """The target whose flip failed: pointed at again it still has to flip."""
+        self._failing = False
+        """A failure ends the run: what is left is to keep what it has."""
         self._waiting_meridian = False
         self._guarded = False
         """The guard stopped tracking (once per pointing)."""
@@ -513,6 +531,12 @@ class Runner:
         self._set_state(RunState.PAUSING)
         if now and self._step is not None:
             self._step.cancel()
+
+    @property
+    def ending(self) -> bool:
+        """It takes nothing new any more: stopped, failed, or at its end."""
+        over = (RunState.STOPPING, RunState.ENDING, RunState.FINISHED)
+        return self._failing or self._state in over
 
     async def abandoned(self) -> None:
         """The run was cancelled by the user (the mount's stop, its job): it is over, and
@@ -712,6 +736,8 @@ class Runner:
             target = self._aimed(data)
         if isinstance(action, Center | Slew | Flip | Aim):
             self._checkpoint.since_recenter = 0  # pointed afresh
+            if isinstance(action, Flip):
+                self._unflipped = None
             self._pointed_at(target)
         self._event(EventKind.ACTION, action.kind, here, data)
         await self._save()
@@ -896,6 +922,7 @@ class Runner:
                         await self._safe_point()
                         tries = 0
                     case "end":
+                        self._failing = True
                         self._reported = e
                         raise
             else:
@@ -985,6 +1012,9 @@ class Runner:
         self._flipping = True
         try:
             await self._action(trigger.flip, tuple(path.split(".")), target)
+        except _SkipTarget:
+            self._unflipped = target
+            raise
         finally:
             self._flipping = False
         return True
@@ -1007,7 +1037,11 @@ class Runner:
         if place is None or target is None or target.ra is None or target.dec is None:
             checkpoint.pointed_ha, checkpoint.pointed = None, None
             return
-        checkpoint.pointed_ha = sky.hour_angle(place, target.ra, target.dec, self._now())
+        ha = sky.hour_angle(place, target.ra, target.dec, self._now())
+        if target == self._unflipped:
+            # Not proof of the other side of the pier: flip, and guard, as before.
+            ha = min(ha, -1 / 3600)
+        checkpoint.pointed_ha = ha
         checkpoint.pointed = target
         self._guarded = False
 

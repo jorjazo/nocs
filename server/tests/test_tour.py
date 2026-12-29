@@ -2,7 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 """A night's list: kept, gone to by a tap, stacked without an end or left in the eyepiece."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -247,6 +247,7 @@ class Telescope:
         self.active = self.running_tour = self.takes_taps = self.parked = False
         self.refuse: Exception | None = None
         self.went: list[float] = []
+        self.forgotten = 0
         self.release = anyio.Event()
 
     def client(self) -> httpx.AsyncClient:
@@ -292,6 +293,9 @@ class Telescope:
         self.active = self.running_tour = self.takes_taps = True
         return "run"
 
+    def forget_interrupted_tour(self) -> None:
+        self.forgotten += 1
+
     def look_again(self) -> str:
         if self.refuse is not None:
             raise self.refuse
@@ -327,6 +331,7 @@ async def test_taps_are_taken_in_turn_and_stop_is_the_last_word(tmp_path: Path) 
             group.start_soon(lambda: post("/api/tour/stop"))
         assert telescope.jobs.running(["center"]) == []
         assert tours.current is None
+        assert telescope.forgotten == 6  # nor does a list from before a restart come back
 
 
 async def test_a_refused_tap_changes_nothing(tmp_path: Path) -> None:
@@ -376,6 +381,20 @@ async def test_a_target_that_cannot_be_kept_is_not_followed(
     assert tours.current is None
     assert tours.find("a", "smc")[1].visited is None
     await tours.select("a", "smc")
-    await tours.clear(before=NIGHT - timedelta(minutes=1))
+    await tours.clear(restored=True)
     assert tours.current is not None  # sent there since
     assert service(tmp_path).current is None  # a restart: nothing says it is still there
+
+
+async def test_only_the_target_from_before_a_restart_is_forgotten(tmp_path: Path) -> None:
+    tours = service(tmp_path)
+    await tours.put(night(SMC, TUC))
+    await tours.select("a", "smc")
+    again = service(tmp_path)
+    assert again.current is not None
+    undo = await again.select("a", "tuc")
+    await again.clear(restored=True)
+    assert again.current is not None
+    await undo()
+    await again.clear(restored=True)
+    assert again.current is None

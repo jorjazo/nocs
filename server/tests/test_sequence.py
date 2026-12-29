@@ -996,6 +996,23 @@ async def test_the_guard_works_between_the_tries_of_a_flip_that_fails() -> None:
     assert "flip" in rig.calls[first:]
 
 
+async def test_a_target_left_after_a_failed_flip_still_has_to_flip() -> None:
+    """Taken again past the meridian, the mount may be on the same side of the pier."""
+    rig = Rig()
+    still = StepError("flip", "the mount is still on the west side of the pier")
+    rig.errors["flip"] = [still, still]
+    target = before_the_meridian(2)
+    imaging = flipping(target, row("L", 12)).targets.children[0]
+    assert isinstance(imaging, Container)
+    sequence = night(imaging, imaging)
+    sequence.recovery["flip"] = Policy(retries=1, then="skip_target")
+    assert await at_site(sequence, rig).run() is Outcome.COMPLETED
+    slews = [i for i, call in enumerate(rig.calls) if call.startswith("slew")]
+    assert len(slews) == 2
+    assert rig.calls[slews[1] + 1] == "flip"  # before any frame
+    assert rig.calls.count("flip") == 3
+
+
 async def test_the_guard_stops_tracking_a_paused_run_past_the_meridian() -> None:
     rig = Rig()
     events: list[Event] = []

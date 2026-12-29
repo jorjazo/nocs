@@ -31,7 +31,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Protocol
 
 import anyio
@@ -115,11 +115,11 @@ class SequenceService:
         place: Callable[[], Place | None] = lambda: None,
         scheduler: Scheduler | None = None,
         tour: Scheduler | None = None,
-        tour_over: Callable[[datetime | None], Awaitable[None]] | None = None,
+        tour_over: Callable[[bool], Awaitable[None]] | None = None,
     ) -> None:
         """``scheduler``: the plan's targets; ``tour``: the night's list's; ``tour_over``:
         called when the telescope stops following a list, because its run ended or
-        another one starts (with a time: unless it was sent somewhere since)."""
+        another one starts (``True``: only if it is the one from before a restart)."""
         self._store = store
         self._jobs = jobs
         self._definitions = definitions
@@ -194,8 +194,15 @@ class SequenceService:
     @property
     def takes_taps(self) -> bool:
         """The night's list runs and is not ending: another target may be tapped."""
-        ending = (RunState.STOPPING, RunState.ENDING, RunState.FINISHED)
-        return self.running_tour and (self._runner is None or self._runner.state not in ending)
+        return self.running_tour and (self._runner is None or not self._runner.ending)
+
+    def forget_interrupted_tour(self) -> None:
+        """The list a restart interrupted is not to be resumed: the owner said otherwise."""
+        if self._job is not None:
+            return
+        checkpoint = self._checkpoint.load()
+        if checkpoint is not None and checkpoint.sequence == TOUR_ID:
+            self._checkpoint.clear()
 
     def start(self, sequence_id: str) -> str:
         """Run a sequence as a job; returns the job id."""
@@ -300,9 +307,8 @@ class SequenceService:
             self._checkpoint.clear()
             return None
         tour = checkpoint.sequence == TOUR_ID
-        began = self._clock.now()
         if tour and self._clock.known and self._tour_is_old(checkpoint):
-            return await self._forget_tour(checkpoint, began)
+            return await self._forget_tour(checkpoint)
         reason = None
         if checkpoint.restarts >= MAX_RESTARTS:
             reason = f"restarted {checkpoint.restarts} times"
@@ -321,7 +327,7 @@ class SequenceService:
             reason = f"the rig or the time was not ready after {wait:g} s"
         # Asked again: without a clock of its own, the box knew the time only now.
         if tour and (reason is not None or self._tour_is_old(checkpoint)):
-            return await self._forget_tour(checkpoint, began)
+            return await self._forget_tour(checkpoint)
         if reason is not None:
             log.warning("run %s: only running the end of the session: %s", checkpoint.run, reason)
             checkpoint = checkpoint.model_copy(update={"ending": True, "digest": sequence.digest()})
@@ -333,16 +339,16 @@ class SequenceService:
         saved = checkpoint.saved
         return saved is None or abs(self._clock.now() - saved) > TOUR_RESUMES
 
-    async def _forget_tour(self, checkpoint: Checkpoint, began: datetime) -> None:
+    async def _forget_tour(self, checkpoint: Checkpoint) -> None:
         log.warning("run %s: the night's list is over, not resuming it", checkpoint.run)
         self._checkpoint.clear()
-        await self._end_tour(began)
+        await self._end_tour(restored=True)
 
-    async def _end_tour(self, before: datetime | None = None) -> None:
+    async def _end_tour(self, *, restored: bool = False) -> None:
         if self._tour_over is None:
             return
         try:
-            await self._tour_over(before)
+            await self._tour_over(restored)
         except OSError:
             log.exception("the night's list could not be written")
 
@@ -412,15 +418,16 @@ class SequenceService:
         finally:
             if parts.guiding is not None:
                 parts.guiding.guide_under(None)
-            if parts.stacking is not None:
-                try:
+            try:
+                if parts.stacking is not None:
                     await parts.stacking.hold(False)
-                except Exception:
-                    log.exception("the live stack could not be let go")
-            self._publish()
-            self._runner = None
-            self._job = None
-            self._running = None
+            except Exception:
+                log.exception("the live stack could not be let go")
+            finally:  # cancelled once more while the stack is saved, too
+                self._publish()
+                self._runner = None
+                self._job = None
+                self._running = None
         status = runner.status()
         if outcome is Outcome.FAILED:
             raise SequenceFailedError(str(status["error"]))

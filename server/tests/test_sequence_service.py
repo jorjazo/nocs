@@ -821,7 +821,7 @@ async def test_a_nights_list_goes_on_only_if_just_interrupted(
     rig = Rig(jobs, store)
     over: list[bool] = []
 
-    async def tour_over(before: datetime | None) -> None:
+    async def tour_over(restored: bool) -> None:
         over.append(True)
 
     clock = SimpleNamespace(now=lambda: now[0], known=known)
@@ -885,6 +885,86 @@ async def test_a_run_the_user_cancels_is_over(tmp_path: Path) -> None:
     assert (run["state"], run["outcome"]) == ("finished", "stopped")
     assert CheckpointFile(tmp_path / "data" / "sequence" / "run.json").load() is None
     assert "park" not in rig.calls
+
+
+async def test_stop_keeps_an_interrupted_list_from_coming_back(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    definitions = SequenceStore(tmp_path)
+    definitions.put(TOUR_ID, lrgb())
+    file = CheckpointFile(tmp_path / "data" / "sequence" / "run.json")
+    await file.save(
+        Checkpoint(run="r", sequence=TOUR_ID, digest=lrgb().digest(), started=now, saved=now)
+    )
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = Rig(jobs, store)
+    service = service_on(tmp_path, store, jobs, rig, Recorder())
+    ready = iter([False, True])
+
+    async def sleep(seconds: float) -> None:
+        service.forget_interrupted_tour()  # Stop, while the rig comes back
+
+    assert await service.recover(lambda: None, lambda: next(ready, True), sleep=sleep) is None
+    assert rig.calls == []
+
+
+async def test_a_cleared_checkpoint_does_not_come_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled run leaves its last write to the thread, which may end after it."""
+    file = CheckpointFile(tmp_path / "run.json")
+    held = anyio.Event()
+
+    async def late(write: Callable[[], None]) -> None:
+        await held.wait()
+        write()
+
+    now = datetime.now(UTC)
+    async with anyio.create_task_group() as group:
+        with monkeypatch.context() as patched:
+            patched.setattr("nocs.sequence.runner.anyio.to_thread.run_sync", late)
+            group.start_soon(file.save, Checkpoint(run="r", digest="d", started=now))
+            await anyio.sleep(0.01)
+        file.clear()
+        held.set()
+    assert file.load() is None
+
+
+async def test_stopped_twice_a_run_still_lets_others_start(setup: Any) -> None:
+    service, rig, _, jobs, _ = setup
+    saving = anyio.Event()
+
+    async def hold(on: bool) -> None:
+        if not on:
+            saving.set()
+            await anyio.sleep_forever()
+
+    rig.extras.hold = hold
+    service.put("m42", lrgb())
+    rig.hold_from = 1
+    job = service.start("m42")
+    await until(lambda: rig.taken > 0)
+    jobs.cancel(job)
+    await saving.wait()
+    jobs.cancel(job)
+    await jobs.wait(job)
+    assert not service.active
+
+
+async def test_a_flip_that_failed_is_not_asked_again_once_the_mount_crossed(setup: Any) -> None:
+    _, rig, _, jobs, _ = setup
+    from nocs.sequence import rig as rig_module
+    from nocs.sequence.runner import StepError
+
+    store = StateStore()
+    store.set(("mount", "pier_side"), "west")
+    executor = rig_module.RigExecutor(JobContext(jobs, "job"), jobs, store, rig.parts())
+    with pytest.raises(StepError, match="still on the west side"):
+        await executor.action(Flip(center=Center()), M42)
+    store.set(("mount", "pier_side"), "east")  # centring it again took it across
+    rig.calls.clear()
+    assert await executor.action(Flip(center=Center()), M42) == {"pier_side": "east"}
+    assert not any(call.startswith("center") for call in rig.calls)
 
 
 async def test_a_run_of_a_deleted_sequence_is_forgotten(tmp_path: Path) -> None:

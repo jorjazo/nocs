@@ -65,6 +65,8 @@ class TourService:
         self._file = self._load()
         if (current := self.current) is not None and current[0].mode == "eyepiece":
             self._file.current = None  # nothing says where the telescope is after a restart
+        self._restored = self._file.current
+        """Where it was before nocsd started."""
         self._taps = 0
         """Changes with every tap: the same target tapped again starts afresh."""
         self._publish()
@@ -145,11 +147,11 @@ class TourService:
             raise
         return undo
 
-    async def clear(self, before: datetime | None = None) -> None:
-        """The telescope follows no list any more, unless it was sent somewhere after
-        ``before``."""
+    async def clear(self, restored: bool = False) -> None:
+        """The telescope follows no list any more; with ``restored``, unless it was sent
+        somewhere since nocsd started."""
         current = self._file.current
-        if current is None or (before is not None and current.since > before):
+        if current is None or (restored and current is not self._restored):
             return
         self._file.current = None
         await self._save()

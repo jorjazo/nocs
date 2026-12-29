@@ -135,6 +135,7 @@ def tour_router(
     async def _to_eyepiece(night: NightList, target: TourTarget, at: Coordinates) -> JobStarted:
         if sequences().running_tour:
             await _end_run()
+        sequences().forget_interrupted_tour()
         await _give_way()
         with sequence_errors():
             await sequences().take_over_guiding()
@@ -148,8 +149,9 @@ def tour_router(
         return JobStarted(job=job)
 
     async def _end_run() -> None:
-        with sequence_errors():
-            sequences().stop(run_end=False, now=True)
+        if sequences().takes_taps:  # else it ends already, keeping what it has
+            with sequence_errors():
+                sequences().stop(run_end=False, now=True)
         with anyio.move_on_after(GIVE_WAY_TIME * 2):  # its stack is saved first
             for job in jobs().running(("sequence",)):
                 await jobs().wait(job)
@@ -186,6 +188,7 @@ def tour_router(
         the telescope is; the mount goes on tracking."""
         async with turn:
             current = tours().current
+            sequences().forget_interrupted_tour()
             if sequences().running_tour:
                 await _end_run()
             elif current is not None and current[0].mode == "eyepiece":

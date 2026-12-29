@@ -344,6 +344,8 @@ class RigExecutor:
         self._store = store
         self._parts = parts
         self._sleep = sleep
+        self._unflipped: tuple[tuple[float, float], str] | None = None
+        """Where a flip failed, and the side of the pier the mount stayed on."""
         self._guided = False
         """The sequence asked for guiding: frames are taken guided."""
         self._recalibrate = False
@@ -578,14 +580,19 @@ class RigExecutor:
         before = self._store.get(("mount", "pier_side"))
         await self._stop_guiding()
         done: dict[str, Json] = {}
-        if action.center is not None:
+        stuck = self._unflipped
+        if stuck is not None and stuck[0] == aim and isinstance(before, str) and before != stuck[1]:
+            before = stuck[1]  # it crossed when it went there again: nothing to do
+        elif action.center is not None:
             done.update(await self._center(action.center, aim))
         else:
             await self._mount().slew(self._context, *aim)
         after = self._store.get(("mount", "pier_side"))
         done["pier_side"] = after
         if isinstance(before, str) and before == after:
+            self._unflipped = (aim, before)
             raise StepError("flip", f"the mount is still on the {after} side of the pier")
+        self._unflipped = None
         if self._guided:
             # PHD2 turns its calibration for the new side when the mount reports one,
             # but whether Dec must be reversed too depends on the mount: on the
