@@ -33,9 +33,8 @@ from nocs.equipment import Role
 from nocs.equipment.profiles import set_aside, write_atomic
 from nocs.imaging import Disc, Shot
 from nocs.jobs import JobContext, JobManager
-from nocs.mount.coords import jnow_to_j2000
 from nocs.pointing.solve import PointingError, PointingService, SolveOptions, offset
-from nocs.sky.bodies import Body, position
+from nocs.sky.bodies import Body, position, position_j2000
 from nocs.state import Json, StateStore
 from nocs.state import Path as StatePath
 
@@ -215,8 +214,7 @@ class EyepieceService:
         site = self._site()
         if site is None:
             raise PointingError("the site is unknown: choose the site")
-        jnow = position(body, site, when).jnow
-        return jnow_to_j2000(jnow.ra, jnow.dec, when)
+        return position_j2000(body, site, when)
 
     def _load(self) -> dict[str, EyepiecePlace]:
         try:

@@ -40,7 +40,7 @@
   import { moved, newId } from "../../lib/plan";
   import { planSide } from "../../lib/planside.svelte";
   import { href, router } from "../../lib/router.svelte";
-  import { isActive, isTourRun } from "../../lib/sequence";
+  import { isActive, isTourRun, TOUR_ID } from "../../lib/sequence";
   import { outcome } from "../../lib/stack";
   import type { NightList, SkyVisibility, TourTarget } from "../../lib/types";
   import MountPad from "../devices/MountPad.svelte";
@@ -125,9 +125,7 @@
   const run = $derived(live.app.sequence?.run ?? null);
   const running = $derived(isTourRun(run) && isActive(run));
   const mountJob = $derived(holder(live.app.jobs, "mount"));
-  const going = $derived(
-    mountJob !== null && (mountJob.info.kind === "center" || mountJob.info.kind === "find" || mountJob.info.kind === "goto"),
-  );
+  const going = $derived(["center", "find", "goto"].includes(mountJob?.info.kind ?? ""));
   const marking = $derived(mountJob?.info.kind === "eyepiece");
   const stack = $derived(live.app.stack?.current ?? null);
   const picture = $derived(stack?.preview ?? null);
@@ -153,7 +151,7 @@
   // The run exposes on all the same when the stack itself fails.
   const unstacked = $derived(running && live.app.stack?.status === "failed" ? `${t.stack.failed}: ${live.app.stack.error ?? ""}` : null);
   // After a restart, while the rig comes back: it goes on by itself.
-  const resuming = $derived(!running && isTourRun({ sequence: live.app.sequence?.resuming ?? "" }));
+  const resuming = $derived(!running && live.app.sequence?.resuming === TOUR_ID);
   // Why the list ended by itself.
   const ended = $derived(live.app.tour?.ended?.list === id ? live.app.tour.ended.why : null);
 
@@ -216,12 +214,12 @@
     }
   }
 
-  const go = (one: TourTarget): void => {
+  function go(one: TourTarget): void {
     markJob = null;
     void act(one.id, async () => {
       if (await flush()) await goTour(id, one.id);
     });
-  };
+  }
 
   // -- Editing: each change is saved as it is made, in order, one on top of the other ----
 
@@ -339,17 +337,17 @@
           {#if standing}<span role="status"><Chip tone={standing.tone}>{standing.text}</Chip></span>{/if}
         </div>
         {#if soon !== null}<Banner icon="alert" tone="warning">{n.setsSoon(soon)}</Banner>{/if}
-        {#if stacks && trouble}<Banner icon="alert" tone="warning">{trouble}</Banner>{/if}
-        {#if stacks && until}<Banner icon="alert" tone="warning">{n.leftUntil(formatTime(until, locale))}</Banner>{/if}
-        {#if stacks && unstacked}<Banner icon="alert" tone="error">{unstacked}</Banner>{/if}
-        {#if !stacks && !going && !measured && arrival?.why}<Banner icon="alert" tone="error">{arrival.why}</Banner>{/if}
         {#if stacks}
+          {#if trouble}<Banner icon="alert" tone="warning">{trouble}</Banner>{/if}
+          {#if until}<Banner icon="alert" tone="warning">{n.leftUntil(formatTime(until, locale))}</Banner>{/if}
+          {#if unstacked}<Banner icon="alert" tone="error">{unstacked}</Banner>{/if}
           {#if picture}
             <img src={picture.url} width={picture.width} height={picture.height} alt={n.stackOf(name(target))} />
           {/if}
           {#if stack}<p class="muted">{t.stack.frames(stack.frames)} · {formatDuration(stack.exposure)}</p>{/if}
-          {#if stack && rejected}<p class="muted small">{rejected}</p>{/if}
+          {#if rejected}<p class="muted small">{rejected}</p>{/if}
         {:else}
+          {#if !going && !measured && arrival?.why}<Banner icon="alert" tone="error">{arrival.why}</Banner>{/if}
           {#if mount && !going}
             <p class="muted">{eyepiece ? n.adjust : n.teach}</p>
             <MountPad {mount} compact narrow focused disabled={mount.parked || mountJob !== null} />
@@ -411,7 +409,7 @@
               </div>
             {/if}
           {:else}
-            <button type="button" class="row go" disabled={!owner || (busy !== null && busy !== "save") || away} aria-current={one.id === following?.target} onclick={() => go(one)}>
+            <button type="button" class="row go" disabled={!owner || busy !== null || away} aria-current={one.id === following?.target} onclick={() => go(one)}>
               <span class="rank mono">{#if one.visited}<Icon name="check" size={18} /><span class="visually-hidden">{t.visits.seen}</span>{:else}{i + 1}{/if}</span>
               <span class="text">
                 <span class="name">{name(one)}</span>

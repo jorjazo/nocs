@@ -48,6 +48,7 @@
   // Between two targets of a night's list the stack before stays on screen until the
   // next one has its first image.
   const tour = $derived(live.app.tour?.current ?? null);
+  const stacks = $derived(tour?.mode === "stack");
   let before = $state.raw<CurrentStack | null>(null);
   $effect(() => {
     if (stack?.preview) before = stack;
@@ -121,8 +122,8 @@
     // A list's target is what it is of, whatever else is near; on the way to the next one,
     // the target of the stack still on screen. Not once the telescope was taken elsewhere.
     const shownOf = onScreen?.target;
-    const of = tour?.mode === "stack" && shownOf ? tour.targets.find((target) => target.name === shownOf) : stop;
-    if (of && of.ra !== null && of.dec !== null && (tour?.mode === "stack" || (at && separation(at, { ra: of.ra, dec: of.dec }) <= radius + 1))) {
+    const of = stacks && shownOf ? tour?.targets.find((target) => target.name === shownOf) : stop;
+    if (of && of.ra !== null && of.dec !== null && (stacks || (at && separation(at, { ra: of.ra, dec: of.dec }) <= radius + 1))) {
       return { name: plannedName(of, locale), about: of.object ? catalogObjects.get(of.object) : null };
     }
     switch (pointed?.kind) {
@@ -190,13 +191,13 @@
       else if (!videoOn) list.push({ text: v.stopped, tone: "neutral" });
       if (video?.recording) list.push({ text: v.recording, tone: "accent" });
     }
-    const run = live.app.sequence?.run;
-    const held = run?.state === "paused" || troubleOf(live.app.sequence?.events ?? []) !== null;
-    if (stop && tour?.mode === "stack" && !mount?.slewing && !stack?.preview && held) {
-      list.push({ text: v.moment, tone: "warning" }); // clouds, or a pause: it goes nowhere yet
-    } else if (stop && (mount?.slewing || (tour?.mode === "stack" && !stack?.preview))) {
-      list.push({ text: v.goingTo(stopName(stop)), tone: "warning" });
-    } else if (mount?.slewing) list.push({ text: v.slewing, tone: "warning" });
+    if (mount?.slewing) {
+      list.push({ text: stop ? v.goingTo(stopName(stop)) : v.slewing, tone: "warning" });
+    } else if (stop && stacks && !stack?.preview) {
+      // Clouds, or a pause: it goes nowhere yet.
+      const held = live.app.sequence?.run?.state === "paused" || troubleOf(live.app.sequence?.events ?? []) !== null;
+      list.push({ text: held ? v.moment : v.goingTo(stopName(stop)), tone: "warning" });
+    }
     return list;
   });
 
@@ -383,8 +384,9 @@
         <h3 class="label muted">{v.list}</h3>
         <ol class="stops">
           {#each tour.targets as target (target.id)}
-            <li class:muted={target.visited && target.id !== tour.target} aria-current={target.id === tour.target ? "step" : undefined}>
-              {stopName(target)}{target.id === tour.target ? ` · ${v.now}` : target.visited ? ` · ${v.seen}` : ""}
+            {@const here = target.id === tour.target}
+            <li class:muted={target.visited && !here} aria-current={here ? "step" : undefined}>
+              {stopName(target)}{#if here}{` · ${v.now}`}{:else if target.visited}{` · ${v.seen}`}{/if}
             </li>
           {/each}
         </ol>

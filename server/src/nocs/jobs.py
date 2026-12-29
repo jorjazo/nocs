@@ -140,11 +140,11 @@ class JobManager:
     def running(self, kinds: Iterable[str]) -> list[str]:
         """Ids of the running jobs of these kinds."""
         wanted = set(kinds)
-        found: list[str] = []
-        for job_id, task in self._tasks.items():
-            if not task.done() and self._store.get((*ROOT, job_id, "kind")) in wanted:
-                found.append(job_id)
-        return found
+        return [
+            job_id
+            for job_id, task in self._tasks.items()
+            if not task.done() and self._kinds[job_id] in wanted
+        ]
 
     def job_holding(self, resource: str) -> str | None:
         """Id of the running job that locks ``resource``; ``None`` for a reservation."""

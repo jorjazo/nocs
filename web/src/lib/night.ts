@@ -66,10 +66,14 @@ export function setsSoon(up: Up | null, now: number, within = 20): number | null
   return minutes <= within ? Math.max(0, minutes) : null;
 }
 
-// Whether two lists say the same, but for when each target was visited: the server's.
+// A list's targets without when each was visited: the server's.
+function unvisited(list: NightList): Omit<TourTarget, "visited">[] {
+  return (list.targets ?? []).map(({ visited: _, ...target }) => target);
+}
+
+// Whether two lists say the same, but for when each target was visited.
 export function sameList(a: NightList, b: NightList): boolean {
-  const said = ({ targets, ...rest }: NightList): string =>
-    canonical({ ...rest, targets: (targets ?? []).map(({ visited: _, ...target }) => target) });
+  const said = (list: NightList): string => canonical({ ...list, targets: unvisited(list) });
   return said(a) === said(b);
 }
 
@@ -120,8 +124,7 @@ const KIND = "nocs-night-list";
 
 // A list as a file, for the other telescope's box.
 export function exportList(list: NightList): string {
-  const targets = (list.targets ?? []).map(({ visited: _, ...target }) => target);
-  return `${JSON.stringify({ kind: KIND, night: list.night, targets }, null, 2)}\n`;
+  return `${JSON.stringify({ kind: KIND, night: list.night, targets: unvisited(list) }, null, 2)}\n`;
 }
 
 function within(value: unknown, min: number, max: number): value is number {

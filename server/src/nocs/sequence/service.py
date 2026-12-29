@@ -440,21 +440,15 @@ class SequenceService:
                 finally:
                     self._record = None
                     send.close()
-            self._clear_checkpoint()
-            if sequence_id == TOUR_ID:
-                error = runner.status()["error"] if outcome is Outcome.FAILED else None
-                await self._end_tour(why=str(error) if error is not None else None)
+            error = runner.status()["error"] if outcome is Outcome.FAILED else None
+            await self._over(sequence_id, why=str(error) if error is not None else None)
         except asyncio.CancelledError:
             if not self._jobs.closing:
-                self._clear_checkpoint()
-                if sequence_id == TOUR_ID:
-                    await self._end_tour()
+                await self._over(sequence_id)
             raise
         except Exception as e:
             outcome = Outcome.FAILED
-            self._clear_checkpoint()
-            if sequence_id == TOUR_ID:
-                await self._end_tour(why=_said(e))
+            await self._over(sequence_id, why=_said(e))
         finally:
             if parts.guiding is not None:
                 parts.guiding.guide_under(None)
@@ -472,6 +466,12 @@ class SequenceService:
         if outcome is Outcome.FAILED:
             raise SequenceFailedError(str(status["error"]))
         return status
+
+    async def _over(self, sequence_id: str, *, why: str | None = None) -> None:
+        """The run is not to be resumed, and the telescope follows its night's list no more."""
+        self._clear_checkpoint()
+        if sequence_id == TOUR_ID:
+            await self._end_tour(why=why)
 
     async def _write(
         self,

@@ -36,7 +36,7 @@ from nocs.sky import (
     tonight,
     visibility,
 )
-from nocs.sky.bodies import Body, position, separation
+from nocs.sky.bodies import Body, position, position_j2000, separation
 from nocs.sky.ephemeris import illumination, sky
 from nocs.targets import bundled_catalog, loaded_catalog
 from nocs.targets.catalog import separation as catalog_separation
@@ -243,8 +243,7 @@ def _body_target(text: str, site: Location, when: datetime) -> Target:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"{text!r} is not the Moon or a planet"
         ) from e
-    jnow = position(body, site, when).jnow
-    at = jnow_to_j2000(jnow.ra, jnow.dec, when)
+    at = position_j2000(body, site, when)
     return Target(at.ra, at.dec)
 
 

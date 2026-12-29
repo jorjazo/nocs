@@ -397,8 +397,9 @@ class RigExecutor:
                 if parts.pointing is None:
                     raise ValueError("the rig cannot solve frames")
                 # Where centring puts it, which an eyepiece's place moves off the centre.
-                point = parts.centering.point if parts.centering is not None else None
-                options = SolveOptions(exposure=action.center.exposure, sync=False, point=point)
+                options = SolveOptions(
+                    exposure=action.center.exposure, sync=False, point=self._point()
+                )
                 # A check that fails (a cloud, a satellite) costs the check, not the target.
                 try:
                     solved = await parts.pointing.solve_frame(context, options)
@@ -633,8 +634,7 @@ class RigExecutor:
         solved_here = False
         if parts.pointing is not None:
             try:
-                point = parts.centering.point if parts.centering is not None else None
-                options = SolveOptions(sync=False, point=point)
+                options = SolveOptions(sync=False, point=self._point())
                 solved = await parts.pointing.solve_frame(self._context, options)
             except (SolveError, CenteringError, ValueError) as e:
                 log.info("aim: the frame did not solve (%s): taking the mount's position", e)
@@ -704,6 +704,11 @@ class RigExecutor:
             finally:
                 self._context.progress(None)
         return result
+
+    def _point(self) -> tuple[float, float] | None:
+        """Where in the frame centring puts targets; ``None``: the centre."""
+        centering = self._parts.centering
+        return centering.point if centering is not None else None
 
     def _mount(self) -> MountControl:
         if self._parts.mount is None:

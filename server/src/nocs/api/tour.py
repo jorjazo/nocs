@@ -22,12 +22,11 @@ from nocs.api.solver import solver_errors
 from nocs.devices import Coordinates, Location
 from nocs.finder import FinderOptions, FinderService
 from nocs.jobs import JobManager
-from nocs.mount.coords import jnow_to_j2000
 from nocs.mount.service import MountNotReadyError, MountService
 from nocs.pointing import CenteringService, CenterOptions
 from nocs.pointing.eyepiece import EyepieceService
 from nocs.sequence.service import SequenceService
-from nocs.sky.bodies import Body, position
+from nocs.sky.bodies import Body, position_j2000
 from nocs.tour import NightList, TourService, TourTarget, expand
 
 GIVES_WAY = ("loop", "center", "find", "goto", "solve", "eyepiece")
@@ -51,32 +50,34 @@ def tour_router(
     turn = anyio.Lock()
     """One tap at a time, in order: the last one is where the telescope goes."""
 
+    def _followed(list_id: str) -> tuple[NightList, TourTarget] | None:
+        """This list and the target the telescope was sent to, while it follows it."""
+        current = tours().current
+        return current if current is not None and current[0].id == list_id else None
+
     @router.put("/tours/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def put(list_id: str, body: NightList) -> Response:  # pyright: ignore[reportUnusedFunction]
         """Keep a night's list; when each target was visited stays the server's."""
         if body.id != list_id:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the ids differ")
-        before = tours().get(list_id)
-        current = tours().current
-        followed = current is not None and current[0].id == list_id
-        if followed and before is not None and before.mode != body.mode:
+        before = _followed(list_id)
+        if before is not None and before[0].mode != body.mode:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "the telescope follows this list: stop it first"
             )
-        if followed and current is not None and body.target(current[1].id) is None:
+        if before is not None and body.target(before[1].id) is None:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "the telescope is on that target: stop it first"
             )
         await _kept(tours().put(body))
-        now = tours().current
+        now = _followed(list_id)
         if (
-            current is not None
-            and followed
+            before is not None
             # Another tap meanwhile goes to its own target already.
             and now is not None
-            and (now[0].id, now[1].id) == (list_id, current[1].id)
+            and now[1].id == before[1].id
             and body.mode == "stack"
-            and _taken_as(current[1]) != _taken_as(body.target(current[1].id))
+            and _taken_as(before[1]) != _taken_as(body.target(before[1].id))
         ):
             _take_again()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -89,8 +90,7 @@ def tour_router(
 
     @router.delete("/tours/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete(list_id: str) -> Response:  # pyright: ignore[reportUnusedFunction]
-        current = tours().current
-        if current is not None and current[0].id == list_id:
+        if _followed(list_id) is not None:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "the telescope follows this list: stop it first"
             )
@@ -128,8 +128,7 @@ def tour_router(
 
     async def _stack(night: NightList, target: TourTarget) -> JobStarted:
         service = sequences()
-        following = tours().current
-        if service.takes_taps and following is not None and following[0].id == night.id:
+        if service.takes_taps and _followed(night.id) is not None:
             async with _selected(night, target):
                 with sequence_errors():
                     return JobStarted(job=service.look_again())
@@ -195,17 +194,12 @@ def tour_router(
             assert target.ra is not None
             assert target.dec is not None
             return Coordinates(target.ra, target.dec)
-        return _body(Body(target.body))
-
-    def _body(body: Body) -> Coordinates:
         place = site()
         if place is None:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "the site is unknown: choose the site"
             )
-        now = tours().now()
-        jnow = position(body, place, now).jnow
-        return jnow_to_j2000(jnow.ra, jnow.dec, now)
+        return position_j2000(Body(target.body), place, tours().now())
 
     @router.post("/tour/stop", status_code=status.HTTP_204_NO_CONTENT)
     async def stop() -> Response:  # pyright: ignore[reportUnusedFunction]
