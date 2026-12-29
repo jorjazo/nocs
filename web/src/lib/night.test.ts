@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evening, exportList, importTargets, sameList, setsSoon, skyKey, upNow } from "./night.ts";
+import { evening, exportList, importTargets, sameList, setsSoon, skyKey, troubleOf, upNow } from "./night.ts";
 import { newId } from "./plan.ts";
-import type { NightList, SkyVisibility, TourTarget } from "./types.ts";
+import type { NightList, SequenceEvent, SkyVisibility, TourTarget } from "./types.ts";
 
 const M42: TourTarget = { id: "m42", name: "M 42", object: "NGC 1976", ra: 5.588, dec: -5.39, exposure: 5 };
 const SATURN: TourTarget = { id: "sat", name: "Saturn", body: "saturn", exposure: 10 };
@@ -50,4 +50,14 @@ test("a list is the same whatever the order of its fields and when its targets w
   assert.ok(sameList(list("stack", M42), server as NightList));
   assert.ok(!sameList(list("stack", { ...M42, exposure: 20 }), server as NightList));
   assert.ok(!sameList(list("stack", M42, SATURN), list("stack", SATURN, M42)));
+});
+
+test("what fails is said until something works or another target is taken", () => {
+  const event = (kind: string, message: string, data = {}) => ({ kind, message, data }) as unknown as SequenceEvent;
+  const failed = event("failed", "no stars");
+  assert.equal(troubleOf([]), null);
+  assert.equal(troubleOf([event("frame", "1"), failed]), "no stars");
+  assert.equal(troubleOf([failed, event("skipped", ""), event("target", "", { why: "left_out" }), event("target", "", { why: "none" })]), "no stars");
+  assert.equal(troubleOf([failed, event("target", "", { why: "asked" })]), null);
+  assert.equal(troubleOf([failed, event("frame", "2")]), null);
 });

@@ -63,6 +63,8 @@ class TourService:
         self._place = place
         self._lock = anyio.Lock()
         self._file = self._load()
+        if (current := self.current) is not None and current[0].mode == "eyepiece":
+            self._file.current = None  # nothing says where the telescope is after a restart
         self._taps = 0
         """Changes with every tap: the same target tapped again starts afresh."""
         self._publish()
@@ -135,12 +137,19 @@ class TourService:
         target.visited = now
         self._file.current = _Current(list=list_id, target=target_id, since=now, job=job)
         self._taps += 1
-        await self._save()
+        try:
+            await self._save()
+        except OSError:
+            self._file.current, self._taps, target.visited = before
+            self._publish()
+            raise
         return undo
 
-    async def clear(self) -> None:
-        """The telescope follows no list any more."""
-        if self._file.current is None:
+    async def clear(self, before: datetime | None = None) -> None:
+        """The telescope follows no list any more, unless it was sent somewhere after
+        ``before``."""
+        current = self._file.current
+        if current is None or (before is not None and current.since > before):
             return
         self._file.current = None
         await self._save()

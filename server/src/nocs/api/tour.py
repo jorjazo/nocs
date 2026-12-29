@@ -109,7 +109,7 @@ def tour_router(
     async def _stack(night: NightList, target: TourTarget) -> JobStarted:
         service = sequences()
         following = tours().current
-        if service.running_tour and following is not None and following[0].id == night.id:
+        if service.takes_taps and following is not None and following[0].id == night.id:
             async with _selected(night, target):
                 with sequence_errors():
                     return JobStarted(job=service.look_again())

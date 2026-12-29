@@ -93,6 +93,8 @@ FRAME_OVERHEAD = 3.0
 GUARD_POLL = 30.0
 GUARD_MARGIN = 15.0
 """Minutes past the flip point after which the meridian guard stops tracking (ADR 0033)."""
+SAVE_WAITING = timedelta(minutes=5)
+"""How often a run that waits for a target says in its checkpoint that it is alive."""
 SKIP_TARGET = timedelta(minutes=15)
 """How long a schedule leaves a target out after it was given up, or ended without a frame."""
 
@@ -512,6 +514,15 @@ class Runner:
         if now and self._step is not None:
             self._step.cancel()
 
+    async def abandoned(self) -> None:
+        """The run was cancelled by the user (the mount's stop, its job): it is over, and
+        its end does not run."""
+        self._scopes.clear()
+        self._outcome = Outcome.STOPPED
+        self._checkpoint.ended = self._now()
+        self._set_state(RunState.FINISHED)
+        self._event(EventKind.ENDED, Outcome.STOPPED.value, data={"error": None})
+
     def resume(self) -> None:
         if self._state is RunState.PAUSING:
             self._pause_asked = False
@@ -868,6 +879,7 @@ class Runner:
                     data["frame"] = e.frame  # kept, and marked in the report (ADR 0032)
                 self._event(EventKind.FAILED, str(e) or type(e).__name__, path, data)
                 failed.append(kind)
+                await self._save()  # still at it, however long it fails
                 if again:
                     tries += 1
                     if isinstance(e, StepError) and e.kind == "device":
@@ -1004,8 +1016,10 @@ class Runner:
         included: a mount tracking into its pier is what must never happen (ADR 0033)."""
         while True:
             await self._guard_sleep(GUARD_POLL)
-            if self._state in (RunState.ENDING, RunState.FINISHED) or self._flipping:
+            if self._state in (RunState.ENDING, RunState.FINISHED):
                 continue
+            if self._flipping and self._step is not None:
+                continue  # but between the tries of a flip that fails, it tracks on
             after = max(
                 (t.after for t in self._flip_triggers()),
                 default=None,
@@ -1077,6 +1091,8 @@ class Runner:
         self._on_change()
         with anyio.CancelScope() as scope:
             self._step = scope
+            if self._flipping:
+                self._guarded = False  # each try may leave the mount tracking again
             try:
                 return _Done(await step())
             finally:
@@ -1198,6 +1214,9 @@ class Runner:
                     self._event(EventKind.TARGET, "none up", here, {"target": None, "why": "none"})
                 self._current = here
                 self._on_change()
+                saved = self._checkpoint.saved
+                if saved is None or now - saved >= SAVE_WAITING:
+                    await self._save()
                 await self._wait(WAIT_POLL)
                 continue
             waiting = False

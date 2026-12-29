@@ -25,12 +25,13 @@ the ``scheduler``. Stopping a plan never runs its end: only a plan that ends by 
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Protocol
 
 import anyio
@@ -114,11 +115,11 @@ class SequenceService:
         place: Callable[[], Place | None] = lambda: None,
         scheduler: Scheduler | None = None,
         tour: Scheduler | None = None,
-        tour_over: Callable[[], Awaitable[None]] | None = None,
+        tour_over: Callable[[datetime | None], Awaitable[None]] | None = None,
     ) -> None:
         """``scheduler``: the plan's targets; ``tour``: the night's list's; ``tour_over``:
         called when the telescope stops following a list, because its run ended or
-        another one starts."""
+        another one starts (with a time: unless it was sent somewhere since)."""
         self._store = store
         self._jobs = jobs
         self._definitions = definitions
@@ -189,6 +190,12 @@ class SequenceService:
     @property
     def running_tour(self) -> bool:
         return self._running == TOUR_ID
+
+    @property
+    def takes_taps(self) -> bool:
+        """The night's list runs and is not ending: another target may be tapped."""
+        ending = (RunState.STOPPING, RunState.ENDING, RunState.FINISHED)
+        return self.running_tour and (self._runner is None or self._runner.state not in ending)
 
     def start(self, sequence_id: str) -> str:
         """Run a sequence as a job; returns the job id."""
@@ -293,8 +300,9 @@ class SequenceService:
             self._checkpoint.clear()
             return None
         tour = checkpoint.sequence == TOUR_ID
-        if tour and self._tour_is_old(checkpoint):
-            return await self._forget_tour(checkpoint)
+        began = self._clock.now()
+        if tour and self._clock.known and self._tour_is_old(checkpoint):
+            return await self._forget_tour(checkpoint, began)
         reason = None
         if checkpoint.restarts >= MAX_RESTARTS:
             reason = f"restarted {checkpoint.restarts} times"
@@ -305,11 +313,15 @@ class SequenceService:
         while not ready() and waited < wait:
             await sleep(poll)
             waited += poll
+        current = self._checkpoint.load()
+        if self._job is not None or current is None or current.run != checkpoint.run:
+            log.info("run %s: not resumed, another one started meanwhile", checkpoint.run)
+            return None
         if reason is None and not ready():
             reason = f"the rig or the time was not ready after {wait:g} s"
         # Asked again: without a clock of its own, the box knew the time only now.
         if tour and (reason is not None or self._tour_is_old(checkpoint)):
-            return await self._forget_tour(checkpoint)
+            return await self._forget_tour(checkpoint, began)
         if reason is not None:
             log.warning("run %s: only running the end of the session: %s", checkpoint.run, reason)
             checkpoint = checkpoint.model_copy(update={"ending": True, "digest": sequence.digest()})
@@ -321,16 +333,16 @@ class SequenceService:
         saved = checkpoint.saved
         return saved is None or abs(self._clock.now() - saved) > TOUR_RESUMES
 
-    async def _forget_tour(self, checkpoint: Checkpoint) -> None:
+    async def _forget_tour(self, checkpoint: Checkpoint, began: datetime) -> None:
         log.warning("run %s: the night's list is over, not resuming it", checkpoint.run)
         self._checkpoint.clear()
-        await self._end_tour()
+        await self._end_tour(began)
 
-    async def _end_tour(self) -> None:
+    async def _end_tour(self, before: datetime | None = None) -> None:
         if self._tour_over is None:
             return
         try:
-            await self._tour_over()
+            await self._tour_over(before)
         except OSError:
             log.exception("the night's list could not be written")
 
@@ -390,6 +402,13 @@ class SequenceService:
             self._checkpoint.clear()
             if sequence_id == TOUR_ID:
                 await self._end_tour()
+        except asyncio.CancelledError:
+            if not self._jobs.closing:  # by the user, not nocsd stopping: it is over
+                await runner.abandoned()
+                self._checkpoint.clear()
+                if sequence_id == TOUR_ID:
+                    await self._end_tour()
+            raise
         finally:
             if parts.guiding is not None:
                 parts.guiding.guide_under(None)

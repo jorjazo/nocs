@@ -136,6 +136,7 @@ def expand(tour: NightList) -> Sequence:
             "solve": again,
             "guiding": again,
             "device": again,
-            "flip": again,
+            # The pier is on the other side: a few tries, then the target is left for a while.
+            "flip": Policy(retries=3, wait=RETRY_WAIT, then="skip_target"),
         },
     )

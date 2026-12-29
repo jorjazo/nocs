@@ -961,6 +961,41 @@ async def test_a_flip_that_fails_twice_ends_the_session() -> None:
     ]
 
 
+async def test_the_guard_works_between_the_tries_of_a_flip_that_fails() -> None:
+    rig = Rig()
+    events: list[Event] = []
+    rig.errors["flip"] = [StepError("device", "no answer")] * 1000
+
+    async def sleep(seconds: float) -> None:
+        await rig.sleep(seconds)
+        await anyio.sleep(0.002)
+
+    async def guard_sleep(seconds: float) -> None:
+        await anyio.sleep(0.001)
+
+    sequence = flipping(before_the_meridian(2), row("L", 12))
+    sequence.recovery["device"] = Policy(retries=None, wait=30)
+    runner = Runner(
+        sequence,
+        rig,
+        now=rig.now,
+        sleep=sleep,
+        place=lambda: DIAGUITAS,
+        on_event=events.append,
+        guard_sleep=guard_sleep,
+    )
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            group.start_soon(runner.run)
+            # Each try may leave it tracking again.
+            while rig.calls.count("stop tracking") < 2:  # noqa: ASYNC110
+                await anyio.sleep(0.001)
+            runner.stop(run_end=False, now=True)
+    first = rig.calls.index("stop tracking")
+    assert "flip" in rig.calls[:first]
+    assert "flip" in rig.calls[first:]
+
+
 async def test_the_guard_stops_tracking_a_paused_run_past_the_meridian() -> None:
     rig = Rig()
     events: list[Event] = []

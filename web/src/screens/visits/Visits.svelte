@@ -118,7 +118,8 @@
   const object = $derived.by((): { name: string; about: CatalogObject | null; body?: PointedBody } | null => {
     // A list's target is what it is of, whatever else is near; on the way to the next one,
     // the target of the stack still on screen. Not once the telescope was taken elsewhere.
-    const of = tour?.mode === "stack" && !stack?.preview && before ? tour.targets.find((target) => target.name === before?.target) : stop;
+    const shownOf = stack?.preview ? stack.target : before?.target;
+    const of = tour?.mode === "stack" && shownOf ? tour.targets.find((target) => target.name === shownOf) : stop;
     if (of && of.ra !== null && of.dec !== null && (tour?.mode === "stack" || (at && separation(at, { ra: of.ra, dec: of.dec }) <= radius + 1))) {
       return { name: plannedName(of, locale), about: of.object ? catalogObjects.get(of.object) : null };
     }

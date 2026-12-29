@@ -20,7 +20,7 @@
   import { formatDecimal, formatDuration, formatNight, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { DEFAULT_EXPOSURE, evening, exportList, importTargets, sameList, setsSoon, siteZone, skyKey, upNow, type Up } from "../../lib/night";
+  import { DEFAULT_EXPOSURE, evening, exportList, importTargets, sameList, setsSoon, siteZone, skyKey, troubleOf, upNow, type Up } from "../../lib/night";
   import { moved, newId } from "../../lib/plan";
   import { planSide } from "../../lib/planside.svelte";
   import { href, router } from "../../lib/router.svelte";
@@ -105,11 +105,8 @@
     if (last.state !== "failed") return null;
     return { there: false, why: ("failure" in last ? last.failure : last.error) ?? "" };
   });
-  // What the run tries again, until it works or another target is tapped.
-  const trouble = $derived.by((): string | null => {
-    const last = running ? live.app.sequence?.events.at(-1) : null;
-    return last && (last.kind === "failed" || last.kind === "recovery") ? last.message : null;
-  });
+  // What failed and is tried again, until it works or another target is tapped.
+  const trouble = $derived(running ? troubleOf(live.app.sequence?.events ?? []) : null);
   // Why the list's run ended by itself.
   const ended = $derived(isTourRun(run) && !running && run?.outcome === "failed" ? run.error : null);
 

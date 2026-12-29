@@ -1,7 +1,7 @@
 // A night's list in the client: targets gone to by hand, a tap each (docs/ux.md,
 // "By hand"), and what can be worked out without the page.
 
-import type { AppState, NightList, SkyVisibility, TourTarget } from "./types.ts";
+import type { AppState, NightList, SequenceEvent, SkyVisibility, TourTarget } from "./types.ts";
 
 export type TourBody = NonNullable<TourTarget["body"]>;
 export const TOUR_BODIES: readonly TourBody[] = [
@@ -77,6 +77,18 @@ function canonical(value: unknown): string {
     const entries = Object.entries(part).filter(([, one]) => one !== null && one !== undefined);
     return Object.fromEntries(entries.sort(([x], [y]) => (x < y ? -1 : 1)));
   });
+}
+
+// What a list's run has not got past: its last failure, or what was done about it, with
+// nothing that worked or another target since. A target given up for a while counts.
+export function troubleOf(events: Pick<SequenceEvent, "kind" | "message" | "data">[]): string | null {
+  for (const event of [...events].reverse()) {
+    if (event.kind === "failed" || event.kind === "recovery") return event.message;
+    if (event.kind === "target" && ["left_out", "none"].includes(String(event.data["why"]))) continue;
+    if (event.kind === "trigger" || event.kind === "skipped") continue;
+    return null;
+  }
+  return null;
 }
 
 const KIND = "nocs-night-list";

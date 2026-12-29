@@ -67,6 +67,7 @@ type JobFunction = Callable[[JobContext], Awaitable[Json]]
 
 class JobManager:
     def __init__(self, store: StateStore, keep_finished: int = KEEP_FINISHED) -> None:
+        self._closing = False
         self._store = store
         self._keep = keep_finished
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -195,7 +196,13 @@ class JobManager:
         if task is not None:
             await asyncio.wait({task})
 
+    @property
+    def closing(self) -> bool:
+        """nocsd is stopping: a job cancelled now was not cancelled by anyone."""
+        return self._closing
+
     async def close(self) -> None:
+        self._closing = True
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()

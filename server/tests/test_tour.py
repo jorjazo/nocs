@@ -2,7 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 """A night's list: kept, gone to by a tap, stacked without an end or left in the eyepiece."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -244,7 +244,7 @@ class Telescope:
     def __init__(self, tours: TourService, store: StateStore) -> None:
         self.jobs = JobManager(store)
         self.tours = tours
-        self.active = self.running_tour = self.parked = False
+        self.active = self.running_tour = self.takes_taps = self.parked = False
         self.refuse: Exception | None = None
         self.went: list[float] = []
         self.release = anyio.Event()
@@ -289,7 +289,7 @@ class Telescope:
     def start_tour(self, sequence: object) -> str:
         if self.refuse is not None:
             raise self.refuse
-        self.active = self.running_tour = True
+        self.active = self.running_tour = self.takes_taps = True
         return "run"
 
     def look_again(self) -> str:
@@ -358,3 +358,24 @@ async def test_a_refused_tap_changes_nothing(tmp_path: Path) -> None:
 
 def test_visitors_never_get_the_groups_name() -> None:
     assert "Perez" not in expand(night(SMC, name="Familia Perez")).model_dump_json()
+
+
+async def test_a_target_that_cannot_be_kept_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tours = service(tmp_path)
+    await tours.put(night(SMC, mode="eyepiece"))
+
+    def full(path: Path, data: str) -> None:
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("nocs.tour.service.write_atomic", full)
+        with pytest.raises(OSError, match="no space"):
+            await tours.select("a", "smc")
+    assert tours.current is None
+    assert tours.find("a", "smc")[1].visited is None
+    await tours.select("a", "smc")
+    await tours.clear(before=NIGHT - timedelta(minutes=1))
+    assert tours.current is not None  # sent there since
+    assert service(tmp_path).current is None  # a restart: nothing says it is still there

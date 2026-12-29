@@ -720,11 +720,11 @@ async def interrupted(tmp_path: Path, frames: int) -> CheckpointFile:
     service = service_on(tmp_path, store, jobs, rig, Recorder())
     service.put("m42", lrgb())
     rig.hold_from = frames + 1
-    job = service.start("m42")
+    service.start("m42")
     await until(lambda: rig.taken > frames)
     await anyio.sleep(0.05)  # the last frame's checkpoint is written
-    jobs.cancel(job)
-    await jobs.wait(job)
+    await jobs.close()
+    assert jobs.running(["sequence"]) == []
     return CheckpointFile(tmp_path / "data" / "sequence" / "run.json")
 
 
@@ -800,6 +800,7 @@ async def test_without_the_rig_or_after_three_restarts_only_the_end_runs(
         (timedelta(minutes=1), True, True),
         (timedelta(days=1), True, False),
         (timedelta(days=1), False, False),
+        (timedelta(minutes=2), False, True),
     ],
 )
 async def test_a_nights_list_goes_on_only_if_just_interrupted(
@@ -820,12 +821,13 @@ async def test_a_nights_list_goes_on_only_if_just_interrupted(
     rig = Rig(jobs, store)
     over: list[bool] = []
 
-    async def tour_over() -> None:
+    async def tour_over(before: datetime | None) -> None:
         over.append(True)
 
-    clock = SimpleNamespace(now=lambda: now[0])
+    clock = SimpleNamespace(now=lambda: now[0], known=known)
     if not known:
-        now[0] = left  # no clock of its own: it goes on from when it was switched off
+        # No clock of its own: it starts from any time, even one months ago.
+        now[0] = left if ago > timedelta(hours=1) else left - timedelta(days=60)
     connected: list[bool] = []
 
     def ready() -> bool:
@@ -846,6 +848,43 @@ async def test_a_nights_list_goes_on_only_if_just_interrupted(
         assert connected == ([] if known else [True])
     assert over == [True]
     assert file.load() is None
+
+
+async def test_a_run_started_while_the_rig_came_back_is_left_alone(tmp_path: Path) -> None:
+    await interrupted(tmp_path, frames=1)
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = Rig(jobs, store)
+    service = service_on(tmp_path, store, jobs, rig, Recorder())
+    rig.hold_from = 1
+
+    async def sleep(seconds: float) -> None:
+        if not service.active:
+            service.start("m42")  # the owner did not wait for the last device
+        await until(lambda: rig.taken > 0)
+
+    assert await service.recover(lambda: None, lambda: False, wait=4, poll=2, sleep=sleep) is None
+    assert service.active
+    assert CheckpointFile(tmp_path / "data" / "sequence" / "run.json").load() is not None
+    await jobs.close()
+
+
+async def test_a_run_the_user_cancels_is_over(tmp_path: Path) -> None:
+    """The mount's Stop cancels the job that holds it: nothing resumes it afterwards."""
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = Rig(jobs, store)
+    service = service_on(tmp_path, store, jobs, rig, Recorder())
+    service.put("m42", lrgb())
+    rig.hold_from = 2
+    job = service.start("m42")
+    await until(lambda: rig.taken > 1)
+    jobs.cancel(job)
+    await jobs.wait(job)
+    run = cast(dict[str, Json], store.get(("sequence", "run")))
+    assert (run["state"], run["outcome"]) == ("finished", "stopped")
+    assert CheckpointFile(tmp_path / "data" / "sequence" / "run.json").load() is None
+    assert "park" not in rig.calls
 
 
 async def test_a_run_of_a_deleted_sequence_is_forgotten(tmp_path: Path) -> None:
