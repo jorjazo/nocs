@@ -192,7 +192,8 @@ class Executor(Protocol):
     def focuser_temperature(self) -> float | None: ...
 
     def pier_side(self) -> str | None:
-        """The side of the pier the mount is on; ``None`` when it does not say."""
+        """The side of the pier the mount is on, ``unknown`` when it does not say; ``None``
+        when there is no mount to ask."""
         ...
 
     async def stop_tracking(self) -> None:
@@ -250,10 +251,14 @@ class Checkpoint(SequenceModel):
     meridian, it flips once the target crosses (ADR 0033)."""
     pointed: Target | None = None
     """That target."""
+    pointed_side: str | None = None
+    """The side of the pier the mount was on in its last frame of it before the meridian
+    (just pointed, it may still report the one it left). The flip leaves this one: a
+    centring in between may have crossed already."""
     unflipped: dict[str, str | None] = Field(default_factory=dict[str, str | None])
     """Targets whose flip was tried and is not known to have worked, by where they are,
-    with the side of the pier the mount was on before the first try: wherever it goes
-    meanwhile, pointed at one again it still has to flip."""
+    with the side of the pier to leave (None while the mount has not said one): wherever
+    it goes meanwhile, pointed at one again it still has to flip."""
     aimed: Target | None = None
     """What an ``aim`` found the camera framed: the target of containers naming none."""
     ending: bool = False
@@ -752,13 +757,27 @@ class Runner:
         return True
 
     async def _cross(self, action: Flip, target: Target) -> dict[str, Json] | None:
-        """One attempt at a flip: it worked when the mount left the side of the pier it was
-        on before the first one, which a try that failed later may have done already."""
+        """One attempt at a flip: it worked when the mount is not on the side of the pier
+        it had before the meridian, which a try that failed later may have left already."""
+        checkpoint, place = self._checkpoint, _place_of(target)
+        before = checkpoint.unflipped.get(place)
+        if before is None:
+            if place not in checkpoint.unflipped and checkpoint.pointed == target:
+                before = checkpoint.pointed_side
+            before = before or self._known_side()
+            checkpoint.unflipped[place] = before
+            await self._save()
         done = await self._executor.action(action, target)
-        before = self._checkpoint.unflipped.get(_place_of(target))
-        if before is not None and self._executor.pier_side() == before:
+        side = self._executor.pier_side()
+        if side == "unknown":
+            raise StepError("flip", "the mount does not say which side of the pier it is on")
+        if before is not None and side == before:
             raise StepError("flip", f"the mount is still on the {before} side of the pier")
         return done
+
+    def _known_side(self) -> str | None:
+        side = self._executor.pier_side()
+        return side if side != "unknown" else None
 
     async def _take_flats(self, action: Flats, path: PathKey) -> dict[str, Json]:
         """One attempt at a flats step: each flat kept counts in its progress and the
@@ -853,6 +872,9 @@ class Runner:
                 row_count += scheduled.choice.done[index]
                 await self._count(scheduled.choice, index)
             focus = self._checkpoint.focus
+            past = self._minutes_past(target)
+            if past is not None and past < 0 and (side := self._known_side()) is not None:
+                self._checkpoint.pointed_side = side
             focus.frames += 1
             self._checkpoint.since_dither += 1
             self._checkpoint.since_recenter += 1
@@ -1026,11 +1048,6 @@ class Runner:
             return True
         self._waiting_meridian = False
         self._event(EventKind.TRIGGER, f"flip: {ha:+.1f} min past the meridian", path)
-        assert target is not None
-        unflipped = self._checkpoint.unflipped
-        if _place_of(target) not in unflipped:
-            unflipped[_place_of(target)] = self._executor.pier_side()
-            await self._save()
         self._flipping = True
         try:
             await self._action(trigger.flip, tuple(path.split(".")), target)
@@ -1061,6 +1078,7 @@ class Runner:
             # Not proof of the other side of the pier: flip, and guard, as before.
             ha = min(ha, -1 / 3600)
         checkpoint.pointed_ha = ha
+        checkpoint.pointed_side = None
         checkpoint.pointed = target
         self._guarded = False
 

@@ -1042,6 +1042,39 @@ async def test_a_flip_is_asked_again_when_the_mount_did_not_cross_or_a_cloud_cam
     assert [e.data["kind"] for e in events if e.kind is EventKind.FAILED] == ["solve"]
 
 
+async def test_the_side_to_leave_is_the_one_before_the_meridian() -> None:
+    # A centring crossed before the flip was due: the flip finds it done.
+    rig = Rig()
+    rig.side = "west"
+    rig.on_frame = lambda n: setattr(rig, "side", "east") if n == 3 else None
+    sequence = flipping(before_the_meridian(2), row("L", 12))
+    assert await at_site(sequence, rig).run() is Outcome.COMPLETED
+    assert rig.calls.count("flip") == 1
+    # Just pointed, the mount still says the side it left: a flip is no less one.
+    rig = Rig()
+    rig.side = "east"
+    rig.on_frame = lambda n: setattr(rig, "side", "west") if n == 1 else None
+    rig.on_flip = lambda _: setattr(rig, "side", "east")
+    sequence = flipping(before_the_meridian(2), row("L", 12))
+    assert await at_site(sequence, rig).run() is Outcome.COMPLETED
+    assert rig.calls.count("flip") == 1
+    # One that never says its side cannot show that it crossed.
+    rig = Rig()
+    rig.side = "unknown"
+    assert await at_site(sequence, rig).run() is Outcome.FAILED
+    # The mount says nothing as the flip comes due, then does not cross: not a flip.
+    rig = Rig()
+    rig.side = "west"
+    rig.on_frame = lambda n: setattr(rig, "side", "unknown") if n == 3 else None
+    rig.errors["flip"] = [StepError("device", "no answer")]
+    rig.on_flip = lambda n: setattr(rig, "side", "west") if n == 2 else None
+    sequence = twice(before_the_meridian(2), row("L", 12))
+    sequence.recovery["device"] = Policy(retries=2)
+    assert await at_site(sequence, rig).run() is Outcome.COMPLETED
+    first = rig.calls.index("flip")
+    assert not [c for c in rig.calls[first:] if c.startswith("L ")]
+
+
 async def test_a_tap_or_a_restart_does_not_forget_a_flip_that_failed() -> None:
     """The run is left between two tries, as a tap on a list's target leaves it, and goes
     on from its checkpoint: pointed at again, the target still has to flip."""
