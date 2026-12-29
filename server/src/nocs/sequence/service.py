@@ -417,16 +417,26 @@ class SequenceService:
         self._record = send
         outcome = Outcome.FAILED
         try:
-            if parts.masters is not None:
-                parts.masters.forget()
-            if parts.stacking is not None:
-                await parts.stacking.hold(True)
-            if sequence_id != TOUR_ID:
-                await self._end_tour()  # an eyepiece's list the telescope leaves now
             async with anyio.create_task_group() as group:
                 group.start_soon(self._write, receive, sequence_id, sequence, runner)
                 try:
+                    if parts.masters is not None:
+                        parts.masters.forget()
+                    if parts.stacking is not None:
+                        await parts.stacking.hold(True)
+                    if sequence_id != TOUR_ID:
+                        await self._end_tour()  # an eyepiece's list the telescope leaves now
                     outcome = await runner.run()
+                except asyncio.CancelledError:
+                    if not self._jobs.closing:  # by the user, not nocsd stopping: it is over
+                        runner.abandon(Outcome.STOPPED)
+                    raise
+                except Exception as e:
+                    # Not a step that failed, which the runner deals with: something broke.
+                    # Over and said so, or it would look as if it went on.
+                    log.exception("sequence %s broke", sequence_id)
+                    runner.abandon(Outcome.FAILED, _said(e))
+                    raise
                 finally:
                     self._record = None
                     send.close()
@@ -435,21 +445,16 @@ class SequenceService:
                 error = runner.status()["error"] if outcome is Outcome.FAILED else None
                 await self._end_tour(why=str(error) if error is not None else None)
         except asyncio.CancelledError:
-            if not self._jobs.closing:  # by the user, not nocsd stopping: it is over
-                runner.abandon(Outcome.STOPPED)
+            if not self._jobs.closing:
                 self._clear_checkpoint()
                 if sequence_id == TOUR_ID:
                     await self._end_tour()
             raise
         except Exception as e:
-            # Not a step that failed, which the runner deals with: something broke. Over
-            # and said so, or it would look as if it went on.
-            log.exception("sequence %s broke", sequence_id)
-            outcome, error = Outcome.FAILED, _said(e)
-            runner.abandon(outcome, error)
+            outcome = Outcome.FAILED
             self._clear_checkpoint()
             if sequence_id == TOUR_ID:
-                await self._end_tour(why=error)
+                await self._end_tour(why=_said(e))
         finally:
             if parts.guiding is not None:
                 parts.guiding.guide_under(None)
@@ -475,7 +480,18 @@ class SequenceService:
         sequence: Sequence,
         runner: Runner,
     ) -> None:
-        """Keep the run and its events in the catalog; a catalog that fails costs only that."""
+        """Keep the run and its events in the catalog; a catalog that fails costs only that.
+        A run that is cancelled or breaks is kept to its end too."""
+        with anyio.CancelScope(shield=True):
+            await self._keep(events, sequence_id, sequence, runner)
+
+    async def _keep(
+        self,
+        events: MemoryObjectReceiveStream[Event],
+        sequence_id: str,
+        sequence: Sequence,
+        runner: Runner,
+    ) -> None:
         recorder = self._recorder
         checkpoint = runner.checkpoint
         session = Session(

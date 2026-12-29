@@ -8,6 +8,7 @@ target. A list that stacks runs as the sequence ``tour`` (paused through
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -22,7 +23,7 @@ from nocs.devices import Coordinates, Location
 from nocs.finder import FinderOptions, FinderService
 from nocs.jobs import JobManager
 from nocs.mount.coords import jnow_to_j2000
-from nocs.mount.service import MountService
+from nocs.mount.service import MountNotReadyError, MountService
 from nocs.pointing import CenteringService, CenterOptions
 from nocs.pointing.eyepiece import EyepieceService
 from nocs.sequence.service import SequenceService
@@ -67,9 +68,13 @@ def tour_router(
                 status.HTTP_409_CONFLICT, "the telescope is on that target: stop it first"
             )
         await _kept(tours().put(body))
+        now = tours().current
         if (
             current is not None
             and followed
+            # Another tap meanwhile goes to its own target already.
+            and now is not None
+            and (now[0].id, now[1].id) == (list_id, current[1].id)
             and body.mode == "stack"
             and _taken_as(current[1]) != _taken_as(body.target(current[1].id))
         ):
@@ -206,7 +211,8 @@ def tour_router(
     async def stop() -> Response:  # pyright: ignore[reportUnusedFunction]
         """Follow the list no more: the stack is saved, or the way to the target ends where
         the telescope is. The mount goes on tracking, unless a slew was cut short: it may
-        not track then. Refused while the mount does not confirm that it stopped."""
+        not track then. Refused while the mount does not confirm that it stopped, unless it
+        is not connected any more: there is nothing to ask then."""
         async with turn:
             current = tours().current
             sequences().forget_interrupted_tour()
@@ -226,7 +232,7 @@ def tour_router(
                 "the mount does not confirm that it stopped: look at it, and stop it again",
             )
         if mount().not_stopped is not None:
-            with solver_errors():
+            with solver_errors(), contextlib.suppress(MountNotReadyError):
                 await mount().abort()
 
     @router.post("/eyepiece", status_code=status.HTTP_202_ACCEPTED)

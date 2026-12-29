@@ -2,10 +2,12 @@
 
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import anyio
 import pytest
+from fakes import FakeClient
+from test_mount import MotionDriver, define_mount, slewing
 from test_sequence_service import Rig, until
 from test_tour import DIAGUITAS, SMC, TUC, night
 
@@ -129,6 +131,25 @@ async def test_the_mounts_stop_ends_the_list(evening: Evening) -> None:
     await evening.tours.delete("a")
 
 
+async def test_stop_waits_for_the_mount_a_run_was_moving(evening: Evening) -> None:
+    client = FakeClient()
+    define_mount(client)
+    driver = client.responder = MotionDriver(client)
+    mount = await slewing(client, evening.jobs)
+    driver.slow_abort, driver.fail_abort = 0.05, True
+
+    async def center(context: Any, ra: float, dec: float, *_: object, **__: object) -> Any:
+        return await mount.slew(context, ra, dec, force=True)
+
+    evening.rig.center = center  # type: ignore[method-assign]
+    job = await evening.start()
+    await until(lambda: any(name == "EQUATORIAL_EOD_COORD" for _, name, _ in client.sent))
+    evening.service.stop(run_end=False, now=True)
+    await evening.jobs.wait(job)
+    assert driver.aborted == 1
+    assert mount.not_stopped is not None  # what /tour/stop looks at
+
+
 async def test_a_list_that_stops_by_itself_says_why(evening: Evening) -> None:
     async def full(*args: object, **kwargs: object) -> object:
         raise StorageError("the drive is full")
@@ -136,4 +157,10 @@ async def test_a_list_that_stops_by_itself_says_why(evening: Evening) -> None:
     evening.rig.capture = full  # type: ignore[assignment]
     await evening.jobs.wait(await evening.start())
     assert evening.tours.current is None
-    assert evening.store.get(("tour", "ended")) == {"list": "a", "why": "the drive is full"}
+    ended = {"list": "a", "why": "the drive is full"}
+    assert evening.store.get(("tour", "ended")) == ended
+    # A tap that is refused leaves it said.
+    undo = await evening.tours.select("a", "tuc")
+    assert evening.store.get(("tour", "ended")) is None
+    await undo()
+    assert evening.store.get(("tour", "ended")) == ended

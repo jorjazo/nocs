@@ -907,8 +907,8 @@ async def test_a_run_that_breaks_is_over_and_says_so(
 ) -> None:
     store = StateStore()
     jobs = JobManager(store)
-    rig = Rig(jobs, store)
-    service = service_on(tmp_path, store, jobs, rig, Recorder())
+    rig, recorder = Rig(jobs, store), Recorder()
+    service = service_on(tmp_path, store, jobs, rig, recorder)
     service.put("m42", lrgb())
 
     async def broken(self: Runner) -> None:
@@ -922,9 +922,32 @@ async def test_a_run_that_breaks_is_over_and_says_so(
     run = cast(dict[str, Json], store.get(("sequence", "run")))
     assert (run["state"], run["outcome"], run["error"]) == ("finished", "failed", "a bug")
     assert store.get(("jobs", job, "error")) == "a bug"
+    assert recorder.ended == [(1, "failed", "a bug")]  # nor does its report go on
+    assert recorder.events[-1].kind == "ended"
     assert not service.active
     await jobs.wait(service.start("m42"))  # and another one may start
     assert store.get(("sequence", "run", "outcome")) == "completed"
+
+
+async def test_a_cancelled_run_is_over_in_its_report_but_not_when_nocsd_stops(
+    tmp_path: Path,
+) -> None:
+    for closing in (False, True):
+        store = StateStore()
+        jobs = JobManager(store)
+        rig, recorder = Rig(jobs, store), Recorder()
+        service = service_on(tmp_path, store, jobs, rig, recorder)
+        service.put("m42", lrgb())
+        rig.hold_from = 2
+        job = service.start("m42")
+        await until(lambda rig=rig: rig.taken == 2)
+        if closing:
+            await jobs.close()
+        else:
+            jobs.cancel(job)
+            await jobs.wait(job)
+        assert recorder.ended == ([] if closing else [(1, "stopped", None)])
+        assert "frame" in [e.kind for e in recorder.events]
 
 
 async def test_a_run_started_while_the_rig_came_back_is_left_alone(tmp_path: Path) -> None:

@@ -86,6 +86,7 @@ function canonical(value: unknown): string {
 // nothing that worked or another target since. A target given up for a while counts.
 export function troubleOf(events: Pick<SequenceEvent, "kind" | "message" | "data">[]): string | null {
   for (const event of [...events].reverse()) {
+    if (event.data["goes_on"]) continue; // told, but nothing the run has to get past
     if (event.kind === "failed" || event.kind === "recovery") return event.message;
     if (event.kind === "target" && ["left_out", "none"].includes(String(event.data["why"]))) continue;
     if (event.kind === "trigger" || event.kind === "skipped") continue;
@@ -97,7 +98,7 @@ export function troubleOf(events: Pick<SequenceEvent, "kind" | "message" | "data
 // Until when the run leaves its target alone, given up for a while; null: it does not.
 export function leftUntil(events: Pick<SequenceEvent, "kind" | "data">[]): string | null {
   for (const event of [...events].reverse()) {
-    if (event.kind === "recovery" || (event.kind === "target" && event.data["why"] === "none")) continue;
+    if (event.kind === "recovery" || event.data["goes_on"] || (event.kind === "target" && event.data["why"] === "none")) continue;
     const until = event.data["until"];
     return event.kind === "target" && event.data["why"] === "left_out" && typeof until === "string" ? until : null;
   }

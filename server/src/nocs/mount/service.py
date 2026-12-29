@@ -201,10 +201,10 @@ class MountService:
         self._changes: set[anyio.Event] = set()
         """Set when a property the state shows changes (``settle``)."""
         self._sun_acknowledged: datetime | None = None
-        self.not_stopped: str | None = None
-        """Why the mount may still be moving after its last slew was cancelled: the abort
-        failed. ``abort`` tries again."""
         """When the owner acknowledged the Sun's warning."""
+        self.not_stopped: str | None = None
+        """Why the mount may still be moving after its last slew was cancelled: it has not
+        confirmed the abort. ``abort`` tries again."""
         self._body_rate: str | None = None
         """The tracking rate that a body's (``track_body``) replaced, to put back."""
 
@@ -472,8 +472,7 @@ class MountService:
         job = self._jobs.job_holding(RESOURCE)
         if job is not None:
             self._jobs.cancel(job)  # the job aborts the slew itself as well
-        await self.mount().abort()
-        self.not_stopped = None
+        await self._abort(self.mount())
 
     async def send_time(self) -> None:
         """Set the mount's clock from the time NOCS trusts."""
@@ -628,12 +627,24 @@ class MountService:
         try:
             await motion
         except asyncio.CancelledError:
-            try:
-                await asyncio.shield(mount.abort())
-            except (DeviceError, ConnectionError) as e:
-                log.error("%s: abort after cancelling failed: %s", mount.name, e)
-                self.not_stopped = str(e) or type(e).__name__
+            # Both shields: a sequence's step is cancelled by an anyio scope, which insists
+            # until the task ends; a job by its task, which anyio's own does not stop.
+            with anyio.CancelScope(shield=True):
+                try:
+                    await asyncio.shield(self._abort(mount))
+                except (DeviceError, ConnectionError) as e:
+                    log.error("%s: abort after cancelling failed: %s", mount.name, e)
             raise
+
+    async def _abort(self, mount: Mount) -> None:
+        """Stop the mount. ``not_stopped`` until it confirms it, even if nobody waits."""
+        self.not_stopped = f"{mount.name} has not confirmed that it stopped"
+        try:
+            await mount.abort()
+        except (DeviceError, ConnectionError) as e:
+            self.not_stopped = str(e) or type(e).__name__
+            raise
+        self.not_stopped = None
 
     def _check_horizon(self, ra: float, dec: float, force: bool) -> None:
         site = self._site()

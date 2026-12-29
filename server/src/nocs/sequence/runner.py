@@ -95,6 +95,8 @@ FRAME_OVERHEAD = 3.0
 GUARD_POLL = 30.0
 GUARD_MARGIN = 15.0
 """Minutes past the flip point after which the meridian guard stops tracking (ADR 0033)."""
+GOES_ON: dict[str, Json] = {"kind": "storage", "goes_on": True}
+"""Data of a failure to write what the run does not need: it is told, and it goes on."""
 SAVE_WAITING = timedelta(minutes=5)
 """How often a run that waits for a target says in its checkpoint that it is alive."""
 SKIP_TARGET = timedelta(minutes=15)
@@ -824,7 +826,7 @@ class Runner:
             data = await self._executor.plan_ended(plan, list(progress.frames))
         except Exception as e:
             log.warning("sequence %s: after plan %s: %s", self._sequence.name, path, e)
-            self._event(EventKind.FAILED, f"after the frames: {e}", path, {"kind": "storage"})
+            self._event(EventKind.FAILED, f"after the frames: {e}", path, GOES_ON)
             return
         if data:
             self._event(EventKind.ACTION, "kept", path, data)
@@ -1102,7 +1104,10 @@ class Runner:
                 ha = self._minutes_past(self._checkpoint.pointed)
             except ValueError:
                 continue
-            if ha is None or ha <= after + GUARD_MARGIN or self._guarded:
+            if ha is None or ha <= after + GUARD_MARGIN:
+                refused = False  # the next one is another refusal, to be said
+                continue
+            if self._guarded:
                 continue
             self._guarded = True
             message = f"{ha:.0f} min past the meridian without a flip: tracking stopped"
@@ -1377,7 +1382,7 @@ class Runner:
             log.warning("sequence %s: %s", self._sequence.name, message)
             if not self._uncounted:
                 self._uncounted = True
-                self._event(EventKind.FAILED, message, self._current, {"kind": "storage"})
+                self._event(EventKind.FAILED, message, self._current, GOES_ON)
 
     def _left_out(self, now: datetime) -> set[str]:
         for target in [t for t, until in self._skipped.items() if until <= now]:
@@ -1530,7 +1535,7 @@ class Runner:
             if not self._unsaved:
                 self._unsaved = True
                 message = f"cannot keep where the run is, to go on after a restart: {e}"
-                self._event(EventKind.FAILED, message, self._current, {"kind": "storage"})
+                self._event(EventKind.FAILED, message, self._current, GOES_ON)
         else:
             self._unsaved = False
 

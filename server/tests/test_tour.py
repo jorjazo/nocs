@@ -25,6 +25,7 @@ from nocs.devices import Coordinates, DeviceError, Location
 from nocs.finder import FinderOptions, FinderService
 from nocs.jobs import JobContext, JobManager
 from nocs.mount.coords import jnow_to_j2000
+from nocs.mount.service import MountNotReadyError
 from nocs.pointing import CenteringService
 from nocs.pointing.eyepiece import EyepieceService
 from nocs.sequence import Event, EventKind, Outcome, Runner, StepError
@@ -590,6 +591,12 @@ async def test_stop_is_not_done_until_the_mount_is(
         assert (await client.post("/api/tour/stop")).status_code == 204
         assert telescope.calls.count("abort") == 2
         assert tours.current is None
+        # Its connection was lost on the way: nothing to ask, and the list is let go.
+        await tours.select("a", "smc")
+        telescope.not_stopped = "no answer"
+        telescope.refuse = MountNotReadyError("the mount is not connected")
+        assert (await client.post("/api/tour/stop")).status_code == 204
+        assert tours.current is None
 
 
 async def test_the_telescope_does_not_go_where_the_list_cannot_say(
@@ -611,7 +618,9 @@ async def test_the_telescope_does_not_go_where_the_list_cannot_say(
         assert tours.current is None
 
 
-async def test_a_change_to_the_target_being_stacked_counts_at_once(tmp_path: Path) -> None:
+async def test_a_change_to_the_target_being_stacked_counts_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store = StateStore()
     tours = service(tmp_path, store)
     await tours.put(night(SMC, TUC))
@@ -629,6 +638,17 @@ async def test_a_change_to_the_target_being_stacked_counts_at_once(tmp_path: Pat
         assert telescope.calls == []  # nothing of the one it is on
         # Even while it waits to try again what the gain made fail; a pause stays.
         await keep({**SMC, "gain": 100}, TUC)
+        assert telescope.calls == ["look, paused or not"]
+
+        # Tapped elsewhere while it is written: that target is not started again.
+        put = tours.put
+
+        async def and_a_tap(kept: NightList) -> None:
+            await put(kept)
+            await tours.select("a", "tuc")
+
+        monkeypatch.setattr(tours, "put", and_a_tap)
+        await keep({**SMC, "gain": 200}, TUC)
         assert telescope.calls == ["look, paused or not"]
     await telescope.jobs.close()
 

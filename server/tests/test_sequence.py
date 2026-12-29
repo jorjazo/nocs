@@ -1177,6 +1177,48 @@ async def test_a_mount_that_refuses_to_stop_is_asked_until_it_does() -> None:
     assert ["tracking on" in m for m in said] == [True, False]
 
 
+async def test_the_guard_says_every_refusal_once() -> None:
+    rig = Rig()
+    events: list[Event] = []
+
+    async def stop_tracking() -> None:
+        raise StepError("device", "no answer")
+
+    rig.stop_tracking = stop_tracking
+
+    async def guard_sleep(seconds: float) -> None:
+        await anyio.sleep(0.001)
+
+    runner = Runner(
+        flipping(before_the_meridian(2), row("L", 3)),
+        rig,
+        now=rig.now,
+        sleep=rig.sleep,
+        place=lambda: DIAGUITAS,
+        on_event=events.append,
+        guard_sleep=guard_sleep,
+    )
+    rig.on_frame = lambda n: runner.pause() if n == 1 else None
+
+    def said() -> int:
+        return sum(e.kind is EventKind.RECOVERY for e in events)
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(runner.run)
+            while runner.state is not RunState.PAUSED:
+                await anyio.lowlevel.checkpoint()
+            for times in (1, 2):
+                rig.time += timedelta(minutes=30)
+                while said() < times:  # noqa: ASYNC110 (a fake rig, no event to wait on)
+                    await anyio.sleep(0.001)
+                await anyio.sleep(0.01)
+                assert said() == times
+                rig.time -= timedelta(minutes=30)  # as with another target, before its own
+                await anyio.sleep(0.01)
+            runner.stop(run_end=False, now=True)
+
+
 async def test_a_checkpoint_that_cannot_be_written_does_not_end_the_run() -> None:
     rig = Rig()
     events: list[Event] = []
@@ -1195,7 +1237,7 @@ async def test_a_checkpoint_that_cannot_be_written_does_not_end_the_run() -> Non
     assert await runner.run() is Outcome.COMPLETED
     assert len(frames(rig)) == 3
     [said] = [e for e in events if e.kind is EventKind.FAILED]
-    assert said.data["kind"] == "storage"
+    assert said.data == {"kind": "storage", "goes_on": True}
     assert "no space left" in said.message
 
 

@@ -91,12 +91,17 @@ test("what fails is said until something works or another target is taken", () =
   assert.equal(troubleOf([failed, event("frame", "2")]), null);
   assert.equal(troubleOf([failed, event("trigger", "flip: 6 min past")]), "no stars");
   assert.equal(troubleOf([failed, event("recovery", "tracking stopped")]), "tracking stopped");
+  // A checkpoint that could not be written stops nothing.
+  const unsaved = event("failed", "cannot keep where the run is", { kind: "storage", goes_on: true });
+  assert.equal(troubleOf([event("frame", "1"), unsaved]), null);
+  assert.equal(troubleOf([failed, unsaved]), "no stars");
 });
 
 test("a target given up says until when it is left alone", () => {
   const event = (kind: string, data = {}) => ({ kind, data }) as unknown as SequenceEvent;
   const left = event("target", { why: "left_out", until: "2026-12-29T02:15:00Z" });
   assert.equal(leftUntil([left, event("target", { why: "none" }), event("recovery")]), "2026-12-29T02:15:00Z");
+  assert.equal(leftUntil([left, event("failed", { goes_on: true })]), "2026-12-29T02:15:00Z");
   assert.equal(leftUntil([left, event("target", { why: "asked" })]), null);
   assert.equal(leftUntil([event("failed")]), null);
 });

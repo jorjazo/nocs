@@ -147,10 +147,10 @@ class TourService:
         """The telescope goes to this target now; what undoes it, for a way there that is
         refused."""
         _, target = self.find(list_id, target_id)
-        before = (self._file.current, self._taps, target.visited)
+        before = (self._file.current, self._taps, self._ended, target.visited)
 
         async def undo() -> None:
-            self._file.current, self._taps, visited = before
+            self._file.current, self._taps, self._ended, visited = before
             night = self.get(list_id)
             if (undone := night.target(target_id) if night is not None else None) is not None:
                 undone.visited = visited
@@ -164,7 +164,7 @@ class TourService:
         try:
             await self._save()
         except OSError:
-            self._file.current, self._taps, target.visited = before
+            self._file.current, self._taps, self._ended, target.visited = before
             self._publish()
             raise
         return undo

@@ -333,7 +333,7 @@ left for a while, the guard stops the tracking meanwhile, and it still has to fl
 is taken again. After a restart it goes on only when it was interrupted less than
 15 minutes ago: a box switched off at the end of the night does not move the telescope the
 next time. Stop is answered once the mount confirms that it stopped, and refused, with the
-list still followed, while it does not. A list for the eyepiece runs no sequence: each tap is a go to
+list still followed, while it does not (unless the mount is not connected any more). A list for the eyepiece runs no sequence: each tap is a go to
 and centre (the finder for the Moon), after which nothing holds the mount.
 
 Explore, Sequences, Plan and Video exclude each other: Explore and Video take no
