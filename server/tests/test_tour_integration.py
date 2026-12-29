@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from owner import pair_owner
 from sites import use_site
+from test_pointing_integration import clear_alignment
 
 from nocs.api import create_app
 from nocs.config import Settings
@@ -78,11 +79,14 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
             json={"crop": "full", "binning": 1, "frame_type": "light"},
         )
         assert response.status_code in (200, 202, 204), response.text
+        # Each centring and each mark syncs, which adds to the simulator's alignment.
+        clear_alignment(client)
         try:
             yield client
         finally:
             client.post("/api/tour/stop")
             client.post("/api/mount/abort")
+            clear_alignment(client)
 
 
 def target(target_id: str, az: float) -> dict[str, Any]:
@@ -141,11 +145,14 @@ def test_the_eyepiece_is_taught_once(api: TestClient) -> None:
     assert response.status_code == 202, response.text
     wait(api, finished(response.json()["job"]))
     assert state(api)["centering"]["state"] == "succeeded", state(api)["centering"]
+    clear_alignment(api)  # a sync before would pull this short way back
     # By hand, to the eyepiece: the camera ends up a quarter of a degree away.
     aside = {"frame": "j2000", "ra": first["ra"], "dec": first["dec"] + 0.25}
     response = api.post("/api/mount/goto", json=aside)
     assert response.status_code == 202, response.text
     wait(api, finished(response.json()["job"]))
+    # The stand-in solves where the mount says it is, which follows at its next poll.
+    wait(api, lambda s: abs(s["mount"]["dec_j2000"] - aside["dec"]) < 0.03, timeout=10)
     body = {"name": "One", "ra": first["ra"], "dec": first["dec"]}
     response = api.post("/api/eyepiece", json=body)
     assert response.status_code == 202, response.text
