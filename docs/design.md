@@ -328,7 +328,8 @@ the frame in progress. Each target gets a new live stack, which is saved when it
 its frames are not, unless the list says so. It does not focus on its own, and whatever
 fails (clouds, a solve, guiding, a device) is tried again every 30 s until it works or
 another target is tapped. Only a meridian flip has a few tries: after them the target is
-left for a while, and the guard stops the tracking meanwhile. After a restart it goes on only when it was interrupted less than
+left for a while, the guard stops the tracking meanwhile, and it still has to flip when it
+is taken again. After a restart it goes on only when it was interrupted less than
 15 minutes ago: a box switched off at the end of the night does not move the telescope the
 next time. A list for the eyepiece runs no sequence: each tap is a go to
 and centre (the finder for the Moon), after which nothing holds the mount.
