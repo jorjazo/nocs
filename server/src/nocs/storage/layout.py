@@ -17,7 +17,7 @@ TYPE_FOLDERS = {
     "flat": "Flat",
     "bias": "Bias",
     "stack": "Stack",  # live stacks (ADR 0039), by target and filter as lights
-    "timelapse": "Timelapse",  # a sequence's timelapse as an MP4, by target
+    "timelapse": "Timelapse",  # a sequence's timelapse as an MP4, by target and filter
     # A sequence group's master (``nocs.calibration.groups``); flats' by filter.
     "master_dark": "Master",
     "master_bias": "Master",

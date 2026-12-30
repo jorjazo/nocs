@@ -445,11 +445,12 @@ class SequenceService:
         except asyncio.CancelledError:
             if not self._jobs.closing:
                 with anyio.CancelScope(shield=True):
-                    await runner.keep_timelapse()
+                    await runner.keep_timelapses()
                 await self._over(sequence_id)
             raise
         except Exception as e:
             outcome = Outcome.FAILED
+            await runner.keep_timelapses()
             await self._over(sequence_id, why=_said(e))
         finally:
             if parts.guiding is not None:

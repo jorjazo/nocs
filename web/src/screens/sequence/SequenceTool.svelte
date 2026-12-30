@@ -4,6 +4,8 @@
   // frame in progress, what was framed, the latest events, and the way to configure
   // the sequence. Folded, its icon keeps a dot in the run's tone.
   import Chip, { type Tone } from "../../components/Chip.svelte";
+  import { discardVideo, retryVideo } from "../../lib/api";
+  import { errorText } from "../../lib/errors";
   import { formatBytes, formatDuration, formatPlain, formatSeconds, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { href } from "../../lib/router.svelte";
@@ -42,6 +44,16 @@
   const s = $derived(t.sequence);
   const locale = $derived(i18n.locale);
   const active = $derived(isActive(run));
+
+  let videoError = $state<string | null>(null);
+  async function act(on: (id: string) => Promise<void>, id: string): Promise<void> {
+    videoError = null;
+    try {
+      await on(id);
+    } catch (e) {
+      videoError = errorText(e, t);
+    }
+  }
 
   type Shown = keyof typeof t.session.states;
   const shown = $derived<Shown | null>(run ? (run.state === "finished" ? (run.outcome ?? "completed") : run.state) : null);
@@ -119,13 +131,22 @@
       </p>
     {:else if videos?.away}
       <p class="muted small">{s.videoAway(videos.away)}</p>
-    {:else if videos?.error}
-      <p class="error small">{s.videoFailed(videos.error.target ?? s.timelapse, videos.error.message)}</p>
     {/if}
+    {#each videos?.failed ?? [] as video (video.id)}
+      <div class="failed">
+        <p class="error small">{s.videoFailed(video.target ?? s.timelapse, video.message)}</p>
+        <button type="button" class="link small" onclick={() => void act(retryVideo, video.id)}>{s.videoRetry}</button>
+        <button type="button" class="link small" onclick={() => void act(discardVideo, video.id)}>{s.videoDiscard}</button>
+      </div>
+    {/each}
+    {#if videoError}<p class="error small" role="alert">{videoError}</p>{/if}
     {#if videos?.last}
       <a class="link small" href={videos.last.url} download>
         {s.videoReady(videos.last.target ?? s.timelapse, formatBytes(videos.last.size, locale))}
       </a>
+      {#if videos.last.frames < videos.last.asked}
+        <p class="warning small">{s.videoShort(videos.last.frames, videos.last.asked)}</p>
+      {/if}
     {/if}
     {#if recent.length && run}
       <ol class="events" aria-label={s.events}>
@@ -156,6 +177,19 @@
   }
   .error {
     color: var(--error);
+  }
+  .warning {
+    color: var(--warning);
+  }
+  .failed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+  }
+  .failed p {
+    flex: 1 1 100%;
+    overflow-wrap: anywhere;
   }
   .rows,
   .events {
@@ -201,5 +235,12 @@
     color: var(--accent);
     font-weight: 600;
     text-decoration: none;
+  }
+  button.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    cursor: pointer;
   }
 </style>

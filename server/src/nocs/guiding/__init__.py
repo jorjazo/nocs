@@ -6,6 +6,7 @@ from nocs.guiding.service import (
     GuidingError,
     GuidingNotReadyError,
     GuidingService,
+    NotSettledError,
     SettingsStatus,
     Settle,
 )
@@ -17,6 +18,7 @@ __all__ = [
     "GuidingError",
     "GuidingNotReadyError",
     "GuidingService",
+    "NotSettledError",
     "Phd2Client",
     "Phd2ConnectionError",
     "Phd2Error",

@@ -7,8 +7,10 @@ hour east of the meridian now: the mount refuses targets below the horizon, and
 autofocus needs its stars.
 """
 
+import itertools
 import json
 import os
+import shutil
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -406,3 +408,48 @@ def test_a_restarted_nocsd_finishes_the_run(restartable: tuple[Settings, dict[st
             response = client.post("/api/mount/goto", json=goto)
             if response.status_code == 202:
                 wait(client, finished(response.json()["job"]))
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_a_timelapse_waits_between_frames_and_leaves_a_video(api: TestClient) -> None:
+    assert api.put("/api/stack", json={"on": True}).status_code == 204
+    template = {
+        "name": "Lapse",
+        "groups": [
+            {
+                "frame_type": "light",
+                "exposure": 0.5,
+                "count": 4,
+                "delay": 3,
+                "timelapse": {"video": True, "fps": 10},
+            }
+        ],
+        "start_at_dusk": False,
+        "until_dawn": False,
+        "min_altitude": None,
+        "cooling": "off",
+        "focus": None,
+        "end": {"park": False, "warm": False},
+    }
+    try:
+        assert api.put("/api/sequences/lapse/template", json=template).status_code == 204
+        response = api.post("/api/sequences/lapse/start")
+        assert response.status_code == 202, response.text
+        wait(api, finished(response.json()["job"]))
+        ended = state(api)
+        assert ended["sequence"]["run"]["outcome"] == "completed", ended["sequence"]
+        assert ended["stack"]["stacks"] == 0
+        assert ended["stack"]["current"] is None
+        wait(api, lambda s: s["timelapse"]["last"] is not None or s["timelapse"]["failed"])
+        videos = state(api)["timelapse"]
+        assert videos["failed"] == []
+        assert (videos["last"]["frames"], videos["last"]["asked"]) == (4, 4)
+        frames = [f for f in api.get("/api/frames").json() if f["frame_type"] == "light"][:4]
+        starts = sorted(datetime.fromisoformat(f["started"]) for f in frames)
+        apart = [(b - a).total_seconds() for a, b in itertools.pairwise(starts)]
+        assert all(3.3 < gap < 5 for gap in apart), apart
+        [video] = [f for f in api.get("/api/frames").json() if f["frame_type"] == "timelapse"]
+        assert api.get(video["video_url"]).content[4:8] == b"ftyp"
+    finally:
+        api.put("/api/stack", json={"on": False})

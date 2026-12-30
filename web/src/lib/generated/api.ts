@@ -3867,20 +3867,20 @@ export interface TailscaleHttps {
  */
 export interface TimelapseState {
   /**
-   * Why those waiting cannot be made: their drive is away.
+   * Why one of those cannot be made now: its drive is away.
    */
   away: string | null;
   building: TimelapseBuild | null;
   /**
-   * The latest that could not be made.
+   * Kept until tried again or discarded.
    */
-  error: TimelapseError | null;
+  failed: TimelapseFailure[];
   /**
    * The latest made since nocsd started.
    */
   last: TimelapseVideo | null;
   /**
-   * Videos to make after that one.
+   * Videos to make besides that one.
    */
   waiting: number;
 }
@@ -3898,17 +3898,33 @@ export interface TimelapseBuild {
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
- * via the `definition` "TimelapseError".
+ * via the `definition` "TimelapseFailure".
  */
-export interface TimelapseError {
+export interface TimelapseFailure {
+  frames: number;
+  /**
+   * To try it again or discard it (``/api/timelapse/{id}``).
+   */
+  id: string;
+  /**
+   * Why it could not be made.
+   */
   message: string;
   target: string | null;
+  /**
+   * UTC, ISO 8601.
+   */
+  time: string | null;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "TimelapseVideo".
  */
 export interface TimelapseVideo {
+  /**
+   * Frames taken: more than ``frames`` when some were left out.
+   */
+  asked: number;
   fps: number;
   /**
    * Its id in the catalog, as a frame's.
@@ -4459,7 +4475,7 @@ export interface AutoDewRequest {
 export interface Autofocus {
   kind?: "autofocus";
   /**
-   * Tried once: without stars, say, the sequence goes on (a timelapse's).
+   * The sequence goes on without it (a timelapse's), at once when the sky or the focus fails it; a device that fails is recovered and tried again first.
    */
   optional?: boolean;
 }
@@ -5158,6 +5174,10 @@ export interface Park {
  * via the `definition` "Slew".
  */
 export interface Slew {
+  /**
+   * Only while the target is this high (and above the horizon): lower, the mount stays where it is.
+   */
+  above?: number | null;
   kind?: "slew";
 }
 /**
@@ -5201,7 +5221,7 @@ export interface Guide {
   kind?: "guide";
   on: boolean;
   /**
-   * Tried once, and only while the mount tracks: without a guide star, say, the sequence goes on (a timelapse's).
+   * For a timelapse, only while the mount tracks: its frames go on without it, at once when guiding fails; a device that fails is recovered and tried again first.
    */
   optional?: boolean;
 }
@@ -5461,7 +5481,8 @@ export interface FlipTrigger {
 }
 /**
  * Stop tracking once the target is well past the meridian, for frames that never flip
- * the mount (a timelapse's): the tube must not reach the pier. The frames go on.
+ * the mount (a timelapse's): the tube must not reach the pier. The frames go on. One already
+ * past it when the run aimed is on the other side of the pier, and goes on tracking.
  *
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "TrackingLimitTrigger".

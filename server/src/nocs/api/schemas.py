@@ -1459,6 +1459,7 @@ class TimelapseBuild(StateModel):
 class TimelapseVideo(StateModel):
     target: str | None
     frames: int
+    asked: int = Field(description="Frames taken: more than ``frames`` when some were left out.")
     fps: int
     frame_id: int = Field(description="Its id in the catalog, as a frame's.")
     path: str = Field(description="Below <destination>/NOCS/.")
@@ -1467,19 +1468,22 @@ class TimelapseVideo(StateModel):
     time: str = Field(description="When it was done; UTC, ISO 8601.")
 
 
-class TimelapseError(StateModel):
+class TimelapseFailure(StateModel):
+    id: str = Field(description="To try it again or discard it (``/api/timelapse/{id}``).")
     target: str | None
-    message: str
+    frames: int
+    message: str = Field(description="Why it could not be made.")
+    time: str | None = Field(description="UTC, ISO 8601.")
 
 
 class TimelapseState(StateModel):
     """The videos of the sequences' timelapses, made in the background."""
 
     building: TimelapseBuild | None
-    waiting: int = Field(description="Videos to make after that one.")
-    away: str | None = Field(description="Why those waiting cannot be made: their drive is away.")
+    waiting: int = Field(description="Videos to make besides that one.")
+    away: str | None = Field(description="Why one of those cannot be made now: its drive is away.")
     last: TimelapseVideo | None = Field(description="The latest made since nocsd started.")
-    error: TimelapseError | None = Field(description="The latest that could not be made.")
+    failed: list[TimelapseFailure] = Field(description="Kept until tried again or discarded.")
 
 
 class FlatFilterState(StateModel):

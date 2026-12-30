@@ -92,6 +92,11 @@ class Slew(SequenceModel):
     """Go to the target of the enclosing container."""
 
     kind: Literal["slew"] = "slew"
+    above: float | None = Field(
+        default=None,
+        description="Only while the target is this high (and above the horizon): lower, the "
+        "mount stays where it is.",
+    )
 
 
 class Center(SequenceModel):
@@ -133,7 +138,8 @@ class Autofocus(SequenceModel):
     kind: Literal["autofocus"] = "autofocus"
     optional: bool = Field(
         default=False,
-        description="Tried once: without stars, say, the sequence goes on (a timelapse's).",
+        description="The sequence goes on without it (a timelapse's), at once when the sky or "
+        "the focus fails it; a device that fails is recovered and tried again first.",
     )
 
 
@@ -142,8 +148,8 @@ class Guide(SequenceModel):
     on: bool
     optional: bool = Field(
         default=False,
-        description="Tried once, and only while the mount tracks: without a guide star, say, "
-        "the sequence goes on (a timelapse's).",
+        description="For a timelapse, only while the mount tracks: its frames go on without it, "
+        "at once when guiding fails; a device that fails is recovered and tried again first.",
     )
 
 
@@ -270,6 +276,10 @@ class ExposurePlan(SequenceModel):
     def _exposures(self) -> Self:
         if self.frame_type != "bias" and any(row.exposure is None for row in self.rows):
             raise ValueError(f"{self.frame_type} frames need an exposure")
+        if self.timelapse is not None and (
+            self.frame_type != "light" or not self.save or len(self.rows) != 1
+        ):
+            raise ValueError("a timelapse is a single row of lights, saved")
         return self
 
 
@@ -479,7 +489,8 @@ class FlipTrigger(SequenceModel):
 
 class TrackingLimitTrigger(SequenceModel):
     """Stop tracking once the target is well past the meridian, for frames that never flip
-    the mount (a timelapse's): the tube must not reach the pier. The frames go on."""
+    the mount (a timelapse's): the tube must not reach the pier. The frames go on. One already
+    past it when the run aimed is on the other side of the pier, and goes on tracking."""
 
     kind: Literal["tracking_limit"] = "tracking_limit"
     after: float = Field(default=5, ge=0, le=60, description="Minutes past the meridian.")

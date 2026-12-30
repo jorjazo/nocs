@@ -84,6 +84,7 @@ from nocs.api.solver import align_router, saved_frames_router, solver_router
 from nocs.api.stacking import stacking_router
 from nocs.api.system import system_router
 from nocs.api.targets import targets_router
+from nocs.api.timelapse import timelapse_router
 from nocs.api.tour import tour_router
 from nocs.api.video import video_router
 from nocs.api.visit import visit_router
@@ -224,6 +225,10 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     def storage() -> StorageService:
         assert services.storage is not None
         return services.storage
+
+    def timelapse() -> TimelapseService:
+        assert services.timelapse is not None
+        return services.timelapse
 
     def stacking() -> LiveStackService:
         assert services.stacking is not None
@@ -612,7 +617,9 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
         )
         await anyio.to_thread.run_sync(services.pictures.clear)
         services.masters = GroupMasterService(store, services.worker, storage, settings.data_dir)
-        services.timelapse = TimelapseService(store, services.worker, storage, settings.data_dir)
+        services.timelapse = TimelapseService(
+            store, services.worker, storage, settings.data_dir, now=services.clock.now
+        )
         services.flats = FlatsService(
             store,
             services.jobs,
@@ -691,6 +698,8 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             # and a stack saved twice.
             with contextlib.suppress(Exception):
                 await stacking().close()
+            with contextlib.suppress(Exception):
+                await timelapse().close()
             for background in (
                 preparation_task,
                 stacking_task,
@@ -772,6 +781,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     )
     app.include_router(visit_router(pictures, video))
     app.include_router(stacking_router(stacking, storage))
+    app.include_router(timelapse_router(timelapse))
     app.include_router(video_router(video, lambda: explore_allowed("Video")))
 
     @app.get("/api/autofocus/runs")
@@ -1343,7 +1353,8 @@ def _night_info(row: NightRow) -> NightInfo:
         site=row.site,
         first_frame=row.first_frame,
         last_frame=row.last_frame,
-        frames=sum(g.frames for g in groups),
+        # Stacks and videos are made of the others.
+        frames=sum(g.frames for g in groups if g.frame_type not in ("stack", "timelapse")),
         size=sum(g.size for g in groups),
         groups=groups,
         zip_url=f"/api/nights/{row.id}/zip",

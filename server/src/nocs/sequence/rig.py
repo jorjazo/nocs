@@ -15,7 +15,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 import anyio
@@ -32,6 +32,7 @@ from nocs.focus.sweep import Problem
 from nocs.guiding import (
     GuidingError,
     GuidingNotReadyError,
+    NotSettledError,
     Phd2ConnectionError,
     Phd2Error,
     Settle,
@@ -89,6 +90,8 @@ COOLING_MARGIN = 600.0
 NEAR = 0.5
 """Degrees from where the mount points within which a catalog object names the frame."""
 POLL = 5.0
+GUIDE_AGAIN = 300.0
+"""Seconds before a timelapse looks again for a PHD2 that was not there."""
 BIAS_EXPOSURE = 0.001
 """Seconds of a bias when the driver does not say its shortest exposure."""
 
@@ -358,8 +361,15 @@ class RigExecutor:
         self._guided = False
         """The sequence asked for guiding: frames are taken guided."""
         self._gave_up_guiding = False
-        """Guiding did not start for frames that go on without it: not tried again until
-        the sequence asks, or the mount flips."""
+        """Guiding did not start for frames that go on without it, or their mount stopped
+        tracking: not tried again until the sequence asks, the mount flips, or
+        ``_guide_again``."""
+        self._guide_again: float | None = None
+        """When to try again after all, in ``time.monotonic``: PHD2 was not there."""
+        self._unguided: str | None = None
+        """Why guiding was given up, to be said with the next frame."""
+        self._guide_start: anyio.CancelScope | None = None
+        """A start of guiding under way."""
         self._recalibrate = False
         """The mount flipped: PHD2 calibrates again when it next starts guiding."""
         self._cooling: Cool | None = None
@@ -375,7 +385,11 @@ class RigExecutor:
                 await self._keep_guiding()
             else:
                 await self._guide_if_it_can()
-            return await self._frame(plan, row, target)
+            result = await self._frame(plan, row, target)
+        if self._unguided is not None:
+            result = replace(result, unguided=self._unguided)
+            self._unguided = None
+        return result
 
     async def _action(self, action: Action, target: Target | None) -> dict[str, Json] | None:
         context, parts = self._context, self._parts
@@ -441,17 +455,18 @@ class RigExecutor:
                 if parts.guiding is None:
                     raise ValueError("the rig has no guiding")
                 self._guided = action.on
-                self._gave_up_guiding = False
+                self._gave_up_guiding, self._guide_again = False, None
                 if action.on and action.optional:
-                    if self._store.get(("mount", "tracking")) is not True:
+                    if not self.tracking():
                         self._guided = False
                         return {"skipped": "the mount does not track"}
                     try:
                         await self._start_guiding()
+                    except NotSettledError as e:
+                        log.info("a timelapse is guided unsettled: %s", e)
+                        return {"settled": False}
                     except Exception as e:
-                        self._gave_up_guiding = True
-                        with contextlib.suppress(Exception):
-                            await self._stop_guiding()
+                        await self._give_up_guiding(e)
                         if isinstance(e, TimeoutError):  # PHD2's, not a device's
                             raise StepError("guiding", str(e) or "PHD2 does not answer") from e
                         raise
@@ -536,25 +551,55 @@ class RigExecutor:
         await self._start_guiding()
 
     async def _guide_if_it_can(self) -> None:
-        """Guide again before a timelapse's frame after a flip stopped it. PHD2 looks for a
-        star it lost by itself, and frames never wait for it: one that fails to start is
-        left at that."""
+        """Guide again before a timelapse's frame after a flip stopped it, or PHD2 went
+        away. PHD2 looks for a star it lost by itself, and frames never wait for it: one
+        that fails to start is left at that, or tried again later if PHD2 was not there."""
         guiding = self._parts.guiding
-        if not self._guided or self._gave_up_guiding or guiding is None or guiding.guiding:
+        if not self._guided or guiding is None or guiding.guiding or not self.tracking():
+            return
+        if self._gave_up_guiding and (
+            self._guide_again is None or time.monotonic() < self._guide_again
+        ):
             return
         self._context.progress(None, "guiding again")
+        said = self._gave_up_guiding
         try:
             await self._start_guiding()
+        except NotSettledError as e:
+            log.info("a timelapse is guided unsettled: %s", e)
         except Exception as e:  # whatever it is, not the camera's
-            log.warning("going on without guiding: %s", str(e) or type(e).__name__)
-            self._gave_up_guiding = True
-            with contextlib.suppress(Exception):
-                await self._stop_guiding()
+            if not said:
+                self._unguided = str(e) or type(e).__name__
+            await self._give_up_guiding(e)
+            return
+        self._gave_up_guiding, self._guide_again = False, None
+
+    async def _give_up_guiding(self, why: Exception) -> None:
+        """Frames go on without guiding, which failed to start."""
+        known = (GuidingError, GuidingNotReadyError, Phd2Error, Phd2ConnectionError)
+        unexpected = not isinstance(why, (*known, TimeoutError, StepError))
+        log.warning(
+            "going on without guiding: %s", str(why) or type(why).__name__, exc_info=unexpected
+        )
+        away = isinstance(why, GuidingNotReadyError | Phd2ConnectionError)
+        self._gave_up_guiding = True
+        self._guide_again = time.monotonic() + GUIDE_AGAIN if away else None
+        try:
+            await self._stop_guiding()  # half started, it would still move the mount
+        except Exception as e:
+            log.warning("PHD2 did not stop: %s", str(e) or type(e).__name__)
 
     async def _start_guiding(self) -> None:
         guiding = self._parts.guiding
         assert guiding is not None
-        await guiding.start(self._context, recalibrate=self._recalibrate)
+        with anyio.CancelScope() as scope:
+            self._guide_start = scope
+            try:
+                await guiding.start(self._context, recalibrate=self._recalibrate)
+            finally:
+                self._guide_start = None
+        if scope.cancelled_caught:
+            raise StepError("guiding", "the mount stopped tracking")
         self._recalibrate = False
 
     async def plan_ended(self, plan: ExposurePlan, frames: list[int]) -> dict[str, Json] | None:
@@ -657,20 +702,30 @@ class RigExecutor:
         side = self._store.get(("mount", "pier_side"))
         return side if side in ("east", "west") else None
 
-    async def stop_tracking(self, *, stay: bool = False) -> None:
+    def tracking(self) -> bool:
+        return self._store.get(("mount", "tracking")) is True
+
+    async def stop_tracking(self, *, stay: bool = False) -> str | None:
         if stay:
-            self._gave_up_guiding = True
+            self._gave_up_guiding, self._guide_again = True, None
         mount = self._mount()
         try:
             await mount.set_tracking(False, job=self._context.id)
         except ResourceBusyError:
             await mount.set_tracking(False)  # paused: the sequence lent the mount
-        if stay:
-            # PHD2 would push a mount that stands still after stars that leave.
-            try:
-                await self._stop_guiding()
-            except Exception as e:
-                log.warning("guiding goes on with the tracking stopped: %s", e)
+        if not stay:
+            return None
+        # PHD2 would push a mount that stands still after stars that leave.
+        if self._guide_start is not None:
+            # Not ``guiding.stop``, which cancels the job that starts it: the sequence.
+            self._guide_start.cancel()
+            return None
+        try:
+            await self._stop_guiding()
+        except Exception as e:
+            log.warning("PHD2 did not stop: %s", str(e) or type(e).__name__)
+            return f"guiding goes on: {str(e) or 'PHD2 does not answer'}"
+        return None
 
     async def _center(self, action: Center, aim: tuple[float, float]) -> dict[str, Json]:
         """Centre ``aim`` (3.3's centring); how many frames it took and how far it was."""

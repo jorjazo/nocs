@@ -176,7 +176,7 @@ function progressOf(path: string, plan: SequencePlan, row: SequencePlan["rows"][
 }
 
 // How far a run is: its frames done and in all, the time its frames still take
-// (with `overhead` seconds each), and its groups in the order of the tree.
+// (with `overhead` seconds each, or their group's delay when it is longer), and its groups in the order of the tree.
 export function runProgress(
   run: SequenceRun,
   overhead = FRAME_OVERHEAD,

@@ -601,8 +601,10 @@ class StorageService:
         volumes = Volumes(self._paths)
         for d in self._candidates(volumes):
             if d.volume.id == first.volume and d.relative == first.directory:
-                with contextlib.suppress(StorageError):
+                try:
                     return self._checked(d, size)
+                except StorageError as e:
+                    log.info("not saving beside frame %s: %s", first.id, e)
         return self._checked(self._resolve(volumes, date.fromisoformat(first.night)), size)
 
     def save_timelapse(

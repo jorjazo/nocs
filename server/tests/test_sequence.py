@@ -85,6 +85,9 @@ class Rig:
         """Of the pier the mount is on."""
         self.on_flip: Callable[[int], None] = lambda _: setattr(self, "side", "east")
         self.on_flat: Callable[[int], None] = lambda _: None
+        self.tracks = True
+        self.stays: list[bool] = []
+        """Whether each stop of the tracking was for good."""
 
     async def sleep(self, seconds: float) -> None:
         self.slept += seconds
@@ -111,6 +114,8 @@ class Rig:
         if action.kind in self.fail:
             raise RuntimeError(f"{action.kind} failed")
         self._raise(action.kind)
+        if action.kind in ("slew", "center", "flip"):
+            self.tracks = True
         if action.kind == "autofocus":
             self.time += timedelta(minutes=3)
         if action.kind == "aim":
@@ -151,8 +156,14 @@ class Rig:
     def pier_side(self) -> Literal["east", "west"] | None:
         return self.side
 
-    async def stop_tracking(self, *, stay: bool = False) -> None:
+    def tracking(self) -> bool:
+        return self.tracks
+
+    async def stop_tracking(self, *, stay: bool = False) -> str | None:
         self.calls.append("stop tracking")
+        self.stays.append(stay)
+        self.tracks = False
+        return None
 
     def focuser_temperature(self) -> float | None:
         return self.temperature
@@ -1141,12 +1152,13 @@ async def test_a_mount_that_refuses_to_stop_is_asked_until_it_does() -> None:
     events: list[Event] = []
     asked = 0
 
-    async def stop_tracking(*, stay: bool = False) -> None:
+    async def stop_tracking(*, stay: bool = False) -> str | None:
         nonlocal asked
         asked += 1
         if asked < 4:
             raise StepError("device", "no answer")
         rig.calls.append("stop tracking")
+        return None
 
     rig.stop_tracking = stop_tracking
 
@@ -1182,7 +1194,7 @@ async def test_the_guard_says_every_refusal_once() -> None:
     rig = Rig()
     events: list[Event] = []
 
-    async def stop_tracking(*, stay: bool = False) -> None:
+    async def stop_tracking(*, stay: bool = False) -> str | None:
         raise StepError("device", "no answer")
 
     rig.stop_tracking = stop_tracking
@@ -1270,7 +1282,7 @@ async def test_the_guard_stops_tracking_a_paused_run_past_the_meridian() -> None
         rig.time += timedelta(minutes=30)  # left paused well past the flip point
         while "stop tracking" not in rig.calls:  # noqa: ASYNC110 (a fake rig, no event to wait on)
             await anyio.sleep(0.001)
-        assert rig.calls.count("stop tracking") == 1
+        assert rig.stays == [False]  # its flip is still to come
         runner.resume()
     assert [e.data for e in events if e.kind is EventKind.RECOVERY] == [{"guard": True}]
     assert "flip" in rig.calls  # resumed: past the flip point, it flips first

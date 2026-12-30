@@ -932,7 +932,7 @@
         },
         "optional": {
           "default": false,
-          "description": "Tried once: without stars, say, the sequence goes on (a timelapse's).",
+          "description": "The sequence goes on without it (a timelapse's), at once when the sky or the focus fails it; a device that fails is recovered and tried again first.",
           "type": "boolean"
         }
       },
@@ -6727,7 +6727,7 @@
         },
         "optional": {
           "default": false,
-          "description": "Tried once, and only while the mount tracks: without a guide star, say, the sequence goes on (a timelapse's).",
+          "description": "For a timelapse, only while the mount tracks: its frames go on without it, at once when guiding fails; a device that fails is recovered and tried again first.",
           "type": "boolean"
         }
       },
@@ -12285,6 +12285,18 @@
       "additionalProperties": false,
       "description": "Go to the target of the enclosing container.",
       "properties": {
+        "above": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only while the target is this high (and above the horizon): lower, the mount stays where it is."
+        },
         "kind": {
           "const": "slew",
           "default": "slew",
@@ -14315,10 +14327,18 @@
       "title": "TimelapseBuild",
       "type": "object"
     },
-    "TimelapseError": {
+    "TimelapseFailure": {
       "additionalProperties": false,
       "properties": {
+        "frames": {
+          "type": "integer"
+        },
+        "id": {
+          "description": "To try it again or discard it (``/api/timelapse/{id}``).",
+          "type": "string"
+        },
         "message": {
+          "description": "Why it could not be made.",
           "type": "string"
         },
         "target": {
@@ -14330,13 +14350,27 @@
               "type": "null"
             }
           ]
+        },
+        "time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "UTC, ISO 8601."
         }
       },
       "required": [
+        "id",
         "target",
-        "message"
+        "frames",
+        "message",
+        "time"
       ],
-      "title": "TimelapseError",
+      "title": "TimelapseFailure",
       "type": "object"
     },
     "TimelapseState": {
@@ -14352,7 +14386,7 @@
               "type": "null"
             }
           ],
-          "description": "Why those waiting cannot be made: their drive is away."
+          "description": "Why one of those cannot be made now: its drive is away."
         },
         "building": {
           "anyOf": [
@@ -14364,16 +14398,12 @@
             }
           ]
         },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TimelapseError"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The latest that could not be made."
+        "failed": {
+          "description": "Kept until tried again or discarded.",
+          "items": {
+            "$ref": "#/$defs/TimelapseFailure"
+          },
+          "type": "array"
         },
         "last": {
           "anyOf": [
@@ -14387,7 +14417,7 @@
           "description": "The latest made since nocsd started."
         },
         "waiting": {
-          "description": "Videos to make after that one.",
+          "description": "Videos to make besides that one.",
           "type": "integer"
         }
       },
@@ -14396,7 +14426,7 @@
         "waiting",
         "away",
         "last",
-        "error"
+        "failed"
       ],
       "title": "TimelapseState",
       "type": "object"
@@ -14404,6 +14434,10 @@
     "TimelapseVideo": {
       "additionalProperties": false,
       "properties": {
+        "asked": {
+          "description": "Frames taken: more than ``frames`` when some were left out.",
+          "type": "integer"
+        },
         "fps": {
           "type": "integer"
         },
@@ -14443,6 +14477,7 @@
       "required": [
         "target",
         "frames",
+        "asked",
         "fps",
         "frame_id",
         "path",
@@ -14802,7 +14837,7 @@
     },
     "TrackingLimitTrigger": {
       "additionalProperties": false,
-      "description": "Stop tracking once the target is well past the meridian, for frames that never flip\nthe mount (a timelapse's): the tube must not reach the pier. The frames go on.",
+      "description": "Stop tracking once the target is well past the meridian, for frames that never flip\nthe mount (a timelapse's): the tube must not reach the pier. The frames go on. One already\npast it when the run aimed is on the other side of the pier, and goes on tracking.",
       "properties": {
         "after": {
           "default": 5,

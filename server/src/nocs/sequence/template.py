@@ -2,7 +2,7 @@
 
 Groups run in their order, cut into **segments**: light groups in a row (at the same
 temperature, when cooling is per group) are one segment, whose rows run one after
-another, each to its end; every other group is a segment of its own. The tree::
+another, each to its end; every other group, timelapses too, is a segment of its own. The tree::
 
     start:   cool (global cooling)
     targets: the framed target (found by the first ``aim``)
@@ -11,9 +11,13 @@ another, each to its end; every other group is a segment of its own. The tree::
                            until dawn: wait for dusk · aim · wait until high enough ·
                              while above it, with the autofocus, re-centring, flip and
                              dither triggers: centre · guide · autofocus · the plan
+                           (later segments without centring go back to the target once it
+                           is high enough; after a timelapse that only pointed, before
+                           they aim, which solves)
                  timelapse: (each group its own segment) as lights, but it aims without
                            solving, never centres, only flips between frames (or, without
-                           the flip, stops tracking past the meridian), and goes on when
+                           the flip, stops tracking past the meridian, in the darks and
+                           bias that follow too), and goes on when
                            its guiding or its autofocus fails
                  darks, bias, flats:
                            stop guiding · prompt (a new kind) · cool (per group) ·
@@ -145,6 +149,8 @@ def expand(template: Template) -> Sequence:
     children: list[Node] = []
     previous: FrameClass = "light"
     aimed: Literal["no", "unsolved", "solved"] = "no"
+    panel = False  # flats since the last lights: the mount may look at a panel
+    limited: list[Trigger] = []  # what stops tracking the lights before
     for i, segment in enumerate(segments(template)):
         kind = segment.frame_class
         steps: list[Node] = []
@@ -155,12 +161,16 @@ def expand(template: Template) -> Sequence:
         if template.cooling == "group" and segment.temperature is not None:
             steps.append(Cool(temperature=segment.temperature, ramp=template.cooling_ramp))
         if kind == "light":
+            limited = []
             if segment.timelapse is not None:
-                steps.extend(_timelapse(template, segment, back=aimed != "no" and kind != previous))
+                if not template.flip:
+                    limited.append(TrackingLimitTrigger(after=template.flip_after))
+                steps.extend(_timelapse(template, segment, back=aimed != "no" and panel))
                 aimed = "unsolved" if aimed == "no" else aimed
             else:
-                # After darks or flats the mount may have moved (to the panel): back to
-                # what was framed, unless centring does it. What only a timelapse aimed at
+                # After darks or flats the mount may have moved (to the panel), and after a
+                # timelapse its tracking may have stopped: back to what was framed, unless
+                # centring does it. What only a timelapse aimed at
                 # is solved now, once back there.
                 back = i > 0 and not template.center and aimed != "unsolved"
                 steps.extend(_lights(template, segment, back=back, first=aimed == "unsolved"))
@@ -168,16 +178,18 @@ def expand(template: Template) -> Sequence:
             conditions: list[Condition] = []
             if template.until_dawn:
                 conditions.append(UntilDawn(darkness=template.darkness))
-            limits: list[Trigger] = []
-            if segment.timelapse is not None and not template.flip:
-                # Out here, it holds while the timelapse waits for its target, too.
-                limits.append(TrackingLimitTrigger(after=template.flip_after))
+            # The limit goes out here to hold while the timelapse waits for its target, too.
             children.append(
-                Container(name="lights", conditions=conditions, triggers=limits, children=steps)
+                Container(name="lights", conditions=conditions, triggers=limited, children=steps)
             )
+            panel = False
         else:
             steps.extend(_calibration(segment))
-            children.append(Container(name=segment.groups[0].frame_type, children=steps))
+            panel = panel or kind == "flat"
+            # Covered, the mount goes on tracking what the timelapse left.
+            limits = limited if not panel else []
+            name = segment.groups[0].frame_type
+            children.append(Container(name=name, triggers=limits, children=steps))
         previous = kind
 
     return Sequence(
@@ -192,7 +204,8 @@ def expand(template: Template) -> Sequence:
 
 def _timelapse(template: Template, segment: Segment, *, back: bool) -> list[Node]:
     """A timelapse takes what is there: nothing moves the mount but its flip (and going
-    ``back`` from a panel), and nothing that needs stars holds its frames."""
+    ``back`` from a panel, while the target is up), and nothing that needs stars holds its
+    frames."""
     [group] = segment.groups
     steps: list[Node] = []
     if template.start_at_dusk:
@@ -201,7 +214,7 @@ def _timelapse(template: Template, segment: Segment, *, back: bool) -> list[Node
     if template.min_altitude is not None:
         steps.append(Wait(altitude=template.min_altitude))
     if back:
-        steps.append(Slew())
+        steps.append(Slew(above=template.min_altitude or 0))
     imaging: list[Node] = []
     if template.guide:
         imaging.append(Guide(on=True, optional=True))
