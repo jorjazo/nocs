@@ -22,6 +22,7 @@ from nocs.devices.mount import (
     Motion,
     Mount,
     PierSide,
+    UnparkRefusedError,
 )
 from nocs.devices.power_box import Output, OutputKind, PowerBox, PowerInput, parse_output_id
 from nocs.devices.weather import Environment, WeatherSensor, dew_point
@@ -52,6 +53,7 @@ __all__ = [
     "PowerBox",
     "PowerInput",
     "SensorInfo",
+    "UnparkRefusedError",
     "WeatherSensor",
     "device_interfaces",
     "dew_point",

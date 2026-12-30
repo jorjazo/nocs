@@ -33,16 +33,18 @@ import asyncio
 import logging
 from collections.abc import Coroutine
 from datetime import date, datetime, timedelta
+from pathlib import Path as FilePath
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
 
 from nocs.clock import Clock
-from nocs.devices import Coordinates, DeviceError, Location, Mount
-from nocs.equipment import EquipmentService, Role
+from nocs.devices import Coordinates, DeviceError, Location, Mount, UnparkRefusedError
+from nocs.equipment import DriverRestartError, EquipmentService, Role
 from nocs.equipment.service import IndiConnection
 from nocs.indi import IndiClient, IndiEvent, PropertyDefined, PropertyUpdated
+from nocs.indi.park_data import mark_unparked
 from nocs.jobs import JobContext, JobFunction, JobManager, ResourceBusyError
 from nocs.mount.coords import (
     horizontal_to_jnow,
@@ -179,12 +181,17 @@ class MountService:
         bridge: IndiConnection,
         clock: Clock,
         sites: SiteService,
+        park_data: FilePath | None = None,
     ) -> None:
+        """``park_data`` is where the drivers record what is parked (``ParkData.xml``), if
+        nocsd can write it."""
         self._store = store
         self._jobs = jobs
         self._equipment = equipment
         self._clock = clock
         self._sites = sites
+        self._park_data = park_data
+        self._unparking = anyio.Lock()
         self._client: IndiClient | None = bridge.client
         self._remove_listener = lambda: None
         self._device: str | None = None
@@ -451,7 +458,36 @@ class MountService:
     async def unpark(self, *, job: str | None = None) -> None:
         """Unpark; refused while a job other than ``job`` holds the mount."""
         self._check_holder(job)
-        await self.mount().unpark()
+        async with self._unparking:  # a second request waits for the driver's restart
+            mount = self.mount()
+            try:
+                await mount.unpark()
+            except UnparkRefusedError:
+                if not await self._unpark_restarting(mount):
+                    raise
+
+    async def _unpark_restarting(self, mount: Mount) -> bool:
+        """Unpark a mount whose driver says it refuses (``UnparkRefusedError``): record it
+        as unparked and restart the driver, which reads that and asks the mount again.
+
+        Returns whether it is unparked: a mount that says it is parked stays so.
+        """
+        if self._park_data is None or not await anyio.to_thread.run_sync(
+            mark_unparked, self._park_data, mount.name
+        ):
+            return False
+        log.warning("%s refuses to unpark: restarting its driver as unparked", mount.name)
+        await self._equipment.settled()  # it may be connecting, and unparked for that
+        try:
+            await self._equipment.restart_driver(Role.MOUNT)
+        except DriverRestartError as e:
+            raise DeviceError(f"{mount.name} refuses to unpark, and {e}") from e
+        mount = self.mount()
+        try:
+            await mount.client.wait_for(lambda _: mount.parked, PARKED_WAIT)
+        except TimeoutError:
+            return True
+        return False
 
     def home(self) -> str:
         mount = self._ready_to_slew()
