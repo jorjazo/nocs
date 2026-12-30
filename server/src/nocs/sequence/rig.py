@@ -794,7 +794,7 @@ class RigExecutor:
             return {"name": UNTITLED, "ra": None, "dec": None}
         name = framing.last_goto()
         at = framing.position()
-        if at is None or self._store.get(("mount", "tracking")) is not True:
+        if at is None or not self.tracking():
             return {"name": name or UNTITLED, "ra": None, "dec": None}
         if name is None:
             name = await anyio.to_thread.run_sync(framing.nearest, at.ra, at.dec, NEAR)

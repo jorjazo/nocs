@@ -239,7 +239,7 @@ class PlanProgress(SequenceModel):
     frames: list[int] = Field(default_factory=list[int])
     """Catalog ids of the frames saved, for the plan's master or stack."""
     kept: bool = False
-    """A timelapse's video was asked for."""
+    """A timelapse's end was seen to: its video was asked for, if it makes one."""
 
 
 class Checkpoint(SequenceModel):
@@ -558,7 +558,8 @@ class Runner:
         """A failure ends the run: what is left is to keep what it has."""
         self._waiting_meridian = False
         self._guarded = checkpoint.still
-        """The guard stopped tracking (once per pointing, and per try of a flip)."""
+        """The guard stopped tracking: once per pointing and per try of a flip, and again
+        when something moves a mount that a timelapse's limit keeps still."""
         self._guiding_on: str | None = None
         """Why PHD2 still guides a mount the guard keeps still: tried again."""
         self._gap: _Gap | None = None
@@ -1111,8 +1112,7 @@ class Runner:
         if flip is not None and await self._flip(flip, path, row, target):
             return True
         for trigger in triggers:
-            if isinstance(trigger, FlipTrigger | TrackingLimitTrigger):
-                continue
+            # None for the flip, seen to above, and for the limit, the guard's.
             reason = self._due(trigger, row)
             if reason is None:
                 continue
@@ -1342,7 +1342,7 @@ class Runner:
     def _above(self, target: Target | None, minimum: float, now: datetime) -> bool:
         if self._stays():
             return True
-        if target is None or target.ra is None or target.dec is None:
+        if not _located(target):
             if self._checkpoint.aimed is not None:
                 return True  # framed where nothing says where: the altitude is unknown
             raise ValueError("an altitude needs a target with coordinates")

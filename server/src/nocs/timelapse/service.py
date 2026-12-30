@@ -337,7 +337,8 @@ class TimelapseService:
         except Exception as e:  # a damaged frame fails in many ways
             if not await anyio.Path(path).exists():  # its drive was unplugged meanwhile
                 raise _AwayError(f"{path.name} is not there any more") from e
-            log.warning("timelapse video: leaving %s out: %s", path.name, e or type(e).__name__)
+            why = str(e) or type(e).__name__
+            log.warning("timelapse video: leaving %s out: %s", path.name, why)
             return None
 
     def _check_room(self, first: FrameRow, size: int) -> None:
