@@ -444,6 +444,8 @@ class SequenceService:
             await self._over(sequence_id, why=str(error) if error is not None else None)
         except asyncio.CancelledError:
             if not self._jobs.closing:
+                with anyio.CancelScope(shield=True):
+                    await runner.keep_timelapse()
                 await self._over(sequence_id)
             raise
         except Exception as e:

@@ -151,7 +151,7 @@ class Rig:
     def pier_side(self) -> Literal["east", "west"] | None:
         return self.side
 
-    async def stop_tracking(self) -> None:
+    async def stop_tracking(self, *, stay: bool = False) -> None:
         self.calls.append("stop tracking")
 
     def focuser_temperature(self) -> float | None:
@@ -1141,7 +1141,7 @@ async def test_a_mount_that_refuses_to_stop_is_asked_until_it_does() -> None:
     events: list[Event] = []
     asked = 0
 
-    async def stop_tracking() -> None:
+    async def stop_tracking(*, stay: bool = False) -> None:
         nonlocal asked
         asked += 1
         if asked < 4:
@@ -1182,7 +1182,7 @@ async def test_the_guard_says_every_refusal_once() -> None:
     rig = Rig()
     events: list[Event] = []
 
-    async def stop_tracking() -> None:
+    async def stop_tracking(*, stay: bool = False) -> None:
         raise StepError("device", "no answer")
 
     rig.stop_tracking = stop_tracking

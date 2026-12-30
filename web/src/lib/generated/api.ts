@@ -3866,11 +3866,15 @@ export interface TailscaleHttps {
  * via the `definition` "TimelapseState".
  */
 export interface TimelapseState {
+  /**
+   * Why those waiting cannot be made: their drive is away.
+   */
+  away: string | null;
   building: TimelapseBuild | null;
   /**
-   * Why the latest could not be made.
+   * The latest that could not be made.
    */
-  error: string | null;
+  error: TimelapseError | null;
   /**
    * The latest made since nocsd started.
    */
@@ -3890,6 +3894,14 @@ export interface TimelapseBuild {
    * 0..1.
    */
   progress: number;
+  target: string | null;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TimelapseError".
+ */
+export interface TimelapseError {
+  message: string;
   target: string | null;
 }
 /**

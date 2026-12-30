@@ -14315,10 +14315,45 @@
       "title": "TimelapseBuild",
       "type": "object"
     },
+    "TimelapseError": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "message"
+      ],
+      "title": "TimelapseError",
+      "type": "object"
+    },
     "TimelapseState": {
       "additionalProperties": false,
       "description": "The videos of the sequences' timelapses, made in the background.",
       "properties": {
+        "away": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why those waiting cannot be made: their drive is away."
+        },
         "building": {
           "anyOf": [
             {
@@ -14332,13 +14367,13 @@
         "error": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/TimelapseError"
             },
             {
               "type": "null"
             }
           ],
-          "description": "Why the latest could not be made."
+          "description": "The latest that could not be made."
         },
         "last": {
           "anyOf": [
@@ -14359,6 +14394,7 @@
       "required": [
         "building",
         "waiting",
+        "away",
         "last",
         "error"
       ],

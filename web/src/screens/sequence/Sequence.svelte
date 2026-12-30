@@ -89,6 +89,7 @@
   const master = $derived(live.app.sequence?.master ?? null);
   const stack = $derived(live.app.stack?.current ?? null);
   const groupStack = $derived.by(() => {
+    if (plan?.timelapse) return null; // its frames are what there is to see
     if (plan && plan.frame_type !== "light") return master?.preview ?? null;
     return stack?.preview ?? master?.preview ?? null;
   });

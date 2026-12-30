@@ -7,16 +7,18 @@ written. The worker takes one frame at a time, so the previews of the groups tha
 wait for one at most. ffmpeg runs apart, at a low priority.
 
 What is asked is kept in ``<data dir>/timelapse/queue.json`` until it is done: a box
-switched off after its session makes the video when it is on again. A video that stopped
-nocsd ``MAX_STARTS`` times is given up.
+switched off after its session makes the video when it is on again. One whose frames are
+on a drive that is not there waits for it, up to ``KEPT``, and lets the others pass. A
+video cut short ``MAX_STARTS`` times (nocsd or the imaging worker died) is given up.
 
 State under ``("timelapse",)``::
 
     building: the video being made: {target, frames, progress (0..1)}, or None
     waiting:  how many come after it
+    away:     why those waiting cannot be made now (their drive is not there), or None
     last:     the latest one made: {target, frames, fps, frame_id, path, url, size, time},
               or None
-    error:    why the latest could not be made, or None
+    error:    the latest that could not be made: {target, message}, or None
 """
 
 from __future__ import annotations
@@ -28,12 +30,12 @@ import subprocess
 import uuid
 from collections.abc import Awaitable, Callable
 from concurrent.futures.process import BrokenProcessPool
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
 import anyio
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
 
 from nocs.equipment.profiles import write_atomic
 from nocs.imaging.movie import Measured, smooth
@@ -49,9 +51,13 @@ MEASURING = 0.4
 """The part of the work that measuring the frames is, for the progress."""
 RETRY = 30.0
 """Seconds between looks for the drive the frames are on."""
-PATIENCE = 20
-"""Looks for that drive before giving the video up: it may be mounted after nocsd starts."""
+KEPT = timedelta(days=7)
+"""How long a video waits for that drive, which may go for a trip to a computer."""
 MAX_STARTS = 3
+MAX_RATE = 25_000_000
+"""Bits per second at most: what phones play well, which a noisy sky would exceed."""
+SPARE = 200 * 2**20
+"""Bytes left free, beside the video being written, on the drive of nocsd's own data."""
 STDERR_TAIL = 300
 
 
@@ -68,7 +74,8 @@ class Request(BaseModel):
     """Catalog ids, in order."""
     fps: int
     starts: int = 0
-    """Times it was begun without an end: nocsd died, or the box lost its power."""
+    """Times it was begun without an end: nocsd or its worker died, or the power went."""
+    asked: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 _QUEUE = TypeAdapter(list[Request])
@@ -83,6 +90,7 @@ class Library(Protocol):
     """The storage service; every method blocks."""
 
     def frame_file(self, frame_id: int) -> tuple[FrameRow, Path]: ...
+    def check_timelapse(self, first: FrameRow, size: int) -> None: ...
     def save_timelapse(
         self, source: Path, first: FrameRow, *, exposure: float, width: int, height: int
     ) -> SavedFrame: ...
@@ -110,7 +118,7 @@ class TimelapseService:
         self._loaded = False
         self._changed = anyio.Event()
         self._writing = anyio.Lock()
-        store.set(ROOT, {"building": None, "waiting": 0, "last": None, "error": None})
+        store.set(ROOT, {"building": None, "waiting": 0, "away": None, "last": None, "error": None})
 
     async def make(self, frames: list[int], *, fps: int) -> None:
         """Ask for a video of these saved frames; returns at once."""
@@ -128,20 +136,38 @@ class TimelapseService:
             while not self._queue:
                 self._changed = anyio.Event()
                 await self._changed.wait()
-            await self._serve(self._queue[0])
-            self._queue.pop(0)
-            await self._keep()
-            self._publish_waiting()
+            for request in list(self._queue):
+                if await self._serve(request):
+                    self._queue.remove(request)
+                    await self._keep()
+                self._publish_waiting()
+            if self._queue:
+                await self._sleep(RETRY)
 
-    async def _serve(self, request: Request) -> None:
-        """Make one video; what goes wrong is told in the state."""
+    async def _serve(self, request: Request) -> bool:
+        """Make one video; whether it is over, made or not. What goes wrong is told in the
+        state."""
+        try:
+            frames = await anyio.to_thread.run_sync(self._find, request.frames)
+        except _AwayError as e:
+            return self._away(request, e)
+        except Exception as e:
+            log.exception("timelapse video")
+            self._failed(None, str(e) or type(e).__name__)
+            return True
+        self._store.set((*ROOT, "away"), None)
+        target = frames[0][0].target if frames else None
         if request.starts >= MAX_STARTS:
-            self._failed("making it stopped NOCS several times")
-            return
+            self._failed(target, "it was cut short every time it was tried")
+            return True
         request.starts += 1
         await self._keep()
         try:
-            await self._make(request)
+            await self._build(request, frames)
+        except _AwayError as e:
+            request.starts -= 1
+            await self._keep()
+            return self._away(request, e)
         except anyio.get_cancelled_exc_class():
             # nocsd stops as it should: that is not a try.
             request.starts -= 1
@@ -154,34 +180,36 @@ class TimelapseService:
                 await self._keep()
             await anyio.sleep_forever()  # nocsd is stopping: cancelled soon
         except (VideoError, StorageError) as e:
-            self._failed(str(e))
+            self._failed(target, str(e))
         except BrokenProcessPool:
-            self._failed("the imaging worker died")
+            log.warning("timelapse video: the imaging worker died: trying again")
+            return False
         except Exception as e:
             log.exception("timelapse video")
-            self._failed(str(e) or type(e).__name__)
+            self._failed(target, str(e) or type(e).__name__)
         finally:
             self._store.set((*ROOT, "building"), None)
+        return True
 
-    async def _make(self, request: Request) -> None:
+    def _away(self, request: Request, why: _AwayError) -> bool:
+        """Its frames are not there now; whether they have been away for too long."""
+        if datetime.now(UTC) - request.asked > KEPT:
+            self._store.set((*ROOT, "away"), None)
+            self._failed(None, str(why))
+            return True
+        log.debug("timelapse video: waiting for its frames: %s", why)
+        self._store.set((*ROOT, "away"), str(why))
+        return False
+
+    async def _build(self, request: Request, frames: list[tuple[FrameRow, Path]]) -> None:
         ffmpeg = self._ffmpeg()
         if ffmpeg is None:
             raise VideoError("ffmpeg is not installed")
-        away = ""
-        for _ in range(PATIENCE):
-            try:
-                await self._build(ffmpeg, request)
-                return
-            except _AwayError as e:
-                log.info("timelapse video: waiting for its frames: %s", e)
-                away = str(e)
-            await self._sleep(RETRY)
-        raise VideoError(away)
-
-    async def _build(self, ffmpeg: str, request: Request) -> None:
-        frames = await anyio.to_thread.run_sync(self._find, request.frames)
         if len(frames) < 2:
             raise VideoError("its frames are gone")
+        # Said before the work, not after it.
+        size_at_most = int(len(frames) / request.fps * MAX_RATE / 8)
+        await anyio.to_thread.run_sync(self._check_room, frames[0][0], size_at_most)
         target = frames[0][0].target
         self._progress(target, len(frames), 0.0)
 
@@ -246,6 +274,14 @@ class TimelapseService:
         self._store.set((*ROOT, "last"), last)
         self._store.set((*ROOT, "error"), None)
 
+    def _check_room(self, first: FrameRow, size: int) -> None:
+        """``VideoError`` or ``StorageError`` when a video of ``size`` bytes does not fit
+        where it is written, or where it is kept (blocks)."""
+        free = shutil.disk_usage(self._dir).free
+        if free < size + SPARE:
+            raise VideoError(f"no room to make it: {free / 2**20:.0f} MiB free for NOCS's data")
+        self._library().check_timelapse(first, size)
+
     def _find(self, frame_ids: list[int]) -> list[tuple[FrameRow, Path]]:
         """The frames' files, without those deleted since (blocks)."""
         library = self._library()
@@ -264,9 +300,9 @@ class TimelapseService:
         if not await anyio.Path(path).exists():
             raise _AwayError(f"{path.name} is not there any more")
 
-    def _failed(self, why: str) -> None:
-        log.warning("timelapse video: %s", why)
-        self._store.set((*ROOT, "error"), why)
+    def _failed(self, target: str | None, why: str) -> None:
+        log.warning("timelapse video of %s: %s", target, why)
+        self._store.set((*ROOT, "error"), {"target": target, "message": why})
 
     def _progress(self, target: str | None, frames: int, done: float) -> None:
         building: dict[str, Json] = {
@@ -307,7 +343,7 @@ class TimelapseService:
         """Delete what a nocsd that died left half made."""
         with contextlib.suppress(OSError):
             self._dir.mkdir(parents=True, exist_ok=True)
-            for path in self._dir.glob("*.mp4"):
+            for path in [*self._dir.glob("*.mp4"), *self._dir.glob("*.log")]:
                 path.unlink(missing_ok=True)
 
 
@@ -323,6 +359,7 @@ class _Encoder:
             # JPEGs are full range BT.601; HD video is limited range BT.709.
             *("-vf", "scale=in_range=pc:in_color_matrix=bt601:out_range=tv:out_color_matrix=bt709"),
             *("-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"),
+            *("-maxrate", str(MAX_RATE), "-bufsize", str(2 * MAX_RATE)),
             *("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"),
             # Playable while it downloads.
             *("-color_range", "tv", "-movflags", "+faststart", "-f", "mp4", str(video)),
@@ -337,6 +374,7 @@ class _Encoder:
                 self._command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors
             )
         except OSError as e:
+            await anyio.to_thread.run_sync(lambda: self._errors.unlink(missing_ok=True))
             raise VideoError(f"ffmpeg does not start: {e}") from e
         finally:
             errors.close()

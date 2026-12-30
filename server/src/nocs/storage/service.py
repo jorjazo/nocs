@@ -591,6 +591,20 @@ class StorageService:
                 )
         return SavedFrame(frame_id, directory / name, relative, destination.id, size, started)
 
+    def check_timelapse(self, first: FrameRow, size: int) -> None:
+        """``StorageError`` when a timelapse's video of ``size`` bytes cannot be saved."""
+        self._beside(first, size)
+
+    def _beside(self, first: FrameRow, size: int) -> Destination:
+        """Where to save what is made of a frame: its own drive, whatever was chosen since;
+        when that one is full, or gone, where frames go now."""
+        volumes = Volumes(self._paths)
+        for d in self._candidates(volumes):
+            if d.volume.id == first.volume and d.relative == first.directory:
+                with contextlib.suppress(StorageError):
+                    return self._checked(d, size)
+        return self._checked(self._resolve(volumes, date.fromisoformat(first.night)), size)
+
     def save_timelapse(
         self, source: Path, first: FrameRow, *, exposure: float, width: int, height: int
     ) -> SavedFrame:
@@ -600,17 +614,7 @@ class StorageService:
             raise StorageError(f"the frame catalog is unavailable: {self._catalog_error}")
         night = date.fromisoformat(first.night)
         size = source.stat().st_size
-        volumes = Volumes(self._paths)
-        # On the frames' own drive, whatever was chosen since.
-        beside = next(
-            (
-                d
-                for d in self._candidates(volumes)
-                if d.volume.id == first.volume and d.relative == first.directory
-            ),
-            None,
-        )
-        destination = self._checked(beside or self._resolve(volumes, night), size)
+        destination = self._beside(first, size)
         with self._lock:
             if destination.volume.id in self._ejecting:
                 raise StorageError(f"{destination.label} is being ejected")

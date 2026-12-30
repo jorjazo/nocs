@@ -1467,13 +1467,19 @@ class TimelapseVideo(StateModel):
     time: str = Field(description="When it was done; UTC, ISO 8601.")
 
 
+class TimelapseError(StateModel):
+    target: str | None
+    message: str
+
+
 class TimelapseState(StateModel):
     """The videos of the sequences' timelapses, made in the background."""
 
     building: TimelapseBuild | None
     waiting: int = Field(description="Videos to make after that one.")
+    away: str | None = Field(description="Why those waiting cannot be made: their drive is away.")
     last: TimelapseVideo | None = Field(description="The latest made since nocsd started.")
-    error: str | None = Field(description="Why the latest could not be made.")
+    error: TimelapseError | None = Field(description="The latest that could not be made.")
 
 
 class FlatFilterState(StateModel):

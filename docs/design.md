@@ -320,11 +320,13 @@ A group of lights can be a **timelapse**: frames of what the camera sees, whatev
 They are saved as any light, but not stacked, and nothing in the group solves, centres,
 dithers or refocuses between them, nor takes few stars for clouds. The autofocus and
 guiding at the start are tried when the sequence asks for them, and go without on a
-failure. The mount stays as it is: tracking, or still (then neither the flip nor the
+failure (a device that does not answer is recovered first). The mount stays as it is: tracking, or still (then neither the flip nor the
 minimum altitude apply). A tracking mount flips in the gap between two frames when
 the sequence flips; when it does not, tracking stops at the flip's limit past the
-meridian to protect the telescope, and the frames go on. Dusk, dawn and the minimum
-altitude are the sequence's.
+meridian to protect the telescope, guiding ends, and the frames go on where the camera
+looks, whatever becomes of the target: those of a timelapse that follows, too. Lights
+that follow wait for the target to be high enough and go back to it. Dusk, dawn and the
+minimum altitude are the sequence's.
 
 When a timelapse ends, or is stopped with some frames taken, `TimelapseService` makes its
 video in the background, one at a time, while the run goes on (`timelapse/`). It reads
@@ -332,9 +334,11 @@ the frames twice: once to measure each one's stretch, and again to write them wi
 stretch smoothed along the series, since a stretch of its own for each frame makes the
 video flicker. Frames are debayered and reduced to at most 1920 pixels wide in the
 worker process and piped to `ffmpeg` (H.264, `nice`), as OpenCV's own build cannot write
-a format browsers play. The queue is on disk: a restart starts the video over, a video
-that keeps bringing nocsd down is given up, and an unplugged drive is waited for. A
-failure is told in the sequence's widget; the frames are never touched.
+a format browsers play. The bit rate has a ceiling (25 Mbit/s): a noisy sky would take
+several times that. The room it needs is checked before starting. The queue is on disk: a
+restart starts the video over, one cut short three times is given up, and one whose frames
+are on an unplugged drive waits for it up to a week, letting the others pass. A failure is
+told in the sequence's widget; the frames are never touched.
 
 The Plan's targets (in priority, each with lines of lights, over many nights) run
 as a sequence too, with a **schedule**: its targets are not in the tree but asked

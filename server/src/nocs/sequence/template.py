@@ -59,6 +59,7 @@ from nocs.sequence.model import (
     Prompt,
     Recenter,
     RecenterTrigger,
+    SelectFilter,
     Sequence,
     Slew,
     Template,
@@ -167,7 +168,13 @@ def expand(template: Template) -> Sequence:
             conditions: list[Condition] = []
             if template.until_dawn:
                 conditions.append(UntilDawn(darkness=template.darkness))
-            children.append(Container(name="lights", conditions=conditions, children=steps))
+            limits: list[Trigger] = []
+            if segment.timelapse is not None and not template.flip:
+                # Out here, it holds while the timelapse waits for its target, too.
+                limits.append(TrackingLimitTrigger(after=template.flip_after))
+            children.append(
+                Container(name="lights", conditions=conditions, triggers=limits, children=steps)
+            )
         else:
             steps.extend(_calibration(segment))
             children.append(Container(name=segment.groups[0].frame_type, children=steps))
@@ -191,26 +198,23 @@ def _timelapse(template: Template, segment: Segment, *, back: bool) -> list[Node
     if template.start_at_dusk:
         steps.append(Wait(dusk=template.darkness))
     steps.append(Aim(solve=False))
-    if back:
-        steps.append(Slew())
     if template.min_altitude is not None:
         steps.append(Wait(altitude=template.min_altitude))
+    if back:
+        steps.append(Slew())
     imaging: list[Node] = []
     if template.guide:
         imaging.append(Guide(on=True, optional=True))
     if template.focus is not None and template.focus.at_start:
+        if group.filter is not None:
+            imaging.append(SelectFilter(filter=group.filter))  # focused through its own
         imaging.append(Autofocus(optional=True))
     imaging.append(ExposurePlan(rows=[row(group)], order="in_turn", timelapse=group.timelapse))
-    meridian = (
-        FlipTrigger(after=template.flip_after)
-        if template.flip
-        else TrackingLimitTrigger(after=template.flip_after)
-    )
     steps.append(
         Container(
             name="timelapse",
             conditions=above(template),
-            triggers=[meridian],
+            triggers=[FlipTrigger(after=template.flip_after)] if template.flip else [],
             children=imaging,
         )
     )
@@ -222,13 +226,13 @@ def _lights(template: Template, segment: Segment, *, back: bool, first: bool) ->
     steps: list[Node] = []
     if template.start_at_dusk:
         steps.append(Wait(dusk=template.darkness))
+    high = [Wait(altitude=template.min_altitude)] if template.min_altitude is not None else []
     if first:
-        steps.append(Slew())
-    steps.append(Aim())
-    if back:
-        steps.append(Slew())
-    if template.min_altitude is not None:
-        steps.append(Wait(altitude=template.min_altitude))
+        steps.extend([*high, Slew(), Aim()])
+    else:
+        steps.extend([Aim(), *high])
+        if back:
+            steps.append(Slew())
 
     imaging: list[Node] = []
     if template.center:

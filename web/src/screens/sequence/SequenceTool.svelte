@@ -117,8 +117,10 @@
         {s.videoMaking(formatPlain(Math.round(videos.building.progress * 100), locale))}
         {#if videos.waiting > 0}<span class="muted"> · {s.videosWaiting(videos.waiting)}</span>{/if}
       </p>
+    {:else if videos?.away}
+      <p class="muted small">{s.videoAway(videos.away)}</p>
     {:else if videos?.error}
-      <p class="error small">{s.videoFailed(videos.error)}</p>
+      <p class="error small">{s.videoFailed(videos.error.target ?? s.timelapse, videos.error.message)}</p>
     {/if}
     {#if videos?.last}
       <a class="link small" href={videos.last.url} download>

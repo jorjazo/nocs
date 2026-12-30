@@ -448,10 +448,12 @@ class RigExecutor:
                         return {"skipped": "the mount does not track"}
                     try:
                         await self._start_guiding()
-                    except Exception:
+                    except Exception as e:
                         self._gave_up_guiding = True
                         with contextlib.suppress(Exception):
                             await self._stop_guiding()
+                        if isinstance(e, TimeoutError):  # PHD2's, not a device's
+                            raise StepError("guiding", str(e) or "PHD2 does not answer") from e
                         raise
                 elif action.on:
                     await self._start_guiding()
@@ -543,10 +545,10 @@ class RigExecutor:
         self._context.progress(None, "guiding again")
         try:
             await self._start_guiding()
-        except (GuidingError, GuidingNotReadyError, Phd2Error, Phd2ConnectionError) as e:
-            log.warning("going on without guiding: %s", e)
+        except Exception as e:  # whatever it is, not the camera's
+            log.warning("going on without guiding: %s", str(e) or type(e).__name__)
             self._gave_up_guiding = True
-            with contextlib.suppress(GuidingError, Phd2Error, Phd2ConnectionError):
+            with contextlib.suppress(Exception):
                 await self._stop_guiding()
 
     async def _start_guiding(self) -> None:
@@ -655,12 +657,20 @@ class RigExecutor:
         side = self._store.get(("mount", "pier_side"))
         return side if side in ("east", "west") else None
 
-    async def stop_tracking(self) -> None:
+    async def stop_tracking(self, *, stay: bool = False) -> None:
+        if stay:
+            self._gave_up_guiding = True
         mount = self._mount()
         try:
             await mount.set_tracking(False, job=self._context.id)
         except ResourceBusyError:
             await mount.set_tracking(False)  # paused: the sequence lent the mount
+        if stay:
+            # PHD2 would push a mount that stands still after stars that leave.
+            try:
+                await self._stop_guiding()
+            except Exception as e:
+                log.warning("guiding goes on with the tracking stopped: %s", e)
 
     async def _center(self, action: Center, aim: tuple[float, float]) -> dict[str, Json]:
         """Centre ``aim`` (3.3's centring); how many frames it took and how far it was."""
