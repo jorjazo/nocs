@@ -21,7 +21,7 @@ getent hosts archive.ubuntu.com >/dev/null || { echo "no network yet"; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y avahi-daemon curl docker-compose-v2 docker.io git iw python3 unzip
+apt-get install -y avahi-daemon curl docker-compose-v2 docker.io ffmpeg git iw python3 unzip
 apt-get upgrade -y
 usermod -aG docker "$PI_USER"
 

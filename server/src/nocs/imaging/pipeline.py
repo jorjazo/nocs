@@ -159,7 +159,7 @@ def analyze(
         else data
     )
     stretches: list[Stretch] = []
-    stretched = stretch(_downscale(image, width), step=quantization(data), applied=stretches)
+    stretched = stretch(downscale(image, width), step=quantization(data), applied=stretches)
     if bottom_up:
         stretched = np.ascontiguousarray(stretched[::-1])
     write_jpeg(Path(preview_path), stretched)
@@ -205,19 +205,22 @@ def picture(fits_path: str, jpeg_path: str, bayer: str | None = None) -> tuple[i
     """Write a frame as a stretched JPEG at its full size, as the preview stretches it
     (a visitor's download); its width and height. No stars are measured."""
     data, header_bayer, bottom_up = load(fits_path)
-    pattern = (header_bayer or bayer or "").upper() or None
-    if pattern is not None and pattern not in _DEBAYER:
-        raise ValueError(f"unsupported Bayer pattern {pattern}")
-    image: NDArray[np.uint16] = (
-        np.asarray(cv2.cvtColor(data, _DEBAYER[pattern]), dtype=np.uint16)
-        if pattern is not None
-        else data
-    )
+    image = debayer(data, header_bayer or bayer)
     stretched = stretch(image.astype(np.float32), step=quantization(data))
     if bottom_up:
         stretched = np.ascontiguousarray(stretched[::-1])
     write_jpeg(Path(jpeg_path), stretched)
     return int(stretched.shape[1]), int(stretched.shape[0])
+
+
+def debayer(data: Mono16, pattern: str | None) -> NDArray[np.uint16]:
+    """A colour sensor's frame as an image (blue, green, red); a mono one's as it is."""
+    pattern = (pattern or "").upper()
+    if not pattern:
+        return data
+    if pattern not in _DEBAYER:
+        raise ValueError(f"unsupported Bayer pattern {pattern}")
+    return np.asarray(cv2.cvtColor(data, _DEBAYER[pattern]), dtype=np.uint16)
 
 
 def load(path: str) -> tuple[Mono16, str | None, bool]:
@@ -448,7 +451,8 @@ def measure_histogram(data: Mono16) -> Histogram:
     )
 
 
-def _downscale(image: NDArray[np.uint16], most: int = PREVIEW_WIDTH) -> Image:
+def downscale(image: NDArray[np.uint16], most: int = PREVIEW_WIDTH) -> Image:
+    """``image`` at most ``most`` pixels across."""
     height, width = image.shape[:2]
     pixels = image.astype(np.float32)
     if width <= most:

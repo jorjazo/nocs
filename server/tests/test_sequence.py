@@ -311,9 +311,10 @@ async def test_a_night_runs_start_targets_and_end_in_order() -> None:
         "targets.0.1": {
             "target": "M 42",
             "frame_type": "light",
+            "timelapse": False,
             "rows": [
-                {"filter": "L", "exposure": 60, "count": 2, "done": 2},
-                {"filter": "R", "exposure": 60, "count": 1, "done": 1},
+                {"filter": "L", "exposure": 60, "delay": 0, "count": 2, "done": 2},
+                {"filter": "R", "exposure": 60, "delay": 0, "count": 1, "done": 1},
             ],
         }
     }

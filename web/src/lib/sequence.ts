@@ -110,16 +110,34 @@ export function groupExposure(group: Group): number {
 }
 
 export function groupSeconds(group: Group): number {
-  return group.count * (groupExposure(group) + FRAME_OVERHEAD);
+  return group.count * (groupExposure(group) + frameGap(group.delay));
+}
+
+// Seconds from a frame's exposure to the next one's: its group's delay, or what reading
+// and saving a frame takes when that is longer.
+export function frameGap(delay: number | null | undefined, overhead = FRAME_OVERHEAD): number {
+  return Math.max(delay ?? 0, overhead);
+}
+
+export const DEFAULT_FPS = 30;
+
+// Seconds a timelapse's video lasts.
+export function videoSeconds(count: number, fps: number | null | undefined): number {
+  return count / (fps || DEFAULT_FPS);
 }
 
 // Fit a group to its kind as the server does: darks and bias take no filter, bias the
-// camera's shortest exposure, lights and darks an exposure.
+// camera's shortest exposure, lights and darks an exposure; only lights have a delay or
+// are a timelapse.
 export function fitGroup(group: Group): Group {
   const kind = group.frame_type ?? "light";
   const fitted: Group = { ...group, frame_type: kind };
   if (kind === "dark" || kind === "bias") fitted.filter = null;
   if (kind === "bias") fitted.exposure = null;
+  if (kind !== "light") {
+    if (fitted.delay) fitted.delay = 0;
+    if (fitted.timelapse) fitted.timelapse = null;
+  }
   if ((kind === "light" || kind === "dark") && fitted.exposure == null) fitted.exposure = DEFAULT_EXPOSURE;
   return fitted;
 }
@@ -145,10 +163,17 @@ export type RowProgress = {
   frameType: SequencePlan["frame_type"];
   filter: string | null;
   exposure: number | null;
+  delay: number;
+  timelapse: boolean;
   count: number;
   done: number;
   path: string;
 };
+
+function progressOf(path: string, plan: SequencePlan, row: SequencePlan["rows"][number]): RowProgress {
+  const { filter, exposure, count, done } = row;
+  return { frameType: plan.frame_type, filter, exposure, delay: row.delay ?? 0, timelapse: plan.timelapse === true, count, done, path };
+}
 
 // How far a run is: its frames done and in all, the time its frames still take
 // (with `overhead` seconds each), and its groups in the order of the tree.
@@ -157,7 +182,7 @@ export function runProgress(
   overhead = FRAME_OVERHEAD,
 ): { done: number; total: number; left: number; rows: RowProgress[] } {
   const rows = Object.entries(run.plans).flatMap(([path, plan]) =>
-    plan.rows.map((row) => ({ frameType: plan.frame_type, filter: row.filter, exposure: row.exposure, count: row.count, done: row.done, path })),
+    plan.rows.map((row) => progressOf(path, plan, row)),
   );
   let done = 0;
   let total = 0;
@@ -166,7 +191,7 @@ export function runProgress(
     done += Math.min(row.done, row.count);
     total += row.count;
     const seconds = row.exposure ?? (row.frameType === "flat" ? FLAT_SECONDS : BIAS_SECONDS);
-    left += Math.max(0, row.count - row.done) * (seconds + overhead);
+    left += Math.max(0, row.count - row.done) * (seconds + frameGap(row.delay, overhead));
   }
   return { done, total, left, rows };
 }
@@ -186,7 +211,13 @@ export function currentRow(run: SequenceRun): RowProgress | null {
   if (!path) return null;
   const plan = run.plans[path];
   const row = plan?.rows.find((r) => r.done < r.count);
-  return plan && row ? { frameType: plan.frame_type, filter: row.filter, exposure: row.exposure, count: row.count, done: row.done, path } : null;
+  return plan && row ? progressOf(path, plan, row) : null;
+}
+
+// Whole seconds until the frame that waits for its group's delay; null when none does.
+export function nextFrameIn(run: SequenceRun, now: number): number | null {
+  if (!run.next_frame) return null;
+  return Math.max(0, Math.ceil((Date.parse(run.next_frame) - now) / 1000));
 }
 
 // Which of a run's rows (runProgress) is being taken in the plan at `plan`: its first

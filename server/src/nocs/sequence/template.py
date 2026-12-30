@@ -11,6 +11,10 @@ another, each to its end; every other group is a segment of its own. The tree::
                            until dawn: wait for dusk · aim · wait until high enough ·
                              while above it, with the autofocus, re-centring, flip and
                              dither triggers: centre · guide · autofocus · the plan
+                 timelapse: (each group its own segment) as lights, but it aims without
+                           solving, never centres, only flips between frames (or, without
+                           the flip, stops tracking past the meridian), and goes on when
+                           its guiding or its autofocus fails
                  darks, bias, flats:
                            stop guiding · prompt (a new kind) · cool (per group) ·
                            the plan (flats whose exposure is found: ``flats``)
@@ -27,6 +31,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 from nocs.sequence import sky
 from nocs.sequence.model import (
@@ -57,6 +62,8 @@ from nocs.sequence.model import (
     Sequence,
     Slew,
     Template,
+    Timelapse,
+    TrackingLimitTrigger,
     Trigger,
     Unpark,
     UntilDawn,
@@ -68,7 +75,8 @@ from nocs.sequence.model import (
 from nocs.sky import night, tonight
 
 FRAME_OVERHEAD = 3.0
-"""Seconds a frame costs beyond its exposure (download, save), for estimates."""
+"""Seconds a frame costs beyond its exposure (download, save), for estimates; a longer
+delay between frames holds them."""
 HEADER_BYTES = 20_000
 FLAT_EXPOSURE = 2.0
 """Seconds a flat whose exposure is found is reckoned at, for estimates."""
@@ -87,15 +95,22 @@ class Segment:
     def temperature(self) -> float | None:
         return self.groups[0].temperature
 
+    @property
+    def timelapse(self) -> Timelapse | None:
+        return self.groups[0].timelapse
+
 
 def segments(template: Template) -> Iterator[Segment]:
-    """The groups, with light groups in a row (at one temperature) put together."""
+    """The groups, with light groups in a row (at one temperature) put together; each
+    timelapse on its own."""
     current: list[Group] = []
     for group in template.groups:
         if (
             current
             and group.frame_type == "light"
             and current[-1].frame_type == "light"
+            and group.timelapse is None
+            and current[-1].timelapse is None
             and (template.cooling != "group" or group.temperature == current[-1].temperature)
         ):
             current.append(group)
@@ -115,6 +130,7 @@ def row(group: Group) -> PlanRow:
         gain=group.gain,
         offset=group.offset,
         binning=group.binning,
+        delay=group.delay,
     )
 
 
@@ -122,11 +138,12 @@ def expand(template: Template) -> Sequence:
     start: list[Node] = []
     if template.cooling == "global" and template.temperature is not None:
         start.append(Cool(temperature=template.temperature, ramp=template.cooling_ramp))
-    if template.lights:
+    if template.points:
         start.append(Unpark())
 
     children: list[Node] = []
     previous: FrameClass = "light"
+    aimed: Literal["no", "unsolved", "solved"] = "no"
     for i, segment in enumerate(segments(template)):
         kind = segment.frame_class
         steps: list[Node] = []
@@ -137,9 +154,16 @@ def expand(template: Template) -> Sequence:
         if template.cooling == "group" and segment.temperature is not None:
             steps.append(Cool(temperature=segment.temperature, ramp=template.cooling_ramp))
         if kind == "light":
-            # After darks or flats the mount may have moved (to the panel): back to
-            # what was framed, unless centring does it.
-            steps.extend(_lights(template, segment, back=i > 0 and not template.center))
+            if segment.timelapse is not None:
+                steps.extend(_timelapse(template, segment, back=aimed != "no" and kind != previous))
+                aimed = "unsolved" if aimed == "no" else aimed
+            else:
+                # After darks or flats the mount may have moved (to the panel): back to
+                # what was framed, unless centring does it. What only a timelapse aimed at
+                # is solved now, once back there.
+                back = i > 0 and not template.center and aimed != "unsolved"
+                steps.extend(_lights(template, segment, back=back, first=aimed == "unsolved"))
+                aimed = "solved"
             conditions: list[Condition] = []
             if template.until_dawn:
                 conditions.append(UntilDawn(darkness=template.darkness))
@@ -159,10 +183,47 @@ def expand(template: Template) -> Sequence:
     )
 
 
-def _lights(template: Template, segment: Segment, *, back: bool) -> list[Node]:
+def _timelapse(template: Template, segment: Segment, *, back: bool) -> list[Node]:
+    """A timelapse takes what is there: nothing moves the mount but its flip (and going
+    ``back`` from a panel), and nothing that needs stars holds its frames."""
+    [group] = segment.groups
     steps: list[Node] = []
     if template.start_at_dusk:
         steps.append(Wait(dusk=template.darkness))
+    steps.append(Aim(solve=False))
+    if back:
+        steps.append(Slew())
+    if template.min_altitude is not None:
+        steps.append(Wait(altitude=template.min_altitude))
+    imaging: list[Node] = []
+    if template.guide:
+        imaging.append(Guide(on=True, optional=True))
+    if template.focus is not None and template.focus.at_start:
+        imaging.append(Autofocus(optional=True))
+    imaging.append(ExposurePlan(rows=[row(group)], order="in_turn", timelapse=group.timelapse))
+    meridian = (
+        FlipTrigger(after=template.flip_after)
+        if template.flip
+        else TrackingLimitTrigger(after=template.flip_after)
+    )
+    steps.append(
+        Container(
+            name="timelapse",
+            conditions=above(template),
+            triggers=[meridian],
+            children=imaging,
+        )
+    )
+    return steps
+
+
+def _lights(template: Template, segment: Segment, *, back: bool, first: bool) -> list[Node]:
+    """``back``: go to what was framed before this; ``first``: before aiming, too."""
+    steps: list[Node] = []
+    if template.start_at_dusk:
+        steps.append(Wait(dusk=template.darkness))
+    if first:
+        steps.append(Slew())
     steps.append(Aim())
     if back:
         steps.append(Slew())
@@ -270,14 +331,19 @@ def group_exposure(group: Group) -> float:
     return FLAT_EXPOSURE if group.frame_type == "flat" else BIAS_EXPOSURE
 
 
+def overhead(group: Group) -> float:
+    """Seconds between two exposures of the group."""
+    return max(group.delay, FRAME_OVERHEAD)
+
+
 @dataclass(frozen=True, slots=True)
 class Estimate:
     frames: int
     integration: float
     """Seconds of exposure."""
     duration: float
-    """Seconds the frames take, with ``FRAME_OVERHEAD`` each (no focusing, cooling or
-    waiting for the user)."""
+    """Seconds the frames take, with ``FRAME_OVERHEAD`` or their delay each (no focusing,
+    cooling or waiting for the user)."""
     bytes: int | None
     """On disk, when the camera's frame size is known."""
     starts: datetime | None = None
@@ -298,7 +364,7 @@ def estimate(
     groups = template.groups
     frames = sum(group.count for group in groups)
     integration = sum(group.count * group_exposure(group) for group in groups)
-    duration = integration + frames * FRAME_OVERHEAD
+    duration = sum(group.count * (group_exposure(group) + overhead(group)) for group in groups)
     size = None
     if frame is not None:
         width, height = frame

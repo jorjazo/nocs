@@ -17,6 +17,7 @@ TYPE_FOLDERS = {
     "flat": "Flat",
     "bias": "Bias",
     "stack": "Stack",  # live stacks (ADR 0039), by target and filter as lights
+    "timelapse": "Timelapse",  # a sequence's timelapse as an MP4, by target
     # A sequence group's master (``nocs.calibration.groups``); flats' by filter.
     "master_dark": "Master",
     "master_bias": "Master",
@@ -82,13 +83,14 @@ def clean(name: str) -> str:
 
 def folder(frame_type: str, night: date, target: str | None, filter: str | None) -> PurePosixPath:
     """``<night>/Light/<target>/<filter>``, ``<night>/Flat/<filter>``, ``<night>/Dark``…
-    (``<night>/Stack/<target>/<filter>`` for live stacks, ``<night>/Master`` for masters,
+    (``<night>/Stack/<target>/<filter>`` for live stacks, ``Timelapse`` likewise for
+    timelapse videos, ``<night>/Master`` for masters,
     ``<night>/Master/<filter>`` for flats')."""
     path = PurePosixPath(night.isoformat(), TYPE_FOLDERS[frame_type])
-    if frame_type in ("light", "stack"):
+    if frame_type in ("light", "stack", "timelapse"):
         path /= clean(target or "") or UNTITLED
     if (
-        frame_type in ("light", "flat", "stack", "master_flat")
+        frame_type in ("light", "flat", "stack", "timelapse", "master_flat")
         and filter
         and (name := clean(filter))
     ):

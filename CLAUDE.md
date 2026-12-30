@@ -87,6 +87,7 @@ server/   Python package `nocs` (nocsd): indi/ (protocol + async client, driver
           plan/ (the plan's targets and lines, run as a sequence whose
           schedule asks it for the first target up),
           tour/ (the nights' lists, gone through by hand in front of people),
+          timelapse/ (a timelapse group's video, made with ffmpeg in the background),
           system/ (nocs-system, the root helper: stdlib + anyio only),
           state/ (versioned store), services/ (indi_bridge), api/ (FastAPI
           REST + WebSocket, schemas, schema export)
@@ -110,6 +111,7 @@ docker compose -f dev/compose.yaml up -d --build  # INDI simulators :7624, PHD2 
 cd server && uv sync
 uv run ruff check . && uv run ruff format --check . && uv run pyright   # strict
 dev/astap/install.sh  # ASTAP + D05 in dev/.astap (slow download)
+# ffmpeg (apt) makes the timelapse videos; its test is skipped without it
 NOCS_TEST_INDI=localhost:7624 NOCS_TEST_INDI_FIFO=../dev/.run/fifo \
   NOCS_TEST_INDI_CONTAINER=dev-indi-1 NOCS_TEST_INDI_UPLOADS=../dev/.run/uploads NOCS_TEST_ASTAP=../dev/.astap/astap_cli \
   NOCS_TEST_PHD2=localhost:4400 NOCS_TEST_PHD2_SETTINGS=../dev/.run/phd2.phd uv run pytest

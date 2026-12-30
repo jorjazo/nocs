@@ -591,6 +591,84 @@ class StorageService:
                 )
         return SavedFrame(frame_id, directory / name, relative, destination.id, size, started)
 
+    def save_timelapse(
+        self, source: Path, first: FrameRow, *, exposure: float, width: int, height: int
+    ) -> SavedFrame:
+        """Copy the video of a timelapse, whose first frame is ``first``, beside the
+        night's frames and catalog it; ``exposure``: its frames' in all."""
+        if self.catalog is None:
+            raise StorageError(f"the frame catalog is unavailable: {self._catalog_error}")
+        night = date.fromisoformat(first.night)
+        size = source.stat().st_size
+        volumes = Volumes(self._paths)
+        # On the frames' own drive, whatever was chosen since.
+        beside = next(
+            (
+                d
+                for d in self._candidates(volumes)
+                if d.volume.id == first.volume and d.relative == first.directory
+            ),
+            None,
+        )
+        destination = self._checked(beside or self._resolve(volumes, night), size)
+        with self._lock:
+            if destination.volume.id in self._ejecting:
+                raise StorageError(f"{destination.label} is being ejected")
+            self._writing[destination.volume.id] += 1
+        try:
+            started = datetime.fromisoformat(first.started)
+            relative_dir = layout.folder("timelapse", night, first.target, first.filter)
+            directory = destination.directory / layout.ROOT / relative_dir
+            directory.mkdir(parents=True, exist_ok=True)
+            stem = layout.file_stem(
+                self._config.template,
+                layout.NameFields(
+                    target=first.target,
+                    night=night,
+                    frame_type="timelapse",
+                    filter=first.filter,
+                    exposure=first.exposure,
+                    gain=first.gain,
+                    offset=first.offset,
+                    temperature=first.temperature,
+                    binning=first.binning,
+                    camera=first.camera,
+                    start=started,
+                    seq=_count_frames(directory) + 1,
+                ),
+            )
+            path = _copy_new(source, directory, stem)
+            frame_id = self.catalog.add_frame(
+                NewFrame(
+                    night=night,
+                    site=None,
+                    target=first.target,
+                    volume=destination.volume.id,
+                    volume_label=destination.volume.label,
+                    mount_point=str(destination.volume.mount.mount_point),
+                    directory=destination.relative,
+                    path=relative_dir / path.name,
+                    size=size,
+                    started=started,
+                    exposure=exposure,
+                    frame_type="timelapse",
+                    filter=first.filter,
+                    profile=first.profile,
+                    camera=first.camera,
+                    gain=first.gain,
+                    offset=first.offset,
+                    binning=first.binning,
+                    temperature=first.temperature,
+                    width=width,
+                    height=height,
+                )
+            )
+        except OSError as e:
+            raise StorageError(f"cannot save the video: {e}") from e
+        finally:
+            self.done_writing(destination)
+        return SavedFrame(frame_id, path, relative_dir / path.name, destination.id, size, started)
+
     def video_place(self, size: int) -> VideoPlace:
         """Where a recording that starts now goes, its directory made (blocks).
 
@@ -614,7 +692,7 @@ class StorageService:
         return VideoPlace(directory, relative, destination)
 
     def done_writing(self, destination: Destination) -> None:
-        """A recording ``video_place`` gave a place to is over."""
+        """A file written there (a recording ``video_place`` gave a place to) is over."""
         with self._lock:
             self._writing.subtract([destination.volume.id])
 
@@ -921,10 +999,30 @@ class StorageService:
 def _count_frames(directory: Path) -> int:
     try:
         return sum(
-            1 for entry in os.scandir(directory) if entry.name.lower().endswith((".fits", ".fit"))
+            1
+            for entry in os.scandir(directory)
+            if entry.name.lower().endswith((".fits", ".fit", ".mp4"))
         )
     except OSError:
         return 0
+
+
+def _copy_new(source: Path, directory: Path, stem: str) -> Path:
+    """Copy a file into ``directory`` under a name none has; never leaves half of it."""
+    for attempt in range(1, 1000):
+        path = directory / f"{stem}{f'_{attempt}' if attempt > 1 else ''}{source.suffix}"
+        try:
+            target = open(path, "xb")  # noqa: SIM115 (closed below; only the open may fail)
+        except FileExistsError:
+            continue
+        try:
+            with target, open(source, "rb") as f:
+                shutil.copyfileobj(f, target, 1 << 20)
+        except BaseException:
+            path.unlink(missing_ok=True)  # ours: "x" created it
+            raise
+        return path
+    raise StorageError(f"no free file name for {stem} in {directory}")
 
 
 def _locate(volumes: Volumes, row: FrameRow) -> Path | None:

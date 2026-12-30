@@ -1,0 +1,730 @@
+# Starlette's TestClient is typed against `httpx2`; see test_api.py.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
+"""Timelapses: a group of lights neither stacked, solved nor centred, the delay between
+frames, and the video made of them."""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+import stat
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
+from typing import Any, cast
+
+import anyio
+import cv2
+import numpy as np
+import pytest
+from astropy.io import fits  # pyright: ignore[reportMissingTypeStubs]
+from fastapi.testclient import TestClient
+from owner import pair_owner
+from pydantic import ValidationError
+from test_calibration_library import row as catalog_row
+from test_sequence import DIAGUITAS, START, Rig, at_site, before_the_meridian, frames
+from test_sequence_service import Rig as ServiceRig
+
+from nocs.api.app import create_app
+from nocs.api.schemas import TimelapseState
+from nocs.config import Settings
+from nocs.guiding import GuidingError
+from nocs.imaging import movie
+from nocs.imaging.movie import Measured
+from nocs.imaging.pipeline import Stretch
+from nocs.jobs import JobContext, JobManager
+from nocs.sequence import (
+    Checkpoint,
+    Container,
+    Event,
+    EventKind,
+    ExposurePlan,
+    FrameResult,
+    Outcome,
+    PlanRow,
+    Runner,
+    Sequence,
+    StepError,
+)
+from nocs.sequence.model import (
+    Aim,
+    Autofocus,
+    FlipTrigger,
+    Group,
+    Guide,
+    Slew,
+    Template,
+    Timelapse,
+    TrackingLimitTrigger,
+    Unpark,
+    Wait,
+    needs_site,
+)
+from nocs.sequence.rig import RigExecutor
+from nocs.sequence.template import estimate, expand, segments
+from nocs.state import Json, StateStore
+from nocs.storage import FrameRow, FrameUnavailableError, SavedFrame, StorageService
+from nocs.timelapse import TimelapseService
+
+_fits: Any = fits
+
+
+def lapse(count: int = 3, **fields: Any) -> Group:
+    timelapse = fields.pop("timelapse", Timelapse())
+    return Group(exposure=10, count=count, timelapse=timelapse, **fields)
+
+
+def template(*groups: Group, **fields: object) -> Template:
+    return Template.model_validate({"name": "Dusk", "groups": list(groups), **fields})
+
+
+def kinds(sequence: Sequence, index: int = 0) -> list[str]:
+    segment = sequence.targets.children[index]
+    assert isinstance(segment, Container)
+    return [c.kind for c in segment.children]
+
+
+# -- the template -------------------------------------------------------------------
+
+
+def test_a_timelapse_neither_solves_nor_centres() -> None:
+    made = expand(template(lapse(delay=5), guide=True, center=True, recenter_every=5))
+    assert made.start.children == []  # the mount stays as it is, parked too
+    [segment] = made.targets.children
+    assert isinstance(segment, Container)
+    dusk, aim, high, imaging = segment.children
+    assert dusk == Wait(dusk="astronomical")
+    assert aim == Aim(solve=False)
+    assert high == Wait(altitude=30)
+    assert isinstance(imaging, Container)
+    guide, focus, plan = imaging.children
+    assert guide == Guide(on=True, optional=True)
+    assert focus == Autofocus(optional=True)
+    assert isinstance(plan, ExposurePlan)
+    assert plan.timelapse == Timelapse()
+    assert plan.rows[0].delay == 5
+    # Between frames, only the flip: no autofocus, dither, nor look at the pointing.
+    assert imaging.triggers == [FlipTrigger()]
+
+
+def test_without_the_flip_a_timelapse_stops_tracking_past_the_meridian() -> None:
+    bare = {"start_at_dusk": False, "until_dawn": False, "min_altitude": None}
+    made = expand(template(lapse(), flip=False, flip_after=8, **bare))
+    [segment] = made.targets.children
+    assert isinstance(segment, Container)
+    imaging = segment.children[-1]
+    assert isinstance(imaging, Container)
+    assert imaging.triggers == [TrackingLimitTrigger(after=8)]
+    assert needs_site(made)
+
+
+def test_each_timelapse_is_a_segment_of_its_own() -> None:
+    light = Group(filter="L", exposure=60, count=5)
+    cut = list(segments(template(light, light, lapse(), lapse(), light)))
+    assert [len(s.groups) for s in cut] == [2, 1, 1, 1]
+    assert expand(template(lapse(), light)).start.children == [Unpark()]
+
+
+def test_lights_solve_what_a_timelapse_only_pointed_at() -> None:
+    light = Group(filter="L", exposure=60, count=5)
+    made = expand(template(lapse(), light, start_at_dusk=False, min_altitude=None))
+    # The timelapse may have stopped tracking: back to it, then solved.
+    assert kinds(made, 1) == ["slew", "aim", "container"]
+    lights = made.targets.children[1]
+    assert isinstance(lights, Container)
+    assert lights.children[:2] == [Slew(), Aim()]
+    flat = Group(frame_type="flat", exposure=1, count=5)
+    made = expand(template(light, flat, lapse(), start_at_dusk=False, min_altitude=None))
+    assert kinds(made, 2) == ["prompt", "aim", "slew", "container"]  # back from the panel
+    made = expand(template(light, lapse(), start_at_dusk=False, min_altitude=None))
+    assert kinds(made, 1) == ["aim", "container"]
+
+
+def test_only_lights_have_a_delay_or_are_a_timelapse() -> None:
+    dark = Group(frame_type="dark", exposure=10, count=2, delay=30, timelapse=Timelapse())
+    assert (dark.delay, dark.timelapse) == (0, None)
+    with pytest.raises(ValidationError):
+        Group(exposure=1, count=1, delay=-1)
+    with pytest.raises(ValidationError):
+        Timelapse(fps=0)
+
+
+def test_a_delay_counts_in_the_estimate_once_it_is_longer_than_the_overhead() -> None:
+    assert estimate(template(lapse(10))).duration == 10 * 13
+    assert estimate(template(lapse(10, delay=2))).duration == 10 * 13
+    assert estimate(template(lapse(10, delay=20))).duration == 10 * 30
+
+
+# -- the runner ---------------------------------------------------------------------
+
+
+def plain(*rows: PlanRow, timelapse: Timelapse | None = None) -> Sequence:
+    plan = ExposurePlan(rows=list(rows), order="in_turn", timelapse=timelapse)
+    return Sequence(name="lapse", targets=Container(children=[plan]))
+
+
+class Stamped(Rig):
+    """Notes when each frame starts; reading and saving one takes ``overhead``."""
+
+    def __init__(self, overhead: float = 3) -> None:
+        super().__init__()
+        self.starts: list[float] = []
+        self.overhead = overhead
+
+    async def frame(self, plan: ExposurePlan, row: PlanRow, target: Any) -> FrameResult:
+        self.starts.append((self.time - START).total_seconds())
+        result = await super().frame(plan, row, target)
+        self.time += timedelta(seconds=self.overhead)
+        return replace(result, since_exposure=self.overhead)
+
+
+def quick(sequence: Sequence, rig: Rig, **more: Any) -> Runner:
+    return Runner(sequence, rig, now=rig.now, sleep=rig.sleep, **more)
+
+
+async def test_the_delay_runs_from_the_end_of_an_exposure() -> None:
+    rig = Stamped()
+    rows = (
+        PlanRow(exposure=10, count=3, delay=20),
+        PlanRow(exposure=10, count=2, delay=1),
+    )
+    seen: list[Json] = []
+    runner = quick(plain(*rows), rig, on_change=lambda: seen.append(runner.status()["next_frame"]))
+    assert await runner.run() is Outcome.COMPLETED
+    # 10 s + 20 s, the 3 s of overhead within; none after a row's last frame; and a delay
+    # shorter than the overhead costs nothing.
+    assert rig.starts == [0, 30, 60, 73, 86]
+    assert "2026-11-01T00:00:30.000+00:00" in seen
+    assert seen[-1] is None
+
+
+async def test_a_stop_takes_effect_during_a_delay() -> None:
+    rig = Stamped()
+    sequence = plain(PlanRow(exposure=10, count=3, delay=3600))
+    runner = quick(sequence, rig)
+    sleep = rig.sleep
+
+    async def stopping(seconds: float) -> None:
+        if rig.slept > 60:
+            runner.stop(now=True)
+        await sleep(seconds)
+
+    runner._sleep = stopping  # pyright: ignore[reportPrivateUsage]
+    assert await runner.run() is Outcome.STOPPED
+    assert rig.starts == [0]
+    assert rig.slept < 120
+
+
+async def test_setting_the_clock_back_does_not_hold_the_next_frame() -> None:
+    rig = Stamped()
+    runner = quick(plain(PlanRow(exposure=10, count=2, delay=20)), rig)
+
+    def back(frame: int) -> None:
+        rig.time -= timedelta(hours=1)
+
+    rig.on_frame = back
+    assert await runner.run() is Outcome.COMPLETED
+    assert rig.slept < 60
+
+
+async def test_clouds_do_not_stop_a_timelapse() -> None:
+    rig = Rig()
+    rig.stars = lambda n: 0
+    row = PlanRow(exposure=10, count=4)
+    runner = quick(plain(row, timelapse=Timelapse()), rig)
+    assert await runner.run() is Outcome.COMPLETED
+    assert len(frames(rig)) == 4
+    assert rig.slept == 0
+
+
+async def test_a_timelapse_goes_on_without_the_focus_or_guiding_it_cannot_have() -> None:
+    rig = Rig()
+    rig.errors["autofocus"] = [StepError("clouds", "no stars")]
+    rig.errors["guide"] = [StepError("guiding", "no guide star")]
+    events: list[Event] = []
+    children = expand(
+        template(lapse(), guide=True, start_at_dusk=False, until_dawn=False, min_altitude=None)
+    )
+    runner = quick(children, rig, on_event=events.append, place=lambda: DIAGUITAS)
+    assert await runner.run() is Outcome.COMPLETED
+    assert [rig.calls.count(c) for c in ("autofocus", "guide")] == [1, 2]  # one switches it off
+    assert len(frames(rig)) == 3
+    assert rig.slept == 0
+    skipped = [e.message for e in events if e.kind is EventKind.SKIPPED]
+    assert skipped == ["guide", "autofocus"]
+
+
+async def test_a_device_that_fails_an_optional_step_is_still_recovered() -> None:
+    rig = Rig()
+    rig.errors["autofocus"] = [StepError("device", "no answer", role="focuser")]
+    sequence = Sequence(name="x", targets=Container(children=[Autofocus(optional=True)]))
+    assert await quick(sequence, rig).run() is Outcome.COMPLETED
+    assert rig.calls == ["autofocus", "recover focuser 1", "autofocus"]
+
+
+async def test_lights_aim_again_after_a_timelapse_which_does_not_after_lights() -> None:
+    row = PlanRow(exposure=1, count=1)
+
+    async def aims(*solve: bool) -> int:
+        rig = Rig()
+        children = [n for s in solve for n in (Aim(solve=s), ExposurePlan(rows=[row]))]
+        sequence = Sequence(name="x", targets=Container(children=list(children)))
+        assert await quick(sequence, rig).run() is Outcome.COMPLETED
+        return rig.calls.count("aim")
+
+    assert await aims(False, False) == 1
+    assert await aims(False, True, True) == 2
+    assert await aims(True, False, True) == 1
+
+
+async def limited(rig: Rig, minutes: float) -> tuple[list[Event], Runner]:
+    """A timelapse without a flip of a target ``minutes`` before the meridian."""
+    events: list[Event] = []
+    target = before_the_meridian(minutes)
+    rig.aim = {"name": target.name, "ra": target.ra, "dec": target.dec}
+    row = Group(exposure=60, count=40, timelapse=Timelapse())
+    made = expand(template(row, flip=False, until_dawn=False, start_at_dusk=False, focus=None))
+    runner = at_site(made, rig, events)
+
+    async def guard_sleep(_: float) -> None:
+        await anyio.lowlevel.checkpoint()
+
+    runner._guard_sleep = guard_sleep  # pyright: ignore[reportPrivateUsage]
+    assert await runner.run() is Outcome.COMPLETED
+    return events, runner
+
+
+async def test_tracking_stops_past_the_meridian_and_the_timelapse_goes_on() -> None:
+    rig = Rig()
+    events, _ = await limited(rig, 10)
+    assert rig.calls.count("stop tracking") == 1
+    assert len(frames(rig)) == 40
+    before = rig.calls[: rig.calls.index("stop tracking")]
+    assert 14 <= len([c for c in before if c.startswith("-")]) <= 17  # 10 + 5 minutes
+    assert [e.data["guard"] for e in events if e.kind is EventKind.RECOVERY] == [True]
+    assert "flip" not in rig.calls
+
+
+async def test_a_timelapse_west_of_the_meridian_keeps_tracking() -> None:
+    rig = Rig()
+    await limited(rig, -30)
+    assert "stop tracking" not in rig.calls
+
+
+async def test_a_flip_goes_in_the_gap_between_two_frames() -> None:
+    rig = Stamped()
+    target = before_the_meridian(2)
+    rig.aim = {"name": target.name, "ra": target.ra, "dec": target.dec}
+    group = Group(exposure=10, count=3, delay=900, timelapse=Timelapse())
+    made = expand(template(group, until_dawn=False, start_at_dusk=False, focus=None))
+    assert await at_site(made, rig).run() is Outcome.COMPLETED
+    assert rig.calls.count("flip") == 1
+    assert "stop tracking" not in rig.calls
+    assert rig.starts[1] - rig.starts[0] == pytest.approx(910, abs=1)
+
+
+def test_an_old_checkpoint_took_a_solved_aim() -> None:
+    old = {"run": "a", "digest": "b", "started": START.isoformat()}
+    assert Checkpoint.model_validate(old).aim_solves
+
+
+# -- the rig ------------------------------------------------------------------------
+
+
+@dataclass
+class Videos:
+    asked: list[tuple[list[int], int]] = field(default_factory=list[tuple[list[int], int]])
+
+    async def make(self, frames: list[int], *, fps: int) -> None:
+        self.asked.append((frames, fps))
+
+
+async def with_rig(
+    use: Callable[[ServiceRig, RigExecutor, Videos], Any], *, tracking: bool | None = True
+) -> None:
+    store = StateStore()
+    jobs = JobManager(store)
+    rig = ServiceRig(jobs, store)
+    store.set(("mount",), {"tracking": tracking})
+    videos = Videos()
+
+    async def run(context: JobContext) -> Json:
+        parts = replace(rig.parts(), videos=videos)
+        await use(rig, RigExecutor(context, jobs, store, parts), videos)
+        return None
+
+    job = jobs.start("sequence", ("main_camera", "mount"), run)
+    await jobs.wait(job)
+    assert store.get(("jobs", job, "state")) == "succeeded", store.get(("jobs", job))
+
+
+LAPSE = ExposurePlan(rows=[PlanRow(exposure=1, count=2)], timelapse=Timelapse(fps=24))
+
+
+async def test_a_timelapse_s_frames_stay_out_of_the_stack_and_make_a_video() -> None:
+    async def use(rig: ServiceRig, executor: RigExecutor, videos: Videos) -> None:
+        await executor.frame(LAPSE, LAPSE.rows[0], None)
+        assert await executor.plan_ended(LAPSE, [4, 5]) == {"video": 2}
+        assert videos.asked == [([4, 5], 24)]
+        assert rig.stacks == [False]
+        assert rig.extras.stacking == []
+        assert await executor.plan_ended(LAPSE, [4]) is None  # one frame is no video
+        silent = LAPSE.model_copy(update={"timelapse": Timelapse(video=False)})
+        assert await executor.plan_ended(silent, [4, 5]) is None
+        assert len(videos.asked) == 1
+        lights = ExposurePlan(rows=LAPSE.rows)
+        await executor.frame(lights, lights.rows[0], None)
+        assert rig.stacks == [False, True]
+
+    await with_rig(use)
+
+
+async def test_a_timelapse_aims_where_the_mount_points_without_solving() -> None:
+    async def tracked(rig: ServiceRig, executor: RigExecutor, _: Videos) -> None:
+        aimed = await executor.action(Aim(solve=False), None)
+        assert aimed is not None
+        assert aimed["name"] == "M 42"
+        assert isinstance(aimed["ra"], float)
+        rig.extras.goto = None
+        assert (await executor.action(Aim(solve=False), None) or {})["name"] == "NGC 1976"
+        assert not any(c.startswith("solve") for c in rig.calls)
+
+    async def still(rig: ServiceRig, executor: RigExecutor, _: Videos) -> None:
+        # The Earth turns under it: no place in the sky, so no flip nor altitude.
+        assert await executor.action(Aim(solve=False), None) == {
+            "name": "M 42",
+            "ra": None,
+            "dec": None,
+        }
+        assert await executor.action(Guide(on=True, optional=True), None) == {
+            "skipped": "the mount does not track"
+        }
+        assert "guide" not in rig.calls
+
+    await with_rig(tracked)
+    await with_rig(still, tracking=False)
+
+
+async def test_a_timelapse_never_waits_for_the_guide_star() -> None:
+    async def use(rig: ServiceRig, executor: RigExecutor, _: Videos) -> None:
+        await executor.action(Guide(on=True, optional=True), None)
+        rig.store.set(("guiding", "app_state"), "LostLock")
+        rig.frame_guiding = [{"lost": 9, "steps": 1}]
+        await executor.frame(LAPSE, LAPSE.rows[0], None)  # neither failed nor restarted
+        assert rig.calls.count("guide") == 1
+        rig.guiding = False  # a flip stopped it: once more
+        await executor.frame(LAPSE, LAPSE.rows[0], None)
+        assert rig.calls.count("guide") == 2
+
+        async def fails(*_: Any, **__: Any) -> Json:
+            rig.calls.append("no star")
+            raise GuidingError("no star")
+
+        rig.guiding = False
+        rig.start = fails
+        for _i in range(3):
+            await executor.frame(LAPSE, LAPSE.rows[0], None)
+        assert rig.calls.count("no star") == 1
+
+    await with_rig(use)
+
+
+# -- the pictures -------------------------------------------------------------------
+
+
+def write(path: Path, sky: float, *, bayer: str | None = "RGGB", width: int = 64) -> Path:
+    rng = np.random.default_rng(int(sky))
+    data = np.clip(rng.normal(sky, 20, (48, width)), 0, 65535).astype(np.uint16)
+    header = _fits.Header()
+    if bayer:
+        header["BAYERPAT"] = bayer
+    _fits.PrimaryHDU(data=data, header=header).writeto(path)
+    return path
+
+
+@pytest.mark.parametrize(("bayer", "channels"), [("RGGB", 3), (None, 1)])
+def test_a_frame_is_measured_and_pictured(tmp_path: Path, bayer: str | None, channels: int) -> None:
+    path = str(write(tmp_path / "a.fits", 1000, bayer=bayer, width=65))
+    measured = movie.measure(path)
+    assert (measured.width, measured.height) == (64, 48)  # even, as H.264 needs
+    assert len(measured.stretch) == channels
+    jpeg = movie.picture(path, measured.stretch)
+    image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_UNCHANGED)
+    assert image is not None
+    assert image.shape[:2] == (48, 64)
+    assert np.median(image) == pytest.approx(64, abs=8)  # a quarter grey, as the preview
+    with pytest.raises(ValueError, match="channels"):
+        movie.picture(path, measured.stretch * 2)
+
+
+def series(levels: list[float]) -> list[tuple[Stretch, ...]]:
+    return [(Stretch(level, level * 1.1),) for level in levels]
+
+
+def test_a_flash_does_not_move_the_stretch() -> None:
+    levels = [0.01] * 100
+    levels[50] = 0.5
+    slow = movie.smooth(series(levels))
+    assert [s.shadows for (s,) in slow] == pytest.approx([0.01] * 100, rel=1e-3)
+    assert [s.midtones for (s,) in slow] == pytest.approx([0.011] * 100, rel=1e-3)
+
+
+def test_noise_in_the_measure_is_smoothed_and_a_twilight_followed() -> None:
+    rng = np.random.default_rng(1)
+    dusk = [0.5 * math.exp(-i / 40) for i in range(200)]
+    slow = movie.smooth(series([v * float(rng.normal(1, 0.03)) for v in dusk]))
+    found = np.array([s.midtones for (s,) in slow])
+    expected = np.array(dusk) * 1.1
+    assert np.abs(found / expected - 1).max() < 0.05
+    steps = np.diff(np.log(found))
+    assert np.abs(steps + 1 / 40).max() < 0.01  # 3 % of noise, not from frame to frame
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 4, 12])
+def test_short_series_are_smoothed_too(count: int) -> None:
+    slow = movie.smooth(series([0.02] * count))
+    assert [s.shadows for (s,) in slow] == pytest.approx([0.02] * count, rel=1e-3)
+
+
+# -- the video ----------------------------------------------------------------------
+
+
+@dataclass
+class Library:
+    root: Path
+    count: int
+    away: int = 0
+    """Looks for a frame that find its drive unplugged."""
+    saved: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+    def frame_file(self, frame_id: int) -> tuple[FrameRow, Path]:
+        if self.away:
+            self.away -= 1
+            raise FrameUnavailableError("the drive is not mounted")
+        if not 1 <= frame_id <= self.count:
+            raise KeyError(frame_id)
+        name = f"{frame_id}.fits"
+        row = replace(
+            catalog_row("light"), id=frame_id, path=PurePosixPath(name), target="Dusk", exposure=10
+        )
+        return row, self.root / name
+
+    def save_timelapse(
+        self, source: Path, first: FrameRow, *, exposure: float, width: int, height: int
+    ) -> SavedFrame:
+        kept = self.root / "video.mp4"
+        shutil.copy(source, kept)
+        self.saved.append({"first": first.id, "exposure": exposure, "size": (width, height)})
+        path = PurePosixPath("2026-12-30/Timelapse/Dusk/video.mp4")
+        return SavedFrame(77, kept, path, "internal", kept.stat().st_size, datetime.now(UTC))
+
+
+class Worker:
+    async def movie_measure(self, fits_path: str) -> Measured:
+        await anyio.lowlevel.checkpoint()
+        return movie.measure(fits_path)
+
+    async def movie_picture(self, fits_path: str, stretch: tuple[Stretch, ...]) -> bytes:
+        await anyio.lowlevel.checkpoint()
+        return movie.picture(fits_path, stretch)
+
+
+def fake_ffmpeg(tmp_path: Path, script: str) -> str:
+    path = tmp_path / "ffmpeg"
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+KEEPS = 'for last; do :; done; cat > "$last"'
+"""An ffmpeg that writes what it reads to its last argument."""
+
+
+@dataclass
+class Studio:
+    service: TimelapseService
+    store: StateStore
+    library: Library
+    data: Path
+
+    def state(self, name: str) -> Any:
+        return self.store.get(("timelapse", name))
+
+    async def until(self, done: Callable[[], bool]) -> None:
+        """Run the service until something shows."""
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as group:
+                group.start_soon(self.service.run)
+                while not done():  # noqa: ASYNC110 (what is waited for is the state)
+                    await anyio.sleep(0.01)
+                group.cancel_scope.cancel()
+
+
+def studio(tmp_path: Path, ffmpeg: str | None, frames: int = 4) -> Studio:
+    for i in range(1, frames + 1):
+        if not (tmp_path / f"{i}.fits").exists():
+            write(tmp_path / f"{i}.fits", 1000 + i)
+    store = StateStore()
+    library = Library(tmp_path, frames)
+
+    async def sleep(_: float) -> None:
+        await anyio.lowlevel.checkpoint()
+
+    data = tmp_path / "data"
+    service = TimelapseService(
+        store, Worker(), lambda: library, data, ffmpeg=lambda: ffmpeg, sleep=sleep
+    )
+    return Studio(service, store, library, data)
+
+
+def left_over(place: Studio) -> list[str]:
+    return sorted(p.name for p in (place.data / "timelapse").iterdir())
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_a_video_is_made_of_the_frames(tmp_path: Path) -> None:
+    place = studio(tmp_path, shutil.which("ffmpeg"), frames=12)
+    await place.service.make(list(range(1, 13)), fps=25)
+    await place.until(lambda: place.state("last") is not None)
+    last = place.state("last")
+    assert (last["frames"], last["fps"], last["target"]) == (12, 25, "Dusk")
+    assert last["url"] == "/api/frames/77/file"
+    assert place.state("error") is None
+    assert place.library.saved == [{"first": 1, "exposure": 120, "size": (64, 48)}]
+    video = cv2.VideoCapture(str(tmp_path / "video.mp4"))
+    assert video.get(cv2.CAP_PROP_FRAME_COUNT) == 12
+    assert video.get(cv2.CAP_PROP_FPS) == 25
+    code = int(video.get(cv2.CAP_PROP_FOURCC))
+    assert code.to_bytes(4, "little") in (b"avc1", b"h264")
+    ok, image = video.read()
+    assert ok
+    assert np.median(image) == pytest.approx(64, abs=12)
+    assert left_over(place) == ["queue.json"]
+    assert json.loads((place.data / "timelapse" / "queue.json").read_text()) == []
+
+
+async def test_frames_gone_unreadable_or_of_another_size_are_left_out(tmp_path: Path) -> None:
+    (tmp_path / "2.fits").write_bytes(b"not a frame")
+    write(tmp_path / "3.fits", 1000, width=32)
+    place = studio(tmp_path, fake_ffmpeg(tmp_path, KEEPS), frames=5)
+    await place.service.make([1, 2, 3, 4, 5, 99], fps=30)
+    await place.until(lambda: place.state("last") is not None)
+    assert place.state("last")["frames"] == 3
+    assert (tmp_path / "video.mp4").read_bytes().count(b"\xff\xd8\xff") == 3
+
+
+@pytest.mark.parametrize(
+    ("script", "why"),
+    [
+        ("echo 'no such codec' >&2; exit 1", "ffmpeg failed: no such codec"),
+        ("cat > /dev/null; echo 'disk full' >&2; exit 1", "ffmpeg failed: disk full"),
+        (None, "ffmpeg is not installed"),
+    ],
+)
+async def test_a_video_that_cannot_be_made_says_why(
+    tmp_path: Path, script: str | None, why: str
+) -> None:
+    ffmpeg = fake_ffmpeg(tmp_path, script) if script is not None else None
+    place = studio(tmp_path, ffmpeg)
+    await place.service.make([1, 2, 3, 4], fps=30)
+    await place.until(lambda: place.state("error") is not None and not place.service._queue)  # pyright: ignore[reportPrivateUsage]
+    assert place.state("error") == why
+    assert place.state("building") is None
+    assert place.library.saved == []
+    await place.until(lambda: left_over(place) == ["queue.json"])
+
+
+async def test_a_video_waits_for_its_drive_and_is_given_up_in_the_end(tmp_path: Path) -> None:
+    place = studio(tmp_path, fake_ffmpeg(tmp_path, KEEPS))
+    place.library.away = 3
+    await place.service.make([1, 2, 3, 4], fps=30)
+    await place.until(lambda: place.state("last") is not None)
+    place.library.away = 10_000
+    await place.service.make([1, 2, 3, 4], fps=30)
+    await place.until(lambda: place.state("error") is not None)
+    assert place.state("error") == "the drive is not mounted"
+
+
+async def test_a_restart_goes_on_with_the_videos_it_owes(tmp_path: Path) -> None:
+    stuck = studio(tmp_path, fake_ffmpeg(tmp_path, "sleep 60"))
+    await stuck.service.make([1, 2, 3, 4], fps=30)
+    await stuck.service.make([1, 2], fps=30)
+
+    def encoding() -> bool:
+        building = stuck.state("building")
+        return building is not None and building["progress"] > 0.4
+
+    await stuck.until(encoding)
+    queue = json.loads((stuck.data / "timelapse" / "queue.json").read_text())
+    assert [(q["frames"], q["starts"]) for q in queue] == [([1, 2, 3, 4], 0), ([1, 2], 0)]
+    assert left_over(stuck) == ["queue.json"]
+    place = studio(tmp_path, fake_ffmpeg(tmp_path, KEEPS))
+    await place.until(lambda: len(place.library.saved) == 2)
+    assert place.state("waiting") == 0
+
+
+async def test_a_video_that_keeps_killing_nocs_is_given_up(tmp_path: Path) -> None:
+    place = studio(tmp_path, fake_ffmpeg(tmp_path, KEEPS))
+    (place.data / "timelapse").mkdir(parents=True)
+    queue = place.data / "timelapse" / "queue.json"
+    queue.write_text(json.dumps([{"frames": [1, 2], "fps": 30, "starts": 3}]))
+    await place.until(lambda: place.state("error") is not None)
+    assert "several times" in place.state("error")
+    assert place.library.saved == []
+
+
+# -- storage and the API ------------------------------------------------------------
+
+
+async def test_a_video_goes_beside_its_night_s_frames_and_is_served(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    settings = Settings(
+        indi_host="127.0.0.1",
+        indi_port=1,
+        config_dir=tmp_path / "config",
+        data_dir=data,
+        storage_dir=data,
+    )
+    source = tmp_path / "new.mp4"
+    source.write_bytes(b"a video")
+    first = replace(
+        catalog_row("light"),
+        target="Dusk",
+        filter=None,
+        night="2026-12-29",
+        started="2026-12-30T01:00:00+00:00",
+        exposure=10,
+    )
+    storage = StorageService(StateStore(), settings.config_dir, data, data, lambda: None)
+    await storage.start()
+    saved = [
+        storage.save_timelapse(source, first, exposure=120, width=1920, height=1280)
+        for _ in range(2)
+    ]
+    await storage.close()
+    with TestClient(create_app(settings)) as client:
+        pair_owner(client)
+        assert saved[0].path != saved[1].path  # never over another
+        assert saved[0].relative.parts[:3] == ("2026-12-29", "Timelapse", "Dusk")
+        assert saved[0].path.read_bytes() == b"a video"
+        [frame, _] = client.get("/api/frames").json()
+        assert (frame["frame_type"], frame["exposure"], frame["width"]) == ("timelapse", 120, 1920)
+        assert frame["target"] == "Dusk"
+        played = client.get(frame["video_url"], headers={"Range": "bytes=2-6"})
+        assert (played.status_code, played.content) == (206, b"video")
+        assert played.headers["content-type"] == "video/mp4"
+        assert played.headers["content-disposition"].startswith("inline")
+        got = client.get(frame["url"])
+        assert got.headers["content-type"] == "video/mp4"
+        assert got.headers["content-disposition"].startswith("attachment")
+        assert client.get("/api/frames/999/video").status_code == 404
+        [night] = client.get("/api/nights").json()
+        assert client.get(night["zip_url"]).status_code == 200
+
+
+def test_the_state_fits_its_schema() -> None:
+    store = StateStore()
+    TimelapseService(store, Worker(), lambda: cast(Any, None), Path("/nowhere"))
+    TimelapseState.model_validate(store.get(("timelapse",)))

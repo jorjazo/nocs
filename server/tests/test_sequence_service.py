@@ -92,6 +92,8 @@ class Rig:
         self.saves: set[bool] = set()
         self.hold_from: int | None = None
         """Frames from this one on never end (nocsd is about to crash)."""
+        self.stacks: list[bool] = []
+        """Whether each frame was offered to the live stack."""
         self.drifts: list[float] = []
         self.point: tuple[float, float] | None = None
         self.solved_at: list[tuple[float, float] | None] = []
@@ -128,10 +130,12 @@ class Rig:
         *,
         save: bool,
         target: str | None = None,
+        stack: bool = True,
     ) -> Captured:
         assert self.jobs.holder(role.value) == context.id
         self.taken += 1
         self.saves.add(save)
+        self.stacks.append(stack)
         if self.hold_from is not None and self.taken >= self.hold_from:
             await anyio.sleep_forever()
         if self.gate is not None:

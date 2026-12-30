@@ -29,6 +29,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
+      # The timelapse's video is made with it, as on the box (a dependency of the .deb).
+      - name: ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       - name: Unit tests
         run: uv run pytest -m "not indi" -n auto --durations=15
 

@@ -223,12 +223,16 @@
     },
     "Aim": {
       "additionalProperties": false,
-      "description": "Take what the camera has framed as the target of the containers that name none:\nwhere the frame was solved (or the mount points), named after the last go to or the\ncatalog object nearest it. Once per run: a run resumed after a restart keeps it.",
+      "description": "Take what the camera has framed as the target of the containers that name none:\nwhere the frame was solved (or the mount points), named after the last go to or the\ncatalog object nearest it. Once per run: a run resumed after a restart keeps it.\n\nOne that does not ``solve`` (a timelapse's) takes where the mount points, or no place\nat all when the mount does not track; the next one that solves looks again.",
       "properties": {
         "kind": {
           "const": "aim",
           "default": "aim",
           "type": "string"
+        },
+        "solve": {
+          "default": true,
+          "type": "boolean"
         }
       },
       "title": "Aim",
@@ -788,6 +792,17 @@
           "default": null,
           "description": "None where Tailscale is not installed or not running."
         },
+        "timelapse": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimelapseState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "tour": {
           "anyOf": [
             {
@@ -914,6 +929,11 @@
           "const": "autofocus",
           "default": "autofocus",
           "type": "string"
+        },
+        "optional": {
+          "default": false,
+          "description": "Tried once: without stars, say, the sequence goes on (a timelapse's).",
+          "type": "boolean"
         }
       },
       "title": "Autofocus",
@@ -3990,6 +4010,18 @@
           "default": true,
           "description": "False: the frames only go to the live stack, which is kept.",
           "type": "boolean"
+        },
+        "timelapse": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timelapse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lights that are not stacked, nor taken again when they show few stars."
         }
       },
       "required": [
@@ -6308,6 +6340,18 @@
           "description": "Download URL.",
           "type": "string"
         },
+        "video_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A timelapse's video, to play in the browser."
+        },
         "volume": {
           "description": "Label of the drive it is on.",
           "type": "string"
@@ -6337,6 +6381,7 @@
         "available",
         "url",
         "image_url",
+        "video_url",
         "camera",
         "profile",
         "gain",
@@ -6504,6 +6549,13 @@
           "minimum": 1,
           "type": "integer"
         },
+        "delay": {
+          "default": 0,
+          "description": "Lights: seconds from the end of an exposure to the start of the next. 0: as soon as it can.",
+          "maximum": 86400.0,
+          "minimum": 0,
+          "type": "number"
+        },
         "exposure": {
           "anyOf": [
             {
@@ -6569,6 +6621,18 @@
           ],
           "default": null,
           "description": "Sensor \u00b0C while this group is taken, when cooling is per group."
+        },
+        "timelapse": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timelapse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lights: not stacked, solved, centred, dithered nor focused between frames, and made into a video."
         }
       },
       "required": [
@@ -6659,6 +6723,11 @@
           "type": "string"
         },
         "on": {
+          "type": "boolean"
+        },
+        "optional": {
+          "default": false,
+          "description": "Tried once, and only while the mount tracks: without a guide star, say, the sequence goes on (a timelapse's).",
           "type": "boolean"
         }
       },
@@ -9335,6 +9404,13 @@
           "minimum": 1,
           "type": "integer"
         },
+        "delay": {
+          "default": 0,
+          "description": "Seconds from the end of a frame's exposure to the next one's start; reading and saving the frame take part of them. 0: as soon as it can.",
+          "maximum": 86400.0,
+          "minimum": 0,
+          "type": "number"
+        },
         "exposure": {
           "anyOf": [
             {
@@ -10919,6 +10995,7 @@
         "bias",
         "flat",
         "stack",
+        "timelapse",
         "master_dark",
         "master_bias",
         "master_flat"
@@ -11275,6 +11352,11 @@
             }
           ],
           "description": "What the frames are named after, once known."
+        },
+        "timelapse": {
+          "default": false,
+          "description": "Lights that are not stacked.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -11290,6 +11372,11 @@
       "properties": {
         "count": {
           "type": "integer"
+        },
+        "delay": {
+          "default": 0,
+          "description": "Seconds from a frame's exposure to the next one's, at least.",
+          "type": "number"
         },
         "done": {
           "description": "Frames taken; flats whose exposure is found count only once done (`flats` has them as they come).",
@@ -11353,6 +11440,18 @@
         },
         "name": {
           "type": "string"
+        },
+        "next_frame": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the next frame starts, while it waits for its group's delay; UTC, ISO 8601."
         },
         "outcome": {
           "anyOf": [
@@ -14167,6 +14266,157 @@
       "title": "TimeInterval",
       "type": "object"
     },
+    "Timelapse": {
+      "additionalProperties": false,
+      "description": "Lights taken for how they change: neither stacked, solved nor centred, taken\nwhatever the sky, and made into a video.",
+      "properties": {
+        "fps": {
+          "default": 30,
+          "description": "The video's frames per second.",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "video": {
+          "default": true,
+          "description": "Make an MP4 of the frames once taken.",
+          "type": "boolean"
+        }
+      },
+      "title": "Timelapse",
+      "type": "object"
+    },
+    "TimelapseBuild": {
+      "additionalProperties": false,
+      "properties": {
+        "frames": {
+          "type": "integer"
+        },
+        "progress": {
+          "description": "0..1.",
+          "type": "number"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "frames",
+        "progress"
+      ],
+      "title": "TimelapseBuild",
+      "type": "object"
+    },
+    "TimelapseState": {
+      "additionalProperties": false,
+      "description": "The videos of the sequences' timelapses, made in the background.",
+      "properties": {
+        "building": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimelapseBuild"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the latest could not be made."
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimelapseVideo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The latest made since nocsd started."
+        },
+        "waiting": {
+          "description": "Videos to make after that one.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "building",
+        "waiting",
+        "last",
+        "error"
+      ],
+      "title": "TimelapseState",
+      "type": "object"
+    },
+    "TimelapseVideo": {
+      "additionalProperties": false,
+      "properties": {
+        "fps": {
+          "type": "integer"
+        },
+        "frame_id": {
+          "description": "Its id in the catalog, as a frame's.",
+          "type": "integer"
+        },
+        "frames": {
+          "type": "integer"
+        },
+        "path": {
+          "description": "Below <destination>/NOCS/.",
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time": {
+          "description": "When it was done; UTC, ISO 8601.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Download URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "frames",
+        "fps",
+        "frame_id",
+        "path",
+        "url",
+        "size",
+        "time"
+      ],
+      "title": "TimelapseVideo",
+      "type": "object"
+    },
     "TourBody": {
       "enum": [
         "moon",
@@ -14514,6 +14764,26 @@
       "title": "TourTarget",
       "type": "object"
     },
+    "TrackingLimitTrigger": {
+      "additionalProperties": false,
+      "description": "Stop tracking once the target is well past the meridian, for frames that never flip\nthe mount (a timelapse's): the tube must not reach the pier. The frames go on.",
+      "properties": {
+        "after": {
+          "default": 5,
+          "description": "Minutes past the meridian.",
+          "maximum": 60,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "tracking_limit",
+          "default": "tracking_limit",
+          "type": "string"
+        }
+      },
+      "title": "TrackingLimitTrigger",
+      "type": "object"
+    },
     "TrackingRequest": {
       "additionalProperties": false,
       "description": "Only the fields present are changed.",
@@ -14551,7 +14821,8 @@
           "autofocus": "#/$defs/AutofocusTrigger",
           "dither": "#/$defs/DitherTrigger",
           "flip": "#/$defs/FlipTrigger",
-          "recenter": "#/$defs/RecenterTrigger"
+          "recenter": "#/$defs/RecenterTrigger",
+          "tracking_limit": "#/$defs/TrackingLimitTrigger"
         },
         "propertyName": "kind"
       },
@@ -14567,6 +14838,9 @@
         },
         {
           "$ref": "#/$defs/FlipTrigger"
+        },
+        {
+          "$ref": "#/$defs/TrackingLimitTrigger"
         }
       ]
     },

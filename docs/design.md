@@ -255,6 +255,8 @@ frame is downloaded. To be validated early.
 - SQLite catalog: nights, targets, frames, metrics, events.
 - Video recordings (SER) go to `<night>/Video/<target>/` on the same destination,
   written by the driver; they are listed by the Video view, not in the catalog.
+- A timelapse's video (MP4) goes to `<night>/Timelapse/<target>/<filter>/` and is in the
+  catalog with its night's frames, but is not counted as one of them.
 - Access: download through the web app; SMB share for desktop access (later).
 
 ## 9. Workflows
@@ -309,6 +311,30 @@ The UI exposes this power through simple templates first: the Sequences view's
 groups of frames of what the camera has framed (lights per filter, darks, bias,
 flats), which stop and ask the user to ready the rig when the kind of frames
 changes. The full tree editor is an advanced view for later.
+
+A group of lights can leave a **delay** between its frames, counted from the end of an
+exposure to the start of the next: reading and saving the frame happen within it, and
+without one the frames follow each other as fast as they can.
+
+A group of lights can be a **timelapse**: frames of what the camera sees, whatever it is.
+They are saved as any light, but not stacked, and nothing in the group solves, centres,
+dithers or refocuses between them, nor takes few stars for clouds. The autofocus and
+guiding at the start are tried when the sequence asks for them, and go without on a
+failure. The mount stays as it is: tracking, or still (then neither the flip nor the
+minimum altitude apply). A tracking mount flips in the gap between two frames when
+the sequence flips; when it does not, tracking stops at the flip's limit past the
+meridian to protect the telescope, and the frames go on. Dusk, dawn and the minimum
+altitude are the sequence's.
+
+When a timelapse ends, or is stopped with some frames taken, `TimelapseService` makes its
+video in the background, one at a time, while the run goes on (`timelapse/`). It reads
+the frames twice: once to measure each one's stretch, and again to write them with that
+stretch smoothed along the series, since a stretch of its own for each frame makes the
+video flicker. Frames are debayered and reduced to at most 1920 pixels wide in the
+worker process and piped to `ffmpeg` (H.264, `nice`), as OpenCV's own build cannot write
+a format browsers play. The queue is on disk: a restart starts the video over, a video
+that keeps bringing nocsd down is given up, and an unplugged drive is waited for. A
+failure is told in the sequence's widget; the frames are never touched.
 
 The Plan's targets (in priority, each with lines of lights, over many nights) run
 as a sequence too, with a **schedule**: its targets are not in the tree but asked

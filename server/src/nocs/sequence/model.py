@@ -32,6 +32,9 @@ SEQUENCE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_EXPOSURE = 7200.0
 """Seconds; the capture service's own limit."""
 
+MAX_DELAY = 86400.0
+"""Seconds between two frames."""
+
 HFR_MEMORY = 10
 """HFRs kept per filter at each end of the frames since the last autofocus."""
 
@@ -128,11 +131,20 @@ class Autofocus(SequenceModel):
     """Focus with the settings of the profile's imaging train (ADR 0021)."""
 
     kind: Literal["autofocus"] = "autofocus"
+    optional: bool = Field(
+        default=False,
+        description="Tried once: without stars, say, the sequence goes on (a timelapse's).",
+    )
 
 
 class Guide(SequenceModel):
     kind: Literal["guide"] = "guide"
     on: bool
+    optional: bool = Field(
+        default=False,
+        description="Tried once, and only while the mount tracks: without a guide star, say, "
+        "the sequence goes on (a timelapse's).",
+    )
 
 
 class Dither(SequenceModel):
@@ -160,9 +172,13 @@ class Outputs(SequenceModel):
 class Aim(SequenceModel):
     """Take what the camera has framed as the target of the containers that name none:
     where the frame was solved (or the mount points), named after the last go to or the
-    catalog object nearest it. Once per run: a run resumed after a restart keeps it."""
+    catalog object nearest it. Once per run: a run resumed after a restart keeps it.
+
+    One that does not ``solve`` (a timelapse's) takes where the mount points, or no place
+    at all when the mount does not track; the next one that solves looks again."""
 
     kind: Literal["aim"] = "aim"
+    solve: bool = True
 
 
 class Flats(SequenceModel):
@@ -214,6 +230,21 @@ class PlanRow(SequenceModel):
     gain: float | None = None
     offset: float | None = None
     binning: int | None = Field(default=None, ge=1, le=8)
+    delay: float = Field(
+        default=0,
+        ge=0,
+        le=MAX_DELAY,
+        description="Seconds from the end of a frame's exposure to the next one's start; "
+        "reading and saving the frame take part of them. 0: as soon as it can.",
+    )
+
+
+class Timelapse(SequenceModel):
+    """Lights taken for how they change: neither stacked, solved nor centred, taken
+    whatever the sky, and made into a video."""
+
+    video: bool = Field(default=True, description="Make an MP4 of the frames once taken.")
+    fps: int = Field(default=30, ge=1, le=60, description="The video's frames per second.")
 
 
 class ExposurePlan(SequenceModel):
@@ -229,6 +260,10 @@ class ExposurePlan(SequenceModel):
     frame_type: FrameKind = "light"
     save: bool = Field(
         default=True, description="False: the frames only go to the live stack, which is kept."
+    )
+    timelapse: Timelapse | None = Field(
+        default=None,
+        description="Lights that are not stacked, nor taken again when they show few stars.",
     )
 
     @model_validator(mode="after")
@@ -442,8 +477,17 @@ class FlipTrigger(SequenceModel):
     flip: Flip = Field(default_factory=Flip)
 
 
+class TrackingLimitTrigger(SequenceModel):
+    """Stop tracking once the target is well past the meridian, for frames that never flip
+    the mount (a timelapse's): the tube must not reach the pier. The frames go on."""
+
+    kind: Literal["tracking_limit"] = "tracking_limit"
+    after: float = Field(default=5, ge=0, le=60, description="Minutes past the meridian.")
+
+
 type Trigger = Annotated[
-    AutofocusTrigger | DitherTrigger | RecenterTrigger | FlipTrigger, Field(discriminator="kind")
+    AutofocusTrigger | DitherTrigger | RecenterTrigger | FlipTrigger | TrackingLimitTrigger,
+    Field(discriminator="kind"),
 ]
 
 # -- containers and sequences -------------------------------------------------------
@@ -566,7 +610,7 @@ def needs_site(sequence: Sequence) -> bool:
     def asks(container: Container) -> bool:
         if any(not isinstance(c, UntilTime) for c in container.conditions):
             return True
-        if any(isinstance(t, FlipTrigger) for t in container.triggers):
+        if any(isinstance(t, FlipTrigger | TrackingLimitTrigger) for t in container.triggers):
             return True
         for child in container.children:
             if isinstance(child, Container) and asks(child):
@@ -624,6 +668,18 @@ class Group(SequenceModel):
         le=40,
         description="Sensor °C while this group is taken, when cooling is per group.",
     )
+    delay: float = Field(
+        default=0,
+        ge=0,
+        le=MAX_DELAY,
+        description="Lights: seconds from the end of an exposure to the start of the next. "
+        "0: as soon as it can.",
+    )
+    timelapse: Timelapse | None = Field(
+        default=None,
+        description="Lights: not stacked, solved, centred, dithered nor focused between "
+        "frames, and made into a video.",
+    )
 
     @model_validator(mode="after")
     def _fits_its_kind(self) -> Self:
@@ -633,6 +689,9 @@ class Group(SequenceModel):
             self.filter = None
         if self.frame_type == "bias":
             self.exposure = None
+        if self.frame_type != "light":
+            self.delay = 0
+            self.timelapse = None
         if self.frame_type == "flat" and self.exposure is None and self.count > 200:
             raise ValueError("at most 200 flats whose exposure is found")
         return self
@@ -707,6 +766,11 @@ class Template(Actions):
     @property
     def lights(self) -> bool:
         return any(group.frame_type == "light" for group in self.groups)
+
+    @property
+    def points(self) -> bool:
+        """Some lights need the mount: a timelapse takes it as it is, parked too."""
+        return any(g.frame_type == "light" and g.timelapse is None for g in self.groups)
 
 
 class Sequence(SequenceModel):

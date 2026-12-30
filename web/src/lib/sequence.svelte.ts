@@ -5,8 +5,8 @@
 import { deleteSequence, listSequences, saveTemplate } from "./api";
 import { formatDecimal, formatDuration, formatPlain, formatSeconds, formatTemperature, formatTime } from "./format";
 import type { Messages } from "./i18n";
-import type { AutofocusTrigger, DitherTrigger, FlipTrigger, RecenterTrigger } from "./generated/api";
-import { focusReason, freeId, newTemplate, triggerDue, type CameraSettings } from "./sequence";
+import type { AutofocusTrigger, DitherTrigger, FlipTrigger, RecenterTrigger, TrackingLimitTrigger } from "./generated/api";
+import { focusReason, freeId, newTemplate, nextFrameIn, triggerDue, type CameraSettings } from "./sequence";
 import type { Actions, Container, Group, Node, PowerOutput, Sequence, SequenceEvent, SequenceRun, Template } from "./types";
 
 export { isActive, sequenceId } from "./sequence";
@@ -197,9 +197,10 @@ export function outputLabels(ids: string[], outputs: PowerOutput[]): string {
   return ids.map((id) => outputs.find((o) => o.id === id)?.label || id).join(", ");
 }
 
-// "L", "Dark", "Flat Ha": what a group is.
-export function groupName(group: Group, t: Messages): string {
+// "L", "Dark", "Flat Ha", "Timelapse L": what a group is.
+export function groupName(group: Pick<Group, "frame_type" | "filter"> & { count?: number; timelapse?: unknown }, t: Messages): string {
   const kind = group.frame_type ?? "light";
+  if (kind === "light" && group.timelapse) return [t.sequence.timelapse, group.filter].filter(Boolean).join(" ");
   if (kind === "light") return group.filter || t.sequence.noFilter;
   const name = t.sequence.kinds[kind];
   return kind === "flat" && group.filter ? `${name} ${group.filter}` : name;
@@ -213,10 +214,11 @@ export function groupFrames(group: Group, t: Messages, locale: string): string {
   return s.frames(group.count, formatSeconds(group.exposure, locale));
 }
 
-// "gain 100 · offset 10 · 2×2 · −10 °C"; parts left out stand as the camera has them.
+// "20 s apart · gain 100 · offset 10 · 2×2 · −10 °C"; parts left out stand as the camera has them.
 export function groupSettings(group: Group, template: Template, t: Messages, locale: string): string {
   const s = t.sequence;
   const parts = [s.rowSettings(group.gain == null ? null : formatPlain(group.gain, locale), group.offset == null ? null : formatPlain(group.offset, locale))];
+  if (group.delay) parts.unshift(s.apart(formatSeconds(group.delay, locale)));
   if (group.binning && group.binning > 1) parts.push(`${group.binning}×${group.binning}`);
   if (template.cooling === "group" && group.temperature != null) parts.push(formatTemperature(group.temperature, locale, 0));
   return parts.join(" · ");
@@ -250,7 +252,7 @@ export function describeNode(node: Node, t: Messages, locale: string, outputs: P
     case "flip":
       return n.flip;
     case "aim":
-      return n.aim;
+      return node.solve === false ? n.aimUnsolved : n.aim;
     case "flats":
       return n.flats(node.filter ?? t.sequence.noFilter, node.count);
     case "prompt":
@@ -262,13 +264,14 @@ export function describeNode(node: Node, t: Messages, locale: string, outputs: P
       if (node.dusk) return n.waitDusk(t.sequence.darkness[node.dusk]);
       return n.waitAltitude(formatPlain(node.altitude ?? 0, locale));
     case "expose":
-      return n.expose(node.rows.reduce((sum, row) => sum + row.count, 0));
+      return (node.timelapse ? n.timelapse : n.expose)(node.rows.reduce((sum, row) => sum + row.count, 0));
     case "schedule":
       return n.schedule;
     default:
       if (!("children" in node)) return "";
       // The template names the container that holds while the target is up.
       if (node.name === "imaging") return n.imaging;
+      if (node.name === "timelapse") return t.sequence.timelapse;
       if (node.name === "lights") return n.lights;
       if (node.name === "dark" || node.name === "bias" || node.name === "flat") return t.sequence.kinds[node.name];
       return node.name || node.target?.name || "";
@@ -298,6 +301,10 @@ export function describeContainer(container: Container, t: Messages, locale: str
     }
     if (each.kind === "recenter") {
       parts.push(n.recenterEvery((each as RecenterTrigger).every ?? 10));
+      continue;
+    }
+    if (each.kind === "tracking_limit") {
+      parts.push(n.trackingLimit(formatPlain((each as TrackingLimitTrigger).after ?? 5, locale)));
       continue;
     }
     const trigger = each as AutofocusTrigger;
@@ -428,6 +435,7 @@ export function describeEvent(event: SequenceEvent, t: Messages, locale: string)
         case "filter":
           return n.filter(String(data.filter ?? ""));
         case "guide":
+          if (typeof data.skipped === "string") return e.guideSkipped;
           return data.on === false ? n.guideOff : n.guideOn;
         case "center": {
           const attempts = number("attempts");
@@ -451,6 +459,7 @@ export function describeEvent(event: SequenceEvent, t: Messages, locale: string)
           return e.flats(number("frames") ?? 0, typeof data.master === "string");
         case "kept":
           if (typeof data.master === "string") return e.master(t.sequence.kinds[promptKindOf(data.master)], number("frames") ?? 0);
+          if (number("video") !== null) return e.video(number("video") ?? 0);
           return Array.isArray(data.stacks) ? e.stacks(data.stacks.length) : event.message;
         case "unpark":
           return n.unpark;
@@ -470,10 +479,14 @@ function promptKindOf(kind: unknown): "dark" | "bias" | "flat" {
   return kind === "bias" ? "bias" : kind === "flat" ? "flat" : "dark";
 }
 
-// What the run is doing between frames: the step at `run.current`.
-export function describeStep(run: SequenceRun, t: Messages, locale: string, outputs: PowerOutput[]): string {
+// What the run is doing between frames: the step at `run.current`, or how long is left of
+// the delay before the next one (`now`: milliseconds).
+export function describeStep(run: SequenceRun, t: Messages, locale: string, outputs: PowerOutput[], now = Date.now()): string {
   const step = run.step as Node | null | undefined;
   if (!step) return t.session.step.between;
-  if (step.kind === "expose") return t.session.step.expose;
+  if (step.kind === "expose") {
+    const wait = nextFrameIn(run, now);
+    return wait !== null ? t.session.step.nextFrame(formatSeconds(wait, locale)) : t.session.step.expose;
+  }
   return describeNode(step, t, locale, outputs);
 }

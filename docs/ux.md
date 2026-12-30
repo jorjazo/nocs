@@ -293,6 +293,8 @@ Session: the night's frames (phase 2 field test):
 - The night's zip is the screen's primary action and says its size before it
   starts (a night is several GB); each group and each frame has its own download.
   Downloads are plain links, so the phone's browser keeps and shows them.
+- A timelapse's video is a row of its own ("Timelapse video"), outside the night's count
+  and exposure; its entry plays it in the browser or downloads it.
 - Tapping a group lists only its frames. A frame whose drive is not connected is
   dimmed, without a download, under a banner naming the drive.
 - Only the owner's devices list frames.
@@ -641,6 +643,9 @@ Sequences:
   (Light, Dark, Bias, Flat), a filter (lights and flats), an exposure (bias take the
   camera's shortest; flats find theirs from the last frame's level, or take a fixed
   one), frames, gain, offset, binning, and a temperature when cooling is per group.
+  Lights also take a delay between frames and a Timelapse switch: no stack, solving,
+  centring, dither or autofocus between frames. With it, Create a video (on) and its
+  speed in frames per second (30), with how long the video will last.
   Groups are taken in their order, each to its last frame; the night's end (dawn,
   the minimum altitude) can cut the lights short, leaving later light groups with
   fewer frames or none. When the run starts it
@@ -666,8 +671,10 @@ Sequences:
   frame or now, each with the end or leaving the rig as it is).
 - The widget: the state (Ready, Running, Waiting for you, Paused…, Completed), what
   is framed, each group with its frames done and a bar (the current one marked),
-  the frame in progress with its countdown or what the run is doing, the time left
-  and when it ends, the three latest events, and Configure the sequence.
+  the frame in progress with its countdown or what the run is doing, the time to the
+  next frame during a delay (in the status bar too), the time left and when it ends,
+  a timelapse's video as it is made, then the link to download it (or why it could not
+  be made), the three latest events, and Configure the sequence.
 - Configure the sequence (`#/sequence/edit`): the saved sequences when there are
   several (the one shown is the running one, else the one chosen last on this
   device), New sequence, the name, the groups (a sheet each; up and down to reorder),

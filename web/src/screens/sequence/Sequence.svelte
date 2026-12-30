@@ -18,11 +18,11 @@
   import { errorText } from "../../lib/errors";
   import { solvedShown } from "../../lib/explore";
   import { exploreLayout } from "../../lib/explore.svelte";
-  import { formatBytes, formatDuration, formatPlain, formatTime } from "../../lib/format";
+  import { formatBytes, formatDuration, formatPlain, formatSeconds, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
   import { router } from "../../lib/router.svelte";
-  import { currentRow, isActive, workingView } from "../../lib/sequence";
+  import { currentRow, isActive, nextFrameIn, workingView } from "../../lib/sequence";
   import {
     coolingSummary,
     endSummary,
@@ -110,7 +110,7 @@
   const exposing = $derived(
     exposingRow
       ? {
-          label: groupName({ frame_type: exposingRow.frameType, filter: exposingRow.filter, count: exposingRow.count }, t),
+          label: groupName({ frame_type: exposingRow.frameType, filter: exposingRow.filter, timelapse: exposingRow.timelapse }, t),
           frame: Math.min(exposingRow.done + 1, exposingRow.count),
           count: exposingRow.count,
           remaining: camera?.remaining ?? null,
@@ -118,6 +118,15 @@
         }
       : null,
   );
+  // While the run waits for a group's delay, the seconds left tick here.
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!going?.next_frame) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  const nextIn = $derived(going ? nextFrameIn(going, now) : null);
   const status = $derived.by((): { tone: Tone; text: string } | null => {
     if (!going) return null;
     if (going.prompt) return { tone: "warning", text: s.state.waiting };
@@ -126,6 +135,7 @@
       const elapsed = formatPlain(Math.max(0, Math.floor(exposing.total - exposing.remaining)), locale);
       return { tone: "accent", text: `${exposing.frame}/${exposing.count} · ${t.live.status.exposing(elapsed, total)}` };
     }
+    if (nextIn !== null) return { tone: "accent", text: t.session.step.nextFrame(formatSeconds(nextIn, locale)) };
     return { tone: going.state === "paused" ? "warning" : "accent", text: t.session.states[going.state === "finished" ? "completed" : going.state] };
   });
 
@@ -307,6 +317,8 @@
               template={draft}
               events={ownRun ? events : []}
               {exposing}
+              videos={owner ? (live.app.timelapse ?? null) : null}
+              {now}
               {outputs}
               open={exploreLayout.open("sequence")}
               ontoggle={() => exploreLayout.toggle("sequence")} />
@@ -336,7 +348,7 @@
         value={stackView.view}
         onchange={(view) => stackView.set(view)} />
       {#if stackView.view === "stack" && !groupStack}
-        <p class="caption muted">{plan && plan.frame_type !== "light" ? s.masterLater : s.stackLater}</p>
+        <p class="caption muted">{plan?.timelapse ? s.notStacked : plan && plan.frame_type !== "light" ? s.masterLater : s.stackLater}</p>
       {/if}
 
       {#if !owner}
