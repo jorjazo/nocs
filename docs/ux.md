@@ -410,7 +410,8 @@ Mount (stage 2.9):
   background or the window loses focus; the server stops the mount after 1 s
   without a message (ADR 0015). After a stop NOCS made, the pad says so and
   waits for the arrows to be let go. Arrow keys work on a keyboard. East is on
-  the left, as on a sky chart. Live view carries the pad folded under the
+  the left, as on a sky chart, and each arrow moves the mount that way in the sky even
+  with a ZWO AM5, which by itself goes the wrong way in some cases. Live view carries the pad folded under the
   focuser, for framing while a loop runs. Opened there, it docks above the
   shutter, compact, with the speed beside the arrows, while the preview stays
   pinned at the top with the frame's centre marked: the star is in sight while

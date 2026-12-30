@@ -11,7 +11,7 @@ import astropy.coordinates  # pyright: ignore[reportMissingTypeStubs]
 import astropy.time  # pyright: ignore[reportMissingTypeStubs]
 import astropy.units  # pyright: ignore[reportMissingTypeStubs]
 import pytest
-from fakes import FakeClient, driver_info, switch_property
+from fakes import FakeClient, driver_info, switch_property, text_property
 
 from nocs.clock import Clock
 from nocs.devices import (
@@ -192,6 +192,82 @@ async def test_reversing_stops_first(client: FakeClient, driver: MotionDriver) -
         {"MOTION_NORTH": False, "MOTION_SOUTH": False},
         {"MOTION_NORTH": False, "MOTION_SOUTH": True},
     ]
+
+
+def make_am5(client: FakeClient, model: str, latitude: float, pier: str) -> None:
+    client.define(text_property(NAME, "MOUNT_FIRMWARE", MODEL=model, VERSION="1.7.7"))
+    client.define(
+        switch_property(
+            NAME, "TELESCOPE_PIER_SIDE", PIER_WEST=pier == "west", PIER_EAST=pier == "east"
+        )
+    )
+    client.define(
+        switch_property(NAME, "TELESCOPE_REVERSE_MOTION", REVERSE_NS=False, REVERSE_WE=False)
+    )
+    client.update(NAME, "GEOGRAPHIC_COORD", PropertyState.OK, {"LAT": str(latitude)})
+
+
+@pytest.mark.parametrize(
+    ("model", "latitude", "pier", "north", "west"),
+    [
+        # As measured on an AM5N: the switch that takes it north, and the one for west.
+        ("AM5N", -30.0, "east", "MOTION_NORTH", "MOTION_EAST"),
+        ("AM5N", -30.0, "west", "MOTION_SOUTH", "MOTION_EAST"),
+        ("AM5N", 30.0, "east", "MOTION_NORTH", "MOTION_WEST"),
+        ("AM5N", 30.0, "west", "MOTION_SOUTH", "MOTION_WEST"),
+        ("AM7", -30.0, "west", "MOTION_NORTH", "MOTION_WEST"),
+    ],
+)
+async def test_the_am5_goes_where_the_arrow_says(
+    client: FakeClient,
+    driver: MotionDriver,
+    model: str,
+    latitude: float,
+    pier: str,
+    north: str,
+    west: str,
+) -> None:
+    make_am5(client, model, latitude, pier)
+    mount = Mount(client, NAME)
+    target = Motion(Direction.NORTH, Direction.WEST)
+    await mount.move(target)
+    on = [k for _, _, values in client.sent for k, v in values.items() if v]
+    assert on == [north, west]
+    assert mount.motion == target
+    client.sent.clear()
+    await mount.move(target)  # held: nothing more to send
+    assert client.sent == []
+    await mount.move(STOPPED)
+    assert mount.motion == STOPPED
+
+
+async def test_the_drivers_reverse_does_not_turn_the_am5_twice(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    make_am5(client, "AM5N", -30.0, "east")
+    client.update(NAME, "TELESCOPE_REVERSE_MOTION", PropertyState.OK, {"REVERSE_WE": "On"})
+    await Mount(client, NAME).move(Motion(we=Direction.WEST))
+    assert client.sent[-1][2] == {"MOTION_WEST": True, "MOTION_EAST": False}
+
+
+async def test_an_arrow_held_past_the_pole_does_not_turn_back(
+    client: FakeClient, driver: MotionDriver
+) -> None:
+    make_am5(client, "AM5N", -30.0, "east")
+    south = Motion(ns=Direction.SOUTH)
+    await Mount(client, NAME).move(south)
+    client.sent.clear()
+    client.update(
+        NAME, "TELESCOPE_PIER_SIDE", PropertyState.OK, {"PIER_WEST": "On", "PIER_EAST": "Off"}
+    )
+    mount = Mount(client, NAME)
+    await mount.move(south)
+    assert client.sent == []
+    assert mount.motion == south
+    # Let go and pressed again, it goes south from where it is now.
+    await mount.move(STOPPED)
+    await mount.move(south)
+    assert client.sent[-1][2] == {"MOTION_NORTH": True, "MOTION_SOUTH": False}
 
 
 async def test_refused_motion_is_an_error(client: FakeClient, driver: MotionDriver) -> None:
