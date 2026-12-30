@@ -305,6 +305,11 @@ class EquipmentService:
         self._unpark = False
         self._spawn(self._disconnect(self._task))
 
+    async def settled(self) -> None:
+        """Wait until the profile is no longer connecting or disconnecting."""
+        if self._task is not None:
+            await asyncio.wait({self._task})
+
     async def restart_driver(self, role: Role) -> None:
         """Stop the driver of ``role`` and start it again, then connect every role it
         serves (ADR 0030): the first step against a device that stopped answering.

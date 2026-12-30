@@ -485,7 +485,14 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             site=lambda: sites().active,
         )
         services.mount = MountService(
-            store, services.jobs, services.equipment, bridge, services.clock, services.sites
+            store,
+            services.jobs,
+            services.equipment,
+            bridge,
+            services.clock,
+            services.sites,
+            # Drivers in a container keep theirs there.
+            None if settings.indi_shared_dir else Path.home() / ".indi" / "ParkData.xml",
         )
         services.power = PowerService(store, services.jobs, services.equipment, bridge)
         services.weather = WeatherService(store, services.equipment, bridge)

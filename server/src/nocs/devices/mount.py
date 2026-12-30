@@ -12,6 +12,15 @@ MOTION_TIMEOUT = 2.0
 """Drivers answer a start or stop of manual motion at once; the pad cannot wait longer."""
 
 
+class UnparkRefusedError(DeviceError):
+    """The driver says that the mount refused to unpark.
+
+    INDI 2.2.6's ZWO driver says so of a mount it parked by sending it home, which never
+    was parked itself: it takes the end of the mount's refusal for the answer to its next
+    question, whether the mount is parked, and nothing but a new start takes it out.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class Coordinates:
     """Equatorial coordinates of the current epoch (JNow): RA in hours, Dec in degrees."""
@@ -319,12 +328,17 @@ class Mount(Device):
     async def unpark(self, timeout: float = DEFAULT_TIMEOUT) -> None:
         if not self.parked:
             return
-        await self.command(
-            "TELESCOPE_PARK",
-            {"PARK": False, "UNPARK": True},
-            timeout=timeout,
-            done=lambda p: p.switch("UNPARK"),
-        )
+        try:
+            await self.command(
+                "TELESCOPE_PARK",
+                {"PARK": False, "UNPARK": True},
+                timeout=timeout,
+                done=lambda p: p.switch("UNPARK"),
+            )
+        except DeviceError as e:
+            if "refused to unpark" in str(e):
+                raise UnparkRefusedError(str(e)) from e
+            raise
 
     async def home(self, timeout: float = SLEW_TIMEOUT) -> None:
         """Go to the mount's home position (on ZWO mounts: pointing at the pole)."""

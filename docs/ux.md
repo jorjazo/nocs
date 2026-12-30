@@ -424,6 +424,10 @@ Mount (stage 2.9):
   connected (Try again for another device) or that comes back in any other way
   (indiserver or a driver restarted, a sequence resumed) stays as it was: one parked
   at the end of the night does not start to track.
+- Unpark, and Connect's, get past INDI 2.2.6 saying that a ZWO mount refuses: NOCS
+  restarts the mount's driver as unparked, which takes about two seconds and shows the
+  mount as not connected for a moment. One that says itself that it is parked stays so,
+  with the error.
 - Park and home take a second tap; go to and zenith do not. A go to below the
   horizon is refused with a "Go anyway" that takes a second tap.
 - Every time the state channel opens, the owner's device reports its clock.

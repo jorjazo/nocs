@@ -281,8 +281,8 @@ async def test_a_target_given_up_is_taken_again_at_a_tap(tmp_path: Path) -> None
             group.start_soon(run.run)
             while not any(e.data.get("why") == "left_out" for e in events):
                 await anyio.lowlevel.checkpoint()
-            left = rig.slept
             await tours.select("a", "smc")
+            left = rig.slept  # the night goes on while a thread writes the choice
             run.look_again()
             while rig.frames < 1:
                 await anyio.lowlevel.checkpoint()
