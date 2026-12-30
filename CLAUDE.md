@@ -242,9 +242,10 @@ minutes: mark a new integration test `slow` when CI's durations show it past tha
   driver saves it, loads it when it connects, and resets `CCD_FRAME` with it.
   `CCD_CAPTURE_FORMAT` does not follow it, so it can say RAW16 on 8-bit frames.
 - INDI 2.2.6's ZWO mount driver parks by going home and then cannot unpark ("Mount refused
-  to unpark (0)"): it takes the `#` of the mount's refusal (`0#`) for its park state. Whether
-  it is parked is only in `~/.indi/ParkData.xml`, read when it connects: NOCS corrects it
-  there and restarts the driver (`MountService.unpark`).
+  to unpark (0)"): it asks the mount's park state (`:Gps#`), and firmware 1.7.7 answers just
+  `#` when not parked, where the driver expects `0#`. Whether it is parked is only in
+  `~/.indi/ParkData.xml`, read when it connects: NOCS corrects it there and restarts the
+  driver (`MountService.unpark`).
 - The ZWO AM5/AM7 keeps a sync away from the pole, but at home (Dec −90°) goes
   back to −90° at its next poll.
 

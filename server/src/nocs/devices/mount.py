@@ -16,8 +16,8 @@ class UnparkRefusedError(DeviceError):
     """The driver says that the mount refused to unpark.
 
     INDI 2.2.6's ZWO driver says so of a mount it parked by sending it home, which never
-    was parked itself: it takes the end of the mount's refusal for the answer to its next
-    question, whether the mount is parked, and nothing but a new start takes it out.
+    was parked itself: asked then whether it is parked, the mount gives an empty answer,
+    which the driver does not take for a no. Only a new start as unparked gets it out.
     """
 
 
