@@ -42,6 +42,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path as FsPath
 from pathlib import PurePosixPath
 from typing import Any, Protocol, cast
@@ -1060,7 +1061,7 @@ class CaptureService:
                     prefix=f"{role.value}_XXX",
                 )
                 log.debug("%s: driver saved %s", role.value, written)
-                path = await anyio.to_thread.run_sync(self._claim, uploads.to_local(written), role)
+                path = await self._place(lambda: self._claim(uploads.to_local(written), role))
                 log.debug("%s: claimed as %s", role.value, path.name)
                 try:
                     size = (await anyio.to_thread.run_sync(path.stat)).st_size
@@ -1069,7 +1070,7 @@ class CaptureService:
                     raise
             else:
                 frame = await camera.expose(seconds, frame_type)
-                path = await anyio.to_thread.run_sync(self._write_incoming, frame, role)
+                path = await self._place(lambda: self._write_incoming(frame, role))
                 size = len(frame.data)
         finally:
             remove()
@@ -1102,7 +1103,7 @@ class CaptureService:
                 frame, latest = latest, None
                 if frame is None:
                     continue
-                path = await anyio.to_thread.run_sync(self._write_incoming, frame, role)
+                path = await self._place(partial(self._write_incoming, frame, role))
                 taken = self._clock.now() if self._clock is not None else datetime.now(UTC)
                 shot = Shot(
                     path,
@@ -1209,6 +1210,28 @@ class CaptureService:
         self._kept[role] = frame
         if previous is not None and previous.owned and previous.shot.path != frame.shot.path:
             await anyio.to_thread.run_sync(lambda: previous.shot.path.unlink(missing_ok=True))
+
+    async def _place(self, place: Callable[[], FsPath]) -> FsPath:
+        """Run ``place``, which puts a frame in a file of its own, in a thread.
+
+        The thread goes on when the exposure is cancelled meanwhile: what it leaves is
+        deleted once it is done, without the cancellation waiting for it.
+        """
+        placing = asyncio.create_task(anyio.to_thread.run_sync(place))
+        try:
+            return await asyncio.shield(placing)
+        except asyncio.CancelledError:
+            self._background(self._discard_placed(placing))
+            raise
+
+    async def _discard_placed(self, placing: asyncio.Task[FsPath]) -> None:
+        try:
+            path = await placing
+        except OSError as e:
+            log.warning("a cancelled exposure's frame could not be written: %s", e)
+            return
+        log.debug("deleting %s, left by a cancelled exposure", path.name)
+        await anyio.to_thread.run_sync(lambda: path.unlink(missing_ok=True))
 
     def _claim(self, path: FsPath, role: Role) -> FsPath:
         """Move a frame the driver saved out of the upload directory (blocking).

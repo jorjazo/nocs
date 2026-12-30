@@ -41,7 +41,7 @@ export const es: Messages = {
     exposure: "Cada exposición",
     gain: "Ganancia",
     filter: "Filtro",
-    at: "Tomada a las",
+    updated: "Última actualización",
     air: "Afuera",
     airForecast: "Afuera (pronóstico)",
     temperature: "Temperatura",

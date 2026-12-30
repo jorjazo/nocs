@@ -15,7 +15,7 @@
   import { auth } from "../../lib/auth.svelte";
   import { catalogObjects, plannedName } from "../../lib/catalog.svelte";
   import { exploreLayout } from "../../lib/explore.svelte";
-  import { formatDecimal, formatDuration, formatPlain, formatTemperature, formatTime } from "../../lib/format";
+  import { formatDecimal, formatDuration, formatPlain, formatSince, formatTemperature } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
   import { AroundMount } from "../../lib/pointed.svelte";
@@ -34,9 +34,10 @@
   const v = $derived(t.visits);
   const locale = $derived(i18n.locale);
 
+  // Often enough for the minutes since the last image.
   let now = $state(Date.now());
   $effect(() => {
-    const timer = setInterval(() => (now = Date.now()), 60_000);
+    const timer = setInterval(() => (now = Date.now()), 10_000);
     return () => clearInterval(timer);
   });
 
@@ -139,15 +140,18 @@
         return null;
     }
   });
-  const size = $derived.by(() => {
-    const about = object?.about;
-    if (!about?.major_axis) return null;
-    const major = formatDecimal(about.major_axis, locale, about.major_axis < 10 ? 1 : 0);
-    return about.minor_axis ? `${major}′ × ${formatDecimal(about.minor_axis, locale, about.minor_axis < 10 ? 1 : 0)}′` : `${major}′`;
-  });
 
   // -- How it was taken --------------------------------------------------------------
 
+  // How far the stack is: said of the last capture too.
+  const progress = $derived(
+    onScreen?.preview
+      ? [
+          { label: v.frames, value: formatPlain(onScreen.frames, locale) },
+          { label: v.totalTime, value: formatDuration(onScreen.exposure) },
+        ]
+      : [],
+  );
   const taken = $derived.by((): { label: string; value: string }[] => {
     if (showVideo) {
       if (!video) return [];
@@ -161,23 +165,22 @@
       ];
     }
     if (showStack && onScreen) {
-      const { frames, exposure, setup, filter } = onScreen;
+      const { setup, filter } = onScreen;
       return [
-        { label: v.frames, value: formatPlain(frames, locale) },
-        { label: v.totalTime, value: formatDuration(exposure) },
+        ...progress,
         { label: v.exposure, value: `${formatPlain(setup.exposure, locale)} s` },
         ...(setup.gain !== null ? [{ label: v.gain, value: formatPlain(setup.gain, locale) }] : []),
         ...(filter ? [{ label: v.filter, value: filter }] : []),
       ];
     }
-    const last = camera?.last_frame ?? null;
     if (!camera || !preview) return [];
     const filter = live.app.filter_wheel?.filter ?? null;
     return [
-      ...(last ? [{ label: v.exposure, value: `${formatPlain(last.exposure, locale)} s` }] : []),
+      ...progress,
+      { label: v.exposure, value: `${formatPlain(preview.exposure, locale)} s` },
       ...(camera.gain !== null ? [{ label: v.gain, value: formatPlain(camera.gain, locale) }] : []),
       ...(filter ? [{ label: v.filter, value: filter }] : []),
-      ...(last ? [{ label: v.at, value: formatTime(last.time, locale) }] : []),
+      { label: v.updated, value: formatSince(preview.time, now, locale) },
     ];
   });
 
@@ -347,9 +350,7 @@
       <ThemeButton />
     </div>
     {#if object?.about}
-      <p class="muted">
-        {objectSummary(object.about, t, locale)}{size ? ` · ${size}` : ""}
-      </p>
+      <p class="muted">{objectSummary(object.about, t, locale)}</p>
     {:else if object?.body}
       <p class="muted">{bodySummary(object.body, t, locale)}</p>
     {/if}

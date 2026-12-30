@@ -1,7 +1,10 @@
 // A night's list in the client: targets gone to by hand, a tap each (docs/ux.md,
 // "By hand"), and what can be worked out without the page.
 
-import type { AppState, CurrentStack, NightList, SequenceEvent, SkyVisibility, TourCurrent, TourTarget } from "./types.ts";
+import type { PlanSide } from "./planside.svelte.ts";
+import type { Route } from "./router.svelte.ts";
+import { isActive, isPlanRun } from "./sequence.ts";
+import type { AppState, CurrentStack, NightList, SequenceEvent, SequenceRun, SkyVisibility, TourCurrent, TourTarget } from "./types.ts";
 
 export type TourBody = NonNullable<TourTarget["body"]>;
 export const TOUR_BODIES: readonly TourBody[] = [
@@ -118,6 +121,18 @@ export function stackToShow(
 ): CurrentStack | null {
   if (stack?.preview) return stack;
   return tour?.mode === "stack" ? before : null;
+}
+
+// Where Plan's tab leads: to what runs (the plan, or the list the telescope follows),
+// else to the side this device uses.
+export function planHome(
+  run: SequenceRun | null | undefined,
+  tour: Pick<TourCurrent, "list"> | null | undefined,
+  side: PlanSide,
+): Route {
+  if (isActive(run) && isPlanRun(run)) return { screen: "plan" };
+  if (tour) return { screen: "night", id: tour.list };
+  return { screen: side === "hand" ? "nights" : "plan" };
 }
 
 const KIND = "nocs-night-list";

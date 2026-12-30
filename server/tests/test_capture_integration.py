@@ -6,11 +6,12 @@ import io
 import json
 import math
 import os
+import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from astropy.io import fits  # pyright: ignore[reportMissingTypeStubs]
@@ -23,6 +24,7 @@ from nocs.api.schemas import AppState
 from nocs.config import Settings
 from nocs.devices.camera import Region
 from nocs.devices.crop import reads
+from nocs.imaging.capture import CaptureService
 
 pytestmark = pytest.mark.indi
 
@@ -433,6 +435,37 @@ def test_loop_makes_previews_and_keeps_nothing(
         for path in directory.glob("main_camera_*")
     ]
     assert len(left) == 1, left
+
+
+def test_a_frame_being_written_as_its_exposure_is_cancelled_is_deleted(
+    api: TestClient, transfer: Path | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writing, go_on = threading.Event(), threading.Event()
+    written: list[Path] = []
+    name = "_claim" if transfer is not None else "_write_incoming"
+    place = cast("Callable[..., Path]", getattr(CaptureService, name))
+
+    def slow(*args: object) -> Path:
+        writing.set()
+        assert go_on.wait(20)
+        written.append(place(*args))
+        return written[-1]
+
+    monkeypatch.setattr(CaptureService, name, slow)
+    try:
+        response = api.post("/api/cameras/main_camera/loop", json={"exposure": 0.1})
+        assert response.status_code == 202, response.text
+        assert writing.wait(20)
+        job_id = response.json()["job"]
+        assert api.post(f"/api/jobs/{job_id}/cancel").status_code == 202
+        wait(api, finished(job_id))  # it does not wait for the write
+        assert written == []
+    finally:
+        go_on.set()
+    deadline = time.monotonic() + 10
+    while not written or written[0].exists():
+        assert time.monotonic() < deadline, "the frame was left behind"
+        time.sleep(0.02)
 
 
 def test_save_the_frame_on_screen(api: TestClient, data_dir: Path) -> None:

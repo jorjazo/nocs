@@ -66,7 +66,7 @@ export const en = {
     exposure: "Each exposure",
     gain: "Gain",
     filter: "Filter",
-    at: "Taken at",
+    updated: "Last update",
     air: "Outside",
     airForecast: "Outside (forecast)",
     temperature: "Temperature",
