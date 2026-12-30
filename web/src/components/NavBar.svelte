@@ -3,6 +3,7 @@
   import { auth } from "../lib/auth.svelte";
   import { i18n } from "../lib/i18n";
   import { live } from "../lib/live.svelte";
+  import { planHome } from "../lib/night";
   import { planSide } from "../lib/planside.svelte";
   import { rigAttention } from "../lib/rigsections";
   import { href, router, TABS, type Tab } from "../lib/router.svelte";
@@ -38,9 +39,8 @@
     return isWorkView(tab) && working !== null && working !== tab;
   }
   function link(tab: Tab): string {
-    if (blocked(tab)) return href({ screen: working ?? tab });
-    if (tab === "plan" && planSide.side === "hand") return href({ screen: "nights" });
-    return href({ screen: tab });
+    const to = blocked(tab) ? (working ?? tab) : tab;
+    return href(to === "plan" ? planHome(run, live.app.tour?.current, planSide.side) : { screen: to });
   }
   // Something on Rig needs a look, or the owner has updates worth installing: a dot
   // on the Rig tab, since the section that says so may be closed.

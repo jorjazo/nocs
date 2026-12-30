@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evening, exportList, importTargets, leftUntil, sameList, setsSoon, siteZone, skyKey, stackToShow, troubleOf, upNow } from "./night.ts";
+import { evening, exportList, importTargets, leftUntil, planHome, sameList, setsSoon, siteZone, skyKey, stackToShow, troubleOf, upNow } from "./night.ts";
 import { newId } from "./plan.ts";
-import type { AppState, CurrentStack, NightList, SequenceEvent, SkyVisibility, TourTarget } from "./types.ts";
+import type { AppState, CurrentStack, NightList, SequenceEvent, SequenceRun, SkyVisibility, TourTarget } from "./types.ts";
 
 const M42: TourTarget = { id: "m42", name: "M 42", object: "NGC 1976", ra: 5.588, dec: -5.39, exposure: 5 };
 const SATURN: TourTarget = { id: "sat", name: "Saturn", body: "saturn", exposure: 10 };
@@ -104,4 +104,18 @@ test("a target given up says until when it is left alone", () => {
   assert.equal(leftUntil([left, event("failed", { goes_on: true })]), "2026-12-29T02:15:00Z");
   assert.equal(leftUntil([left, event("target", { why: "asked" })]), null);
   assert.equal(leftUntil([event("failed")]), null);
+});
+
+test("Plan's tab leads to what runs, else to this device's side", () => {
+  const run = (sequence: string, state: string) => ({ sequence, state }) as unknown as SequenceRun;
+  const following = { list: "a" };
+  // The list followed, stacked or in the eyepiece (which has no run), whatever the side.
+  assert.deepEqual(planHome(run("tour", "running"), following, "auto"), { screen: "night", id: "a" });
+  assert.deepEqual(planHome(null, following, "hand"), { screen: "night", id: "a" });
+  assert.deepEqual(planHome(run("plan", "finished"), following, "auto"), { screen: "night", id: "a" });
+  // The plan itself, also paused, on a device that uses the lists.
+  assert.deepEqual(planHome(run("plan", "paused"), null, "hand"), { screen: "plan" });
+  assert.deepEqual(planHome(run("plan", "finished"), null, "hand"), { screen: "nights" });
+  assert.deepEqual(planHome(null, null, "hand"), { screen: "nights" });
+  assert.deepEqual(planHome(null, null, "auto"), { screen: "plan" });
 });

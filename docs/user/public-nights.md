@@ -62,7 +62,8 @@ exposures of 10 or 20 seconds you can do without.
 Switch on **Let others watch** (Rig → Access). Visitors on the same network open the
 box's name, `nocs.local` or the one you gave it (`am5.local`), and need no app and no
 passphrase. They see the stack as it grows, what it is, the list with what they have
-seen and what comes next, and a button to download the picture. While the telescope goes
+seen and what comes next, and a button to download the picture. **Last capture** shows the
+latest single frame instead, with how long ago it came. While the telescope goes
 to the next target the last picture stays, with "Going to …" over it.
 
 The box and the phones have to reach each other:

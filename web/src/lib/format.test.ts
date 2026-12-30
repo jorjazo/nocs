@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatTime, hourOf, nextWholeHour, setTimeZone, timeZone } from "./format.ts";
+import { formatSince, formatTime, hourOf, nextWholeHour, setTimeZone, timeZone } from "./format.ts";
 
 test("times show in the site's time zone, else the browser's", () => {
   try {
@@ -18,6 +18,27 @@ test("times show in the site's time zone, else the browser's", () => {
     assert.equal(timeZone(), undefined);
     setTimeZone(null);
     assert.equal(timeZone(), undefined);
+  } finally {
+    setTimeZone(null);
+  }
+});
+
+test("how long ago: minutes, then the time from two hours on", () => {
+  try {
+    setTimeZone("America/Santiago");
+    const at = "2026-11-16T03:00:00Z";
+    const after = (seconds: number) => formatSince(at, Date.parse(at) + seconds * 1000, "en-GB");
+    assert.equal(after(0), "<1m");
+    assert.equal(after(59), "<1m");
+    assert.equal(after(60), "1m");
+    assert.equal(after(5 * 60 + 40), "5m");
+    assert.equal(after(59 * 60 + 59), "59m");
+    assert.equal(after(3600), "1h");
+    assert.equal(after(3600 + 20 * 60), "1h 20m");
+    assert.equal(after(2 * 3600 - 1), "1h 59m");
+    assert.equal(after(2 * 3600), "00:00");
+    // This device's clock is behind the box's.
+    assert.equal(after(-90), "<1m");
   } finally {
     setTimeZone(null);
   }

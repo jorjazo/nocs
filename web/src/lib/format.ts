@@ -98,6 +98,15 @@ export function formatTime(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: zone }).format(new Date(iso));
 }
 
+// How long ago something was, at `now` (ms): "<1m", "5m", "1h 20m"; its time once that
+// is two hours or more. A device whose clock is behind the box's sees "<1m".
+export function formatSince(iso: string, now: number, locale: string): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes >= 120) return formatTime(iso, locale);
+  if (minutes >= 60) return minutes % 60 ? `1h ${minutes % 60}m` : "1h";
+  return minutes < 1 ? "<1m" : `${minutes}m`;
+}
+
 // A night by its evening's date ("2026-12-28"), whatever the zone: "Mon, Dec 28".
 export function formatNight(date: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(
