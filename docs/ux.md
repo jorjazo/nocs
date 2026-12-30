@@ -715,8 +715,9 @@ Plan:
 
 Plan, by hand (nights in front of people):
 
-- Automatic / By hand at the top of Plan; the browser remembers the side, and a list
-  that is stacking opens it by hand.
+- Automatic / By hand at the top of Plan; the browser remembers the side. While the plan
+  runs or a list is followed, Plan's tab leads straight to it, whatever the side; from a
+  list, Nights goes back to the others.
 - `#/plan/nights`: the lists, tonight's and later first, then past nights. A new one asks
   for the evening (tonight), a name (visitors do not see it) and what happens at each
   target: Stack or Eyepiece, as in the last list.
@@ -762,7 +763,8 @@ Visitors:
   their apparent size, distance, how long their light takes, and the Moon's lit
   share); under the Sun, a warning never to look at it without protection; how it
   was taken (the stack: frames, total time, each exposure, gain, filter; the capture:
-  exposure, gain, filter, when; the video: each frame in ms, gain, size, frames a
+  the stack's frames and total time too, exposure, gain, filter, and how long ago the image
+  came, "<1m", "5m", "1h 20m", or its time from two hours on; the video: each frame in ms, gain, size, frames a
   second, filter); the temperature and humidity outside (the sensor's, else the
   forecast's hour, said so); night mode, off until the visitor turns it on.
 - The dock: Download the stack, or this capture: a full-size JPEG
