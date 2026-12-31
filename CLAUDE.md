@@ -246,10 +246,10 @@ minutes: mark a new integration test `slow` when CI's durations show it past tha
   `#` when not parked, where the driver expects `0#`. Whether it is parked is only in
   `~/.indi/ParkData.xml`, read when it connects: NOCS corrects it there and restarts the
   driver (`MountService.unpark`).
-- The ZWO AM5 (AM5N, firmware 1.7.7) moves by hand the opposite way to what it is asked:
-  west and east in the southern hemisphere, north and south on the west side of the pier.
-  `Mount.move` sends the other switch then; the AM7 was not measured. The
-  coordinates it reports do not change with guide pulses.
+- The ZWO AM5 and AM7 (AM5N 1.7.7, AM7 1.8.6) move by hand the opposite way to what they are
+  asked: west and east in the southern hemisphere, north and south on the west side of the
+  pier. `Mount.move` sends the other switch then. The coordinates the AM5 reports do not
+  change with guide pulses.
 - The ZWO AM5/AM7 keeps a sync away from the pole, but at home (Dec −90°) goes
   back to −90° at its next poll.
 

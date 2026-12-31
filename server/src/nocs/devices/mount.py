@@ -110,6 +110,8 @@ _OPPOSITE = {
     Direction.EAST: Direction.WEST,
 }
 
+_ZWO_MODELS = ("AM3", "AM5", "AM7")
+
 _crossed: WeakKeyDictionary[IndiClient, dict[tuple[str, str], bool]] = WeakKeyDictionary()
 """Whether each axis (device, axis) in motion was started by its opposite switch."""
 
@@ -214,15 +216,15 @@ class Mount(Device):
     def _crosses(self, axis: str) -> bool:
         """Whether the mount moves the opposite way to the one its driver is asked for.
 
-        The ZWO AM5 turns its motors the same way whatever the sky does (measured on an
-        AM5N, firmware 1.7.7): asked for west it goes east in the southern hemisphere, and
-        asked for north it goes south while it is on the west side of the pier, in both
-        hemispheres. The AM7 has the same driver but was not measured, so it is left alone.
+        ZWO's mounts turn their motors the same way whatever the sky does: asked for west
+        they go east in the southern hemisphere, and asked for north they go south while
+        on the west side of the pier, in both hemispheres. Measured on an AM5N (firmware
+        1.7.7) and an AM7 (1.8.6); the AM3, with the same driver, is taken to do the same.
         """
         if not self.has("MOUNT_FIRMWARE"):
             return False
         firmware = self.prop("MOUNT_FIRMWARE")
-        if "MODEL" not in firmware.elements or not firmware.text("MODEL").startswith("AM5"):
+        if "MODEL" not in firmware.elements or not firmware.text("MODEL").startswith(_ZWO_MODELS):
             return False
         if axis == "we":
             location = self.location

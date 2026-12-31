@@ -194,7 +194,7 @@ async def test_reversing_stops_first(client: FakeClient, driver: MotionDriver) -
     ]
 
 
-def make_am5(client: FakeClient, model: str, latitude: float, pier: str) -> None:
+def make_zwo(client: FakeClient, model: str, latitude: float, pier: str) -> None:
     client.define(text_property(NAME, "MOUNT_FIRMWARE", MODEL=model, VERSION="1.7.7"))
     client.define(
         switch_property(
@@ -210,15 +210,19 @@ def make_am5(client: FakeClient, model: str, latitude: float, pier: str) -> None
 @pytest.mark.parametrize(
     ("model", "latitude", "pier", "north", "west"),
     [
-        # As measured on an AM5N: the switch that takes it north, and the one for west.
+        # As measured on an AM5N and an AM7: the switch that takes it north, and the one for west.
         ("AM5N", -30.0, "east", "MOTION_NORTH", "MOTION_EAST"),
         ("AM5N", -30.0, "west", "MOTION_SOUTH", "MOTION_EAST"),
         ("AM5N", 30.0, "east", "MOTION_NORTH", "MOTION_WEST"),
         ("AM5N", 30.0, "west", "MOTION_SOUTH", "MOTION_WEST"),
-        ("AM7", -30.0, "west", "MOTION_NORTH", "MOTION_WEST"),
+        ("AM7", -30.0, "east", "MOTION_NORTH", "MOTION_EAST"),
+        ("AM7", -30.0, "west", "MOTION_SOUTH", "MOTION_EAST"),
+        ("AM7", 30.0, "east", "MOTION_NORTH", "MOTION_WEST"),
+        ("AM7", 30.0, "west", "MOTION_SOUTH", "MOTION_WEST"),
+        ("Another", -30.0, "west", "MOTION_NORTH", "MOTION_WEST"),
     ],
 )
-async def test_the_am5_goes_where_the_arrow_says(
+async def test_zwo_mounts_go_where_the_arrow_says(
     client: FakeClient,
     driver: MotionDriver,
     model: str,
@@ -227,7 +231,7 @@ async def test_the_am5_goes_where_the_arrow_says(
     north: str,
     west: str,
 ) -> None:
-    make_am5(client, model, latitude, pier)
+    make_zwo(client, model, latitude, pier)
     mount = Mount(client, NAME)
     target = Motion(Direction.NORTH, Direction.WEST)
     await mount.move(target)
@@ -241,10 +245,10 @@ async def test_the_am5_goes_where_the_arrow_says(
     assert mount.motion == STOPPED
 
 
-async def test_the_drivers_reverse_does_not_turn_the_am5_twice(
+async def test_the_drivers_reverse_does_not_turn_a_zwo_mount_twice(
     client: FakeClient, driver: MotionDriver
 ) -> None:
-    make_am5(client, "AM5N", -30.0, "east")
+    make_zwo(client, "AM5N", -30.0, "east")
     client.update(NAME, "TELESCOPE_REVERSE_MOTION", PropertyState.OK, {"REVERSE_WE": "On"})
     await Mount(client, NAME).move(Motion(we=Direction.WEST))
     assert client.sent[-1][2] == {"MOTION_WEST": True, "MOTION_EAST": False}
@@ -253,7 +257,7 @@ async def test_the_drivers_reverse_does_not_turn_the_am5_twice(
 async def test_an_arrow_held_past_the_pole_does_not_turn_back(
     client: FakeClient, driver: MotionDriver
 ) -> None:
-    make_am5(client, "AM5N", -30.0, "east")
+    make_zwo(client, "AM5N", -30.0, "east")
     south = Motion(ns=Direction.SOUTH)
     await Mount(client, NAME).move(south)
     client.sent.clear()
