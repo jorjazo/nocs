@@ -359,7 +359,7 @@ export type Darkness = "civil" | "nautical" | "astronomical";
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "Trigger".
  */
-export type Trigger = AutofocusTrigger | DitherTrigger | RecenterTrigger | FlipTrigger;
+export type Trigger = AutofocusTrigger | DitherTrigger | RecenterTrigger | FlipTrigger | TrackingLimitTrigger;
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "DeviceStatusName".
@@ -380,7 +380,7 @@ export type FailureKind = "device" | "clouds" | "guiding" | "focus" | "solve" | 
  * via the `definition` "SavedFrameTypeName".
  */
 export type SavedFrameTypeName =
-  "light" | "dark" | "bias" | "flat" | "stack" | "master_dark" | "master_bias" | "master_flat";
+  "light" | "dark" | "bias" | "flat" | "stack" | "timelapse" | "master_dark" | "master_bias" | "master_flat";
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "PreparationReason".
@@ -533,11 +533,15 @@ export interface ActiveSiteRequest {
  * where the frame was solved (or the mount points), named after the last go to or the
  * catalog object nearest it. Once per run: a run resumed after a restart keeps it.
  *
+ * One that does not ``solve`` (a timelapse's) takes where the mount points, or no place
+ * at all when the mount does not track; the next one that solves looks again.
+ *
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "Aim".
  */
 export interface Aim {
   kind?: "aim";
+  solve?: boolean;
 }
 /**
  * ``GET /api/sky/tonight``: the night at the active site.
@@ -796,6 +800,7 @@ export interface AppState {
    * None where Tailscale is not installed or not running.
    */
   tailscale?: TailscaleState | null;
+  timelapse?: TimelapseState | null;
   /**
    * The nights' lists.
    */
@@ -3041,6 +3046,10 @@ export interface SequenceRun {
   current: string | null;
   error: string | null;
   name: string;
+  /**
+   * When the next frame starts, while it waits for its group's delay; UTC, ISO 8601.
+   */
+  next_frame?: string | null;
   outcome: ("completed" | "stopped" | "failed") | null;
   /**
    * Exposure plans (and flats whose exposure is found) by place in the tree, in its order.
@@ -3088,6 +3097,10 @@ export interface SequencePlan {
    * What the frames are named after, once known.
    */
   target: string | null;
+  /**
+   * Lights that are not stacked.
+   */
+  timelapse?: boolean;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -3095,6 +3108,10 @@ export interface SequencePlan {
  */
 export interface SequencePlanRow {
   count: number;
+  /**
+   * Seconds from a frame's exposure to the next one's, at least.
+   */
+  delay?: number;
   /**
    * Frames taken; flats whose exposure is found count only once done (`flats` has them as they come).
    */
@@ -3843,6 +3860,93 @@ export interface TailscaleHttps {
   target: string;
 }
 /**
+ * The videos of the sequences' timelapses, made in the background.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TimelapseState".
+ */
+export interface TimelapseState {
+  /**
+   * Why one of those cannot be made now: its drive is away.
+   */
+  away: string | null;
+  building: TimelapseBuild | null;
+  /**
+   * Kept until tried again or discarded.
+   */
+  failed: TimelapseFailure[];
+  /**
+   * The latest made since nocsd started.
+   */
+  last: TimelapseVideo | null;
+  /**
+   * Videos to make besides that one.
+   */
+  waiting: number;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TimelapseBuild".
+ */
+export interface TimelapseBuild {
+  frames: number;
+  /**
+   * 0..1.
+   */
+  progress: number;
+  target: string | null;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TimelapseFailure".
+ */
+export interface TimelapseFailure {
+  frames: number;
+  /**
+   * To try it again or discard it (``/api/timelapse/{id}``).
+   */
+  id: string;
+  /**
+   * Why it could not be made.
+   */
+  message: string;
+  target: string | null;
+  /**
+   * UTC, ISO 8601.
+   */
+  time: string | null;
+}
+/**
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TimelapseVideo".
+ */
+export interface TimelapseVideo {
+  /**
+   * Frames taken: more than ``frames`` when some were left out.
+   */
+  asked: number;
+  fps: number;
+  /**
+   * Its id in the catalog, as a frame's.
+   */
+  frame_id: number;
+  frames: number;
+  /**
+   * Below <destination>/NOCS/.
+   */
+  path: string;
+  size: number;
+  target: string | null;
+  /**
+   * When it was done; UTC, ISO 8601.
+   */
+  time: string;
+  /**
+   * Download URL.
+   */
+  url: string;
+}
+/**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
  * via the `definition` "TourState".
  */
@@ -4370,6 +4474,10 @@ export interface AutoDewRequest {
  */
 export interface Autofocus {
   kind?: "autofocus";
+  /**
+   * The sequence goes on without it (a timelapse's), at once when the sky or the focus fails it; a device that fails is recovered and tried again first.
+   */
+  optional?: boolean;
 }
 /**
  * What is left out comes from the imaging train's sweep and the focuser's backlash.
@@ -5066,6 +5174,10 @@ export interface Park {
  * via the `definition` "Slew".
  */
 export interface Slew {
+  /**
+   * Only while the target is this high (and above the horizon): lower, the mount stays where it is.
+   */
+  above?: number | null;
   kind?: "slew";
 }
 /**
@@ -5108,6 +5220,10 @@ export interface SelectFilter {
 export interface Guide {
   kind?: "guide";
   on: boolean;
+  /**
+   * For a timelapse, only while the mount tracks: its frames go on without it, at once when guiding fails; a device that fails is recovered and tried again first.
+   */
+  optional?: boolean;
 }
 /**
  * Move the guiding lock position a little and wait until PHD2 settles (ADR 0024).
@@ -5218,6 +5334,10 @@ export interface ExposurePlan {
    * False: the frames only go to the live stack, which is kept.
    */
   save?: boolean;
+  /**
+   * Lights that are not stacked, nor taken again when they show few stars.
+   */
+  timelapse?: Timelapse | null;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -5226,6 +5346,10 @@ export interface ExposurePlan {
 export interface PlanRow {
   binning?: number | null;
   count: number;
+  /**
+   * Seconds from the end of a frame's exposure to the next one's start; reading and saving the frame take part of them. 0: as soon as it can.
+   */
+  delay?: number;
   /**
    * Seconds; None only for bias: the camera's shortest.
    */
@@ -5236,6 +5360,23 @@ export interface PlanRow {
   filter?: Name | null;
   gain?: number | null;
   offset?: number | null;
+}
+/**
+ * Lights taken for how they change: neither stacked, solved nor centred, taken
+ * whatever the sky, and made into a video.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "Timelapse".
+ */
+export interface Timelapse {
+  /**
+   * The video's frames per second.
+   */
+  fps?: number;
+  /**
+   * Make an MP4 of the frames once taken.
+   */
+  video?: boolean;
 }
 /**
  * Take a plan's targets: the first in priority that is up and has frames left, in
@@ -5337,6 +5478,21 @@ export interface FlipTrigger {
   after?: number;
   flip?: Flip;
   kind?: "flip";
+}
+/**
+ * Stop tracking once the target is well past the meridian, for frames that never flip
+ * the mount (a timelapse's): the tube must not reach the pier. The frames go on. One already
+ * past it when the run aimed is on the other side of the pier, and goes on tracking.
+ *
+ * This interface was referenced by `NOCSAPI`'s JSON-Schema
+ * via the `definition` "TrackingLimitTrigger".
+ */
+export interface TrackingLimitTrigger {
+  /**
+   * Minutes past the meridian.
+   */
+  after?: number;
+  kind?: "tracking_limit";
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema
@@ -5868,6 +6024,10 @@ export interface FrameRecord {
    */
   url: string;
   /**
+   * A timelapse's video, to play in the browser.
+   */
+  video_url: string | null;
+  /**
    * Label of the drive it is on.
    */
   volume: string;
@@ -5913,6 +6073,10 @@ export interface Group {
   binning?: number | null;
   count: number;
   /**
+   * Lights: seconds from the end of an exposure to the start of the next. 0: as soon as it can.
+   */
+  delay?: number;
+  /**
    * Seconds. Bias: always the camera's shortest; flats: None finds it.
    */
   exposure?: number | null;
@@ -5927,6 +6091,10 @@ export interface Group {
    * Sensor °C while this group is taken, when cooling is per group.
    */
   temperature?: number | null;
+  /**
+   * Lights: not stacked, solved, centred, dithered nor focused between frames, and made into a video.
+   */
+  timelapse?: Timelapse | null;
 }
 /**
  * This interface was referenced by `NOCSAPI`'s JSON-Schema

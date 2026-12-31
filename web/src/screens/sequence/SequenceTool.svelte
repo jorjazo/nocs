@@ -4,12 +4,14 @@
   // frame in progress, what was framed, the latest events, and the way to configure
   // the sequence. Folded, its icon keeps a dot in the run's tone.
   import Chip, { type Tone } from "../../components/Chip.svelte";
-  import { formatDuration, formatSeconds, formatTime } from "../../lib/format";
+  import { discardVideo, retryVideo } from "../../lib/api";
+  import { errorText } from "../../lib/errors";
+  import { formatBytes, formatDuration, formatPlain, formatSeconds, formatTime } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { href } from "../../lib/router.svelte";
-  import { currentIndex, currentPlan, groupExposure, isActive, runProgress } from "../../lib/sequence";
+  import { currentIndex, currentPlan, groupSeconds, isActive, runProgress } from "../../lib/sequence";
   import { describeEvent, describeStep, groupFrames, groupName } from "../../lib/sequence.svelte";
-  import type { PowerOutput, SequenceEvent, SequenceRun, Template } from "../../lib/types";
+  import type { PowerOutput, SequenceEvent, SequenceRun, Template, TimelapseState } from "../../lib/types";
   import ToolCard from "../explore/ToolCard.svelte";
 
   let {
@@ -17,6 +19,8 @@
     template,
     events,
     exposing,
+    videos,
+    now,
     outputs,
     open,
     ontoggle,
@@ -27,6 +31,10 @@
     events: SequenceEvent[];
     // The frame in progress: its row's name and number, and the seconds left of it.
     exposing: { label: string; frame: number; count: number; remaining: number | null; total: number } | null;
+    // The timelapse videos, for the owner (they are the owner's to download).
+    videos: TimelapseState | null;
+    // Milliseconds; it ticks while the run waits between frames.
+    now: number;
     outputs: PowerOutput[];
     open: boolean;
     ontoggle: () => void;
@@ -36,6 +44,16 @@
   const s = $derived(t.sequence);
   const locale = $derived(i18n.locale);
   const active = $derived(isActive(run));
+
+  let videoError = $state<string | null>(null);
+  async function act(on: (id: string) => Promise<void>, id: string): Promise<void> {
+    videoError = null;
+    try {
+      await on(id);
+    } catch (e) {
+      videoError = errorText(e, t);
+    }
+  }
 
   type Shown = keyof typeof t.session.states;
   const shown = $derived<Shown | null>(run ? (run.state === "finished" ? (run.outcome ?? "completed") : run.state) : null);
@@ -56,12 +74,12 @@
       const current = currentIndex(progress.rows, here);
       return progress.rows.map((r, i) => {
         const group = { frame_type: r.frameType, filter: r.filter, exposure: r.exposure, count: r.count };
-        return { name: groupName(group, t), frames: groupFrames(group, t, locale), done: r.done, count: r.count, current: i === current };
+        return { name: groupName({ ...group, timelapse: r.timelapse }, t), frames: groupFrames(group, t, locale), done: r.done, count: r.count, current: i === current };
       });
     }
     return (template?.groups ?? []).map((g) => ({ name: groupName(g, t), frames: groupFrames(g, t, locale), done: 0, count: g.count, current: false }));
   });
-  const planned = $derived((template?.groups ?? []).reduce((sum, g) => sum + g.count * (groupExposure(g) + 3), 0));
+  const planned = $derived((template?.groups ?? []).reduce((sum, g) => sum + groupSeconds(g), 0));
   const left = $derived(run && active && progress ? progress.left : run ? null : planned);
   const ends = $derived(run && active && progress && progress.left > 0 ? new Date(Date.now() + progress.left * 1000).toISOString() : null);
   const framed = $derived(run ? (Object.values(run.plans).find((p) => p.target)?.target ?? null) : null);
@@ -93,7 +111,7 @@
           {#if exposing.remaining !== null}<span class="mono"> · {formatSeconds(Math.max(0, Math.ceil(exposing.remaining)), locale)}</span>{/if}
         </p>
       {:else}
-        <p class="small">{describeStep(run, t, locale, outputs)}</p>
+        <p class="small">{describeStep(run, t, locale, outputs, now)}</p>
       {/if}
     {/if}
     {#if left !== null && left > 0}
@@ -106,6 +124,30 @@
       </p>
     {/if}
     {#if run?.error}<p class="error small">{run.error}</p>{/if}
+    {#if videos?.building}
+      <p class="small">
+        {s.videoMaking(formatPlain(Math.round(videos.building.progress * 100), locale))}
+        {#if videos.waiting > 0}<span class="muted"> · {s.videosWaiting(videos.waiting)}</span>{/if}
+      </p>
+    {:else if videos?.away}
+      <p class="muted small">{s.videoAway(videos.away)}</p>
+    {/if}
+    {#each videos?.failed ?? [] as video (video.id)}
+      <div class="failed">
+        <p class="error small">{s.videoFailed(video.target ?? s.timelapse, video.message)}</p>
+        <button type="button" class="link small" onclick={() => void act(retryVideo, video.id)}>{s.videoRetry}</button>
+        <button type="button" class="link small" onclick={() => void act(discardVideo, video.id)}>{s.videoDiscard}</button>
+      </div>
+    {/each}
+    {#if videoError}<p class="error small" role="alert">{videoError}</p>{/if}
+    {#if videos?.last}
+      <a class="link small" href={videos.last.url} download>
+        {s.videoReady(videos.last.target ?? s.timelapse, formatBytes(videos.last.size, locale))}
+      </a>
+      {#if videos.last.frames < videos.last.asked}
+        <p class="warning small">{s.videoShort(videos.last.frames, videos.last.asked)}</p>
+      {/if}
+    {/if}
     {#if recent.length && run}
       <ol class="events" aria-label={s.events}>
         {#each recent as event, i (event.time + event.kind + i)}
@@ -135,6 +177,19 @@
   }
   .error {
     color: var(--error);
+  }
+  .warning {
+    color: var(--warning);
+  }
+  .failed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+  }
+  .failed p {
+    flex: 1 1 100%;
+    overflow-wrap: anywhere;
   }
   .rows,
   .events {
@@ -180,5 +235,12 @@
     color: var(--accent);
     font-weight: 600;
     text-decoration: none;
+  }
+  button.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    cursor: pointer;
   }
 </style>

@@ -31,11 +31,12 @@
   let loadingMore = $state(false);
 
   // A frame saved on the main camera, and its preview, which comes with its
-  // stars and HFR: list again.
+  // stars and HFR, or a timelapse's video: list again.
   const latest = $derived.by(() => {
     const camera = live.app.cameras?.main_camera;
     const id = camera?.last_frame?.id;
-    return id == null ? null : `${id}:${camera?.preview?.url}`;
+    const video = live.app.timelapse?.last?.frame_id;
+    return id == null && video == null ? null : `${id}:${camera?.preview?.url}:${video}`;
   });
 
   $effect(() => {
@@ -126,9 +127,9 @@
     return formatClock(iso, locale);
   }
 
-  // Live stacks (ADR 0040) are made of the night's lights: counting them too would
-  // add their time twice.
-  const taken = $derived(night ? night.groups.filter((g) => g.frame_type !== "stack") : []);
+  // Live stacks (ADR 0040) and timelapse videos are made of the night's lights:
+  // counting them too would add their time twice.
+  const taken = $derived(night ? night.groups.filter((g) => g.frame_type !== "stack" && g.frame_type !== "timelapse") : []);
   const exposure = $derived(taken.reduce((sum, g) => sum + g.exposure, 0));
   const takenFrames = $derived(taken.reduce((sum, g) => sum + g.frames, 0));
   const missing = $derived(frames.find((frame) => !frame.available) ?? null);
@@ -189,7 +190,7 @@
             onclick={() => (group = same(group, g) ? null : g)}>
             <span class="name">{groupName(g)}</span>
             <span class="caption muted">
-              {t.nights.count(g.frames)} · {formatDuration(g.exposure)} · {formatBytes(g.size, locale)}
+              {g.frame_type === "timelapse" ? t.nights.videos(g.frames) : t.nights.count(g.frames)} · {formatDuration(g.exposure)} · {formatBytes(g.size, locale)}
             </span>
           </button>
           <a class="icon-link" href={groupZip(night.zip_url, g)} download aria-label={t.nights.downloadGroup(groupName(g), formatBytes(g.size, locale))}>
@@ -219,11 +220,15 @@
             {#if frame.image_url && frame.available}
               <!-- A live stack (ADR 0039): its stretched picture, beside the FITS. -->
               <a class="caption" href={frame.image_url} target="_blank" rel="noopener">{t.nights.stackImage}</a>
+            {:else if frame.video_url && frame.available}
+              <a class="caption" href={frame.video_url} target="_blank" rel="noopener">{t.nights.playVideo}</a>
             {/if}
           </div>
           <div class="metrics mono">
-            <span>{frame.stars === null ? "—" : t.live.stars(frame.stars)}</span>
-            <span class="muted">{frame.hfr === null ? "HFR —" : `HFR ${formatDecimal(frame.hfr, locale, 2)}`}</span>
+            {#if frame.frame_type !== "timelapse"}
+              <span>{frame.stars === null ? "—" : t.live.stars(frame.stars)}</span>
+              <span class="muted">{frame.hfr === null ? "HFR —" : `HFR ${formatDecimal(frame.hfr, locale, 2)}`}</span>
+            {/if}
             {#if frame.guiding?.rms_total != null}
               <span class="muted" class:warning={frame.guiding.lost > 0}>
                 {t.nights.guided(formatDecimal(frame.guiding.rms_total, locale, 2), frame.guiding.lost)}

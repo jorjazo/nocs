@@ -11,7 +11,7 @@ their counts, and the actions of unfinished containers run again.
 A **prompt** stops the run as a pause does, until the user says the rig is ready
 for the next kind of frames; a run resumed after a restart asks again. An **aim**
 takes what the camera has framed as the target of containers that name none, once
-per run.
+per run; after one that does not solve (a timelapse's), the first that does looks again.
 
 A **schedule** takes a plan's targets from a ``Scheduler``: the first in priority
 that is up with frames left runs in a container of its own (``<schedule>.<target
@@ -32,12 +32,12 @@ import logging
 import statistics
 import threading
 import uuid
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TypeGuard
 
 import anyio
 from pydantic import AwareDatetime, Field, ValidationError
@@ -62,6 +62,7 @@ from nocs.sequence.model import (
     Node,
     PathKey,
     PlanRow,
+    Policy,
     Prompt,
     RecenterTrigger,
     Schedule,
@@ -70,6 +71,7 @@ from nocs.sequence.model import (
     SequenceModel,
     Slew,
     Target,
+    TrackingLimitTrigger,
     Trigger,
     UntilDawn,
     UntilTime,
@@ -109,6 +111,10 @@ class FrameResult:
     hfr: float | None = None
     frame: int | None = None
     """The saved frame's catalog id."""
+    since_exposure: float = 0.0
+    """Seconds since its exposure ended, which count in the delay before the next."""
+    unguided: str | None = None
+    """Why it, and those that follow, go without the guiding asked for; said once."""
 
 
 class StepError(Exception):
@@ -198,8 +204,14 @@ class Executor(Protocol):
         """The side of the pier the mount is on; ``None`` when nothing says it."""
         ...
 
-    async def stop_tracking(self) -> None:
-        """The meridian guard: the mount must not track into its pier (ADR 0033)."""
+    def tracking(self) -> bool:
+        """Whether the mount is known to track."""
+        ...
+
+    async def stop_tracking(self, *, stay: bool = False) -> str | None:
+        """The meridian guard: the mount must not track into its pier (ADR 0033). ``stay``:
+        it stays still from now on, and nothing guides it; what could not be done about
+        the guiding, or ``None``."""
         ...
 
     async def recover(self, error: StepError, attempt: int) -> str | None:
@@ -226,6 +238,8 @@ class PlanProgress(SequenceModel):
     in_batch: int = 0
     frames: list[int] = Field(default_factory=list[int])
     """Catalog ids of the frames saved, for the plan's master or stack."""
+    kept: bool = False
+    """A timelapse's end was seen to: its video was asked for, if it makes one."""
 
 
 class Checkpoint(SequenceModel):
@@ -264,6 +278,12 @@ class Checkpoint(SequenceModel):
     it goes meanwhile, pointed at one again it still has to flip."""
     aimed: Target | None = None
     """What an ``aim`` found the camera framed: the target of containers naming none."""
+    aim_solves: bool = True
+    """Whether that aim was one that solves: after one that does not (a timelapse's), the
+    next that does looks again."""
+    still: bool = False
+    """A timelapse's limit stopped the tracking: the camera looks at a fixed place, whatever
+    became of its target, until the mount is pointed again."""
     ending: bool = False
     """*End* has begun: a resumed run goes straight to it."""
     saved: AwareDatetime | None = None
@@ -424,6 +444,23 @@ class _Scope:
 
 
 @dataclass(slots=True)
+class _Gap:
+    """A delay between two frames of a plan."""
+
+    path: PathKey
+    until: datetime
+    seen: datetime
+    """The latest look at the clock."""
+
+    def left(self, now: datetime) -> float:
+        """Seconds left; a clock set back takes the end back with it."""
+        if now < self.seen:
+            self.until -= self.seen - now
+        self.seen = now
+        return max((self.until - now).total_seconds(), 0.0)
+
+
+@dataclass(slots=True)
 class _Scheduled:
     """The target a schedule is taking."""
 
@@ -520,8 +557,13 @@ class Runner:
         self._failing = False
         """A failure ends the run: what is left is to keep what it has."""
         self._waiting_meridian = False
-        self._guarded = False
-        """The guard stopped tracking (once per pointing, and per try of a flip)."""
+        self._guarded = checkpoint.still
+        """The guard stopped tracking: once per pointing and per try of a flip, and again
+        when something moves a mount that a timelapse's limit keeps still."""
+        self._guiding_on: str | None = None
+        """Why PHD2 still guides a mount the guard keeps still: tried again."""
+        self._gap: _Gap | None = None
+        """The delay the next frame waits for."""
         self._prompt: Prompt | None = None
         """The prompt the run waits on."""
         self._flats: dict[PathKey, int] = {}
@@ -623,6 +665,7 @@ class Runner:
                 self._event(EventKind.FAILED, self._error, self._current)
         self._scopes.clear()
         self._stop_asked, self._pause_asked = None, False
+        await self.keep_timelapses()
         if run_end:
             await self._end()
         self._outcome = outcome
@@ -698,11 +741,13 @@ class Runner:
                 here,
                 {"condition": ended.condition.kind},
             )
+            await self.keep_timelapses(here)
             self._forget_inside(here)
         except _SkipTarget:
             if container.target is None:
                 raise
             self._event(EventKind.SKIPPED, f"target {container.target.name}", here)
+            await self.keep_timelapses(here)
             self._forget_inside(here)
             if self._scheduled is not None and self._scheduled.path == here:
                 self._scheduled.skipped = True
@@ -724,9 +769,18 @@ class Runner:
     async def _action(self, action: Action, path: tuple[str, ...], target: Target | None) -> bool:
         """Carry out an action; ``False`` when a policy gave it up."""
         here = key(path)
-        if isinstance(action, Aim) and self._checkpoint.aimed is not None:
+        aimed = self._checkpoint.aimed is not None
+        if isinstance(action, Aim) and aimed and (self._checkpoint.aim_solves or not action.solve):
             # Once per run: after a restart (or between groups) the framing stays.
             return True
+        if (
+            isinstance(action, Slew)
+            and action.above is not None
+            and _located(target)
+            and not self._high(target, action.above, self._now())
+        ):
+            self._event(EventKind.SKIPPED, action.kind, here, {"low": True})
+            return False
         if isinstance(action, Flats):
             step = functools.partial(self._take_flats, action, here)
         elif isinstance(action, Flip) and target is not None:
@@ -734,7 +788,8 @@ class Runner:
         else:
             step = functools.partial(self._executor.action, action, target)
         try:
-            while (done := await self._attempt(here, step)) is None:
+            optional = isinstance(action, Autofocus | Guide) and action.optional
+            while (done := await self._attempt(here, step, optional=optional)) is None:
                 await self._safe_point()  # dropped by a pause or a stop: they take effect here
         except _Skip:
             self._event(EventKind.SKIPPED, action.kind, here)
@@ -752,6 +807,7 @@ class Runner:
             data["on"] = action.on
         elif isinstance(action, Aim):
             target = self._aimed(data)
+            self._checkpoint.aim_solves = action.solve
         if isinstance(action, Center | Slew | Flip | Aim):
             self._checkpoint.since_recenter = 0  # pointed afresh
             if isinstance(action, Flip) and target is not None:
@@ -821,6 +877,16 @@ class Runner:
             raise
         await self._plan_ended(plan, here, progress)
 
+    async def keep_timelapses(self, inside: PathKey = "targets") -> None:
+        """Ask for the videos still owed: those of timelapses cut short outside their own
+        plan (a condition after a restart, an end without the rest, a cancelled run)."""
+        for path, plan in _timelapses(self._sequence.targets, ("targets",)):
+            progress = self._checkpoint.plans.get(path)
+            if progress is None or progress.kept or not progress.frames:
+                continue
+            if path.startswith(f"{inside}."):
+                await self._plan_ended(plan, path, progress)
+
     async def _plan_ended(self, plan: ExposurePlan, path: PathKey, progress: PlanProgress) -> None:
         try:
             data = await self._executor.plan_ended(plan, list(progress.frames))
@@ -828,6 +894,9 @@ class Runner:
             log.warning("sequence %s: after plan %s: %s", self._sequence.name, path, e)
             self._event(EventKind.FAILED, f"after the frames: {e}", path, GOES_ON)
             return
+        if plan.timelapse is not None:
+            progress.kept = True
+            await self._save()
         if data:
             self._event(EventKind.ACTION, "kept", path, data)
 
@@ -851,6 +920,13 @@ class Runner:
                 continue
             if await self._trigger(here, row, target):
                 continue
+            if (left := self._delay_left(here)) > 0:
+                # Triggers are looked at meanwhile: a flip goes in the gap.
+                self._current = here
+                self._on_change()
+                await self._wait(min(left, WAIT_POLL))
+                continue
+            self._gap = None
             frame = functools.partial(self._frame, here, plan, index, target)
             try:
                 done = await self._attempt(here, frame)
@@ -861,6 +937,21 @@ class Runner:
                 continue  # dropped by a pause or a stop
             result = done.value
             count_frame(plan, progress, index)
+            left = row.delay - result.since_exposure
+            following = next_row(plan, progress)
+            # A row's delay is between its frames, and before another's it takes turns with.
+            if left > 0 and (
+                following == index or (following is not None and plan.order != "in_turn")
+            ):
+                now = self._now()
+                self._gap = _Gap(here, now + timedelta(seconds=left), now)
+            if result.unguided is not None:
+                self._event(
+                    EventKind.FAILED,
+                    f"going on without guiding: {result.unguided}",
+                    here,
+                    {"kind": "guiding", "goes_on": True},
+                )
             if result.frame is not None:
                 progress.frames.append(result.frame)
             done_count, row_count = progress.done[index], row.count
@@ -879,7 +970,7 @@ class Runner:
             focus.frames += 1
             self._checkpoint.since_dither += 1
             self._checkpoint.since_recenter += 1
-            if result.hfr is not None:
+            if result.hfr is not None and plan.timelapse is None:  # its stars may trail
                 focus.add_hfr(row.filter, result.hfr)
             exposure = f"{row.exposure:g} s" if row.exposure is not None else plan.frame_type
             label = f"{exposure} {done_count}/{row_count}"
@@ -902,12 +993,19 @@ class Runner:
             await self._save()
             self._on_change()
 
+    def _delay_left(self, path: PathKey) -> float:
+        """Seconds the plan's next frame still waits."""
+        if self._gap is None or self._gap.path != path:
+            return 0.0
+        return self._gap.left(self._now())
+
     async def _frame(
         self, path: PathKey, plan: ExposurePlan, index: int, target: Target | None
     ) -> FrameResult:
-        """Take one frame; a light frame with too few stars fails as clouds (ADR 0032)."""
+        """Take one frame; a light frame with too few stars fails as clouds (ADR 0032),
+        but a timelapse's, which shows the clouds."""
         result = await self._executor.frame(plan, plan.rows[index], target)
-        if plan.frame_type != "light" or result.stars is None:
+        if plan.frame_type != "light" or plan.timelapse is not None or result.stars is None:
             return result
         good = self._stars.setdefault((path, index), [])
         least = max(CLOUD_STARS, statistics.median(good) / 4) if good else CLOUD_STARS
@@ -918,9 +1016,12 @@ class Runner:
         del good[:-GOOD_FRAMES]
         return result
 
-    async def _attempt[T](self, path: PathKey, step: Callable[[], Awaitable[T]]) -> _Done[T] | None:
+    async def _attempt[T](
+        self, path: PathKey, step: Callable[[], Awaitable[T]], *, optional: bool = False
+    ) -> _Done[T] | None:
         """Run a step under the recovery policies (ADR 0032); ``None`` when a pause or a
-        stop dropped it.
+        stop dropped it. An ``optional`` one the sky fails is skipped at once, and one that
+        fails for anything else, once its tries are over.
 
         Raises ``_Skip`` or ``_SkipTarget`` when the policy gives the step or its target
         up, and the failure itself when it ends the session. *End* tries each step once.
@@ -935,6 +1036,11 @@ class Runner:
                     raise
                 kind: FailureKind = e.kind if isinstance(e, StepError) else "other"
                 policy = self._sequence.policy(kind)
+                if optional:
+                    at_once = kind in ("clouds", "focus", "guiding")
+                    policy = Policy(
+                        retries=0 if at_once else policy.retries, wait=policy.wait, then="skip"
+                    )
                 again = policy.retries is None or tries < policy.retries
                 data: dict[str, Json] = {
                     "kind": kind,
@@ -1006,8 +1112,7 @@ class Runner:
         if flip is not None and await self._flip(flip, path, row, target):
             return True
         for trigger in triggers:
-            if isinstance(trigger, FlipTrigger):
-                continue
+            # None for the flip, seen to above, and for the limit, the guard's.
             reason = self._due(trigger, row)
             if reason is None:
                 continue
@@ -1082,11 +1187,13 @@ class Runner:
         checkpoint.pointed_ha = ha
         checkpoint.pointed_side = None
         checkpoint.pointed = target
-        self._guarded = False
+        checkpoint.still = False
+        self._guarded, self._guiding_on = False, None
 
     async def _guard(self) -> None:
         """Stop tracking a target well past its flip point with no flip under way, paused
-        included: a mount tracking into its pier is what must never happen (ADR 0033)."""
+        included: a mount tracking into its pier is what must never happen (ADR 0033). Where
+        frames never flip it, past their own limit."""
         refused = False
         while True:
             await self._guard_sleep(GUARD_POLL)
@@ -1094,25 +1201,25 @@ class Runner:
                 continue
             if self._flipping and self._step is not None:
                 continue  # a try moves the mount; between tries it tracks: guarded then
-            after = max(
-                (t.after for t in self._flip_triggers()),
-                default=None,
-            )
-            if after is None:
+            limit = self._tracking_limit()
+            stay = limit is not None
+            if limit is None:
+                limit = max((t.after + GUARD_MARGIN for t in self._flip_triggers()), default=None)
+            if limit is None:
                 continue
             try:
                 ha = self._minutes_past(self._checkpoint.pointed)
             except ValueError:
                 continue
-            if ha is None or ha <= after + GUARD_MARGIN:
+            if ha is None or ha <= limit:
                 refused = False  # the next one is another refusal, to be said
                 continue
-            if self._guarded:
+            if self._guarded and not (stay and self._moves_again()):
                 continue
             self._guarded = True
             message = f"{ha:.0f} min past the meridian without a flip: tracking stopped"
             try:
-                await self._executor.stop_tracking()
+                guiding_on = await self._executor.stop_tracking(stay=stay)
             except Exception as e:
                 self._guarded = False  # at every look, until it stops
                 if refused:
@@ -1121,8 +1228,34 @@ class Runner:
                 message = f"{ha:.0f} min past the meridian without a flip; tracking on: {e}"
             else:
                 refused = False
+                again, self._guiding_on = self._guiding_on is not None, guiding_on
+                if stay:
+                    self._checkpoint.still = True
+                    await self._save()
+                if again:
+                    continue  # said already
+                if guiding_on is not None:
+                    message = f"{message}; {guiding_on}"
             log.warning("sequence %s: %s", self._sequence.name, message)
             self._event(EventKind.RECOVERY, message, self._current, {"guard": True})
+
+    def _tracking_limit(self) -> float | None:
+        """Minutes past the meridian at which the frames being taken stop tracking."""
+        triggers = (t for scope in self._scopes for t in scope.container.triggers)
+        return max((t.after for t in triggers if isinstance(t, TrackingLimitTrigger)), default=None)
+
+    def _stays(self) -> bool:
+        """Whether a timelapse goes on where its limit stopped the tracking."""
+        return self._checkpoint.still and self._tracking_limit() is not None
+
+    def _moves_again(self) -> bool:
+        """Whether something moves the mount the limit stopped: its tracking, on again after
+        a restart or by hand, or PHD2. By hand during a pause is up to the user."""
+        if self._guiding_on is not None:
+            return True
+        return (
+            self._checkpoint.still and self._state is RunState.RUNNING and self._executor.tracking()
+        )
 
     def _flip_triggers(self) -> list[FlipTrigger]:
         found: list[FlipTrigger] = []
@@ -1149,7 +1282,7 @@ class Runner:
             return trigger.due(self._checkpoint.since_dither)
         if isinstance(trigger, RecenterTrigger):
             return trigger.due(self._checkpoint.since_recenter)
-        if isinstance(trigger, FlipTrigger):
+        if isinstance(trigger, FlipTrigger | TrackingLimitTrigger):
             return None
         return trigger.due(
             self._checkpoint.focus,
@@ -1171,9 +1304,9 @@ class Runner:
     ) -> _Done[T] | None:
         """Run one step, which a pause or a stop asked for ``now`` may drop (``None``)."""
         self._current = path
-        self._on_change()
         with anyio.CancelScope() as scope:
             self._step = scope
+            self._on_change()
             if self._flipping:
                 self._guarded = False  # each try may leave the mount tracking again
             try:
@@ -1207,10 +1340,17 @@ class Runner:
                 return self._above(target, condition.altitude, now)
 
     def _above(self, target: Target | None, minimum: float, now: datetime) -> bool:
-        if target is None or target.ra is None or target.dec is None:
+        if self._stays():
+            return True
+        if not _located(target):
             if self._checkpoint.aimed is not None:
                 return True  # framed where nothing says where: the altitude is unknown
             raise ValueError("an altitude needs a target with coordinates")
+        return self._high(target, minimum, now)
+
+    def _high(self, target: Target, minimum: float, now: datetime) -> bool:
+        assert target.ra is not None
+        assert target.dec is not None
         altitude, horizon = sky.altitude(self._where(), target.ra, target.dec, now)
         return altitude >= max(minimum, horizon)
 
@@ -1437,10 +1577,12 @@ class Runner:
             rows[path] = {
                 "target": name,
                 "frame_type": node.frame_type,
+                "timelapse": node.timelapse is not None,
                 "rows": [
                     {
                         "filter": row.filter,
                         "exposure": row.exposure,
+                        "delay": row.delay,
                         "count": row.count,
                         "done": done[i],
                     }
@@ -1476,9 +1618,19 @@ class Runner:
             "plans": rows,
             "outcome": self._outcome.value if self._outcome is not None else None,
             "error": self._error,
+            "next_frame": self._next_frame(),
             "prompt": frame_class(self._prompt.frame_type) if self._prompt is not None else None,
             "target": scheduled.choice.key if scheduled is not None else None,
         }
+
+    def _next_frame(self) -> str | None:
+        """When the frame that waits for its delay starts."""
+        gap = self._gap
+        if gap is None or self._state is not RunState.RUNNING or self._current != gap.path:
+            return None
+        if self._step is not None or gap.left(self._now()) <= 0:
+            return None
+        return gap.until.isoformat(timespec="milliseconds")
 
     def _describe(self, path: PathKey | None) -> dict[str, Json] | None:
         """The node at ``path``, as the monitor shows it (an exposure plan by its kind)."""
@@ -1538,6 +1690,20 @@ class Runner:
                 self._event(EventKind.FAILED, message, self._current, GOES_ON)
         else:
             self._unsaved = False
+
+
+def _located(target: Target | None) -> TypeGuard[Target]:
+    return target is not None and target.ra is not None and target.dec is not None
+
+
+def _timelapses(
+    container: Container, path: tuple[str, ...]
+) -> Iterator[tuple[PathKey, ExposurePlan]]:
+    for i, child in enumerate(container.children):
+        if isinstance(child, Container):
+            yield from _timelapses(child, (*path, str(i)))
+        elif isinstance(child, ExposurePlan) and child.timelapse is not None:
+            yield key((*path, str(i))), child
 
 
 def _place_of(target: Target) -> str:

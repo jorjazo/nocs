@@ -176,6 +176,7 @@ export type {
   SequenceStopRequest,
   SerialPortInfo,
   SessionReport,
+  TimelapseState,
   SessionSummary,
   SetPropertyRequest,
   ShareRequest,

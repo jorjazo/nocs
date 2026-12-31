@@ -255,6 +255,8 @@ frame is downloaded. To be validated early.
 - SQLite catalog: nights, targets, frames, metrics, events.
 - Video recordings (SER) go to `<night>/Video/<target>/` on the same destination,
   written by the driver; they are listed by the Video view, not in the catalog.
+- A timelapse's video (MP4) goes to `<night>/Timelapse/<target>/<filter>/` and is in the
+  catalog with its night's frames, but is not counted as one of them.
 - Access: download through the web app; SMB share for desktop access (later).
 
 ## 9. Workflows
@@ -309,6 +311,45 @@ The UI exposes this power through simple templates first: the Sequences view's
 groups of frames of what the camera has framed (lights per filter, darks, bias,
 flats), which stop and ask the user to ready the rig when the kind of frames
 changes. The full tree editor is an advanced view for later.
+
+A group of lights can leave a **delay** between its frames, counted from the end of an
+exposure to the start of the next: reading and saving the frame happen within it, and
+without one the frames follow each other as fast as they can.
+
+A group of lights can be a **timelapse**: frames of what the camera sees, whatever it is.
+They are saved as any light, but not stacked, and nothing in the group solves, centres,
+dithers or refocuses between them, nor takes few stars for clouds. The autofocus and
+guiding at the start are tried when the sequence asks for them, and the frames go on
+without them on a failure (a device that does not answer is recovered first). Guiding
+lost later is said in the run's events, and a PHD2 that went away is looked for again
+every five minutes.
+
+The mount stays as it is: tracking, or still (then neither the flip nor the minimum
+altitude apply). A tracking mount flips in the gap between two frames when the sequence
+flips. When it does not, tracking stops at the flip's limit past the meridian to protect
+the telescope, guiding ends, and the frames go on where the camera looks, whatever becomes
+of the target; those of a timelapse that follows, too. The limit is for a target that
+crosses the meridian during the run: one already past it is on the other side of the pier.
+It holds in the darks and bias that follow, and stops again a tracking that comes back on
+after a restart or a pause. Lights that follow wait for the target to be high enough and go
+back to it, or solve what is framed when the mount was still from the start. A timelapse
+after flats goes back to what was framed only while that is high enough. Dusk, dawn and
+the minimum altitude are the sequence's.
+
+Once a timelapse with two frames or more is over (stopped, cancelled and cut short by a
+restart included), `TimelapseService` makes its video in the background, one at a time,
+while the run goes on (`timelapse/`). It reads the frames twice: once to measure each one's
+stretch, and again to write them with that stretch smoothed along the series, since a
+stretch of its own for each frame makes the video flicker. Frames are debayered and reduced
+to at most 1920 pixels wide in the worker process and piped to `ffmpeg` (H.264, `nice`), as
+OpenCV's own build cannot write H.264, which any phone plays. The bit rate has a ceiling
+(25 Mbit/s): a noisy sky would take several times that. The room it needs is checked before
+starting. Frames that cannot be read, or of another size than most, are left out, and the
+widget says how many it has. The queue is on disk: a restart starts the video over, and one
+whose frames are on an unplugged drive waits for it up to a week after it was asked for,
+letting the others pass. One that fails, or is cut short three times, stays in the
+sequence's widget with the reason until the user tries it again or discards it; the frames
+are never touched.
 
 The Plan's targets (in priority, each with lines of lights, over many nights) run
 as a sequence too, with a **schedule**: its targets are not in the tree but asked

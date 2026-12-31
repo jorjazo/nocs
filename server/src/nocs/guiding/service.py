@@ -163,6 +163,10 @@ class GuidingError(Exception):
     """Guiding did not start: no star, calibration failed, PHD2 stopped, no settle."""
 
 
+class NotSettledError(GuidingError):
+    """PHD2 guides, but did not settle in time."""
+
+
 class _StreamingFallback(Exception):
     """PHD2 took the video stream while a start of guiding waited for its frames."""
 
@@ -729,7 +733,7 @@ class GuidingService:
                     status = data.get("Status")
                     if status != 0:
                         reason = data.get("Error") or "timed out"
-                        raise GuidingError(f"PHD2 did not settle ({reason}); it goes on guiding")
+                        raise NotSettledError(f"PHD2 did not settle ({reason}); it goes on guiding")
                     await self._read_calibration(client)
                     return {
                         "calibrated": calibrated,

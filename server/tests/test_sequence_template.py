@@ -341,7 +341,10 @@ def test_the_api_builds_a_sequence_from_a_template(tmp_path: Path) -> None:
         assert client.put("/api/sequences/lrgb/template", json=body).status_code == 204
         stored = client.get("/api/sequences/lrgb").json()
         assert stored["template"] == body
-        assert stored["targets"]["children"][0]["children"][1] == {"kind": "aim"}
+        assert stored["targets"]["children"][0]["children"][1] == {
+            "kind": "aim",
+            "solve": True,
+        }
         response = client.post("/api/sequences/estimate", json=body)
         assert response.status_code == 200, response.text
         found = response.json()

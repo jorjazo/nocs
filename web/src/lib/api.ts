@@ -883,6 +883,15 @@ export function setStacking(on: boolean): Promise<void> {
   return request("PUT", "/api/stack", { on } satisfies StackSwitchRequest);
 }
 
+// A timelapse's video that could not be made: made after all, or forgotten.
+export function retryVideo(id: string): Promise<void> {
+  return request("POST", `/api/timelapse/${encodeURIComponent(id)}/retry`);
+}
+
+export function discardVideo(id: string): Promise<void> {
+  return request("DELETE", `/api/timelapse/${encodeURIComponent(id)}`);
+}
+
 // The next frame starts a new stack.
 export function resetStack(): Promise<void> {
   return request("POST", "/api/stack/reset");

@@ -782,11 +782,13 @@ class CaptureService:
         save: bool,
         target: str | None = None,
         label: str = "",
+        stack: bool = True,
     ) -> Captured:
         """One exposure inside ``context``'s job, saved if asked and previewed, as ``expose``.
 
         ``target`` names a light frame's object instead of the storage's target (a
-        sequence's frames). The star metrics are those of the preview, when it was made.
+        sequence's frames); without ``stack`` a light stays out of the live stack. The
+        star metrics are those of the preview, when it was made.
         """
         # PHD2 stamps guide steps with the system clock, not NOCS's corrected one.
         started = time.time()
@@ -796,7 +798,14 @@ class CaptureService:
         if role is Role.MAIN_CAMERA and self._guider is not None:
             guiding = self._guider.frame_guiding(started, ended)
         return await self._finish(
-            context, role, shot, save=save, target=target, label=label, guiding=guiding
+            context,
+            role,
+            shot,
+            save=save,
+            target=target,
+            label=label,
+            guiding=guiding,
+            stack=stack,
         )
 
     async def keep(self, context: JobContext, role: Role, shot: Shot, label: str = "") -> Captured:
@@ -832,6 +841,7 @@ class CaptureService:
         target: str | None,
         label: str,
         guiding: dict[str, Json] | None,
+        stack: bool = True,
     ) -> Captured:
         seconds = shot.exposure
         result: dict[str, Json] = {
@@ -875,7 +885,8 @@ class CaptureService:
             await anyio.to_thread.run_sync(self._storage.set_guiding, frame_id, guiding)
         if analysis is None:
             return Captured(result, None, None)
-        await self._stack(role, shot, analysis, target, frame_id, owned=not save)
+        if stack:
+            await self._stack(role, shot, analysis, target, frame_id, owned=not save)
         return Captured(result, analysis.stars, analysis.hfr)
 
     async def _stack(

@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from collections.abc import Awaitable, Callable, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 import anyio
@@ -31,6 +32,7 @@ from nocs.focus.sweep import Problem
 from nocs.guiding import (
     GuidingError,
     GuidingNotReadyError,
+    NotSettledError,
     Phd2ConnectionError,
     Phd2Error,
     Settle,
@@ -85,7 +87,11 @@ DEFAULT_RAMP = 3.0
 """°C per minute assumed to estimate how long cooling may take."""
 COOLING_MARGIN = 600.0
 """Seconds of patience beyond that estimate."""
+NEAR = 0.5
+"""Degrees from where the mount points within which a catalog object names the frame."""
 POLL = 5.0
+GUIDE_AGAIN = 300.0
+"""Seconds before a timelapse looks again for a PHD2 that was not there."""
 BIAS_EXPOSURE = 0.001
 """Seconds of a bias when the driver does not say its shortest exposure."""
 
@@ -125,6 +131,7 @@ class Capture(Protocol):
         *,
         save: bool,
         target: str | None = None,
+        stack: bool = True,
     ) -> Captured: ...
 
 
@@ -213,6 +220,12 @@ class Stacker(Protocol):
     async def finish(self) -> list[SavedFrame]: ...
 
 
+class Videos(Protocol):
+    async def make(self, frames: list[int], *, fps: int) -> None:
+        """Make a video of these saved frames, in its own time."""
+        ...
+
+
 class Masters(Protocol):
     def forget(self) -> None: ...
     async def keep(self, kind: MasterKind, frame_ids: list[int]) -> dict[str, Json] | None: ...
@@ -256,6 +269,7 @@ class Parts:
     stacking: Stacker | None = None
     masters: Masters | None = None
     framing: Framing | None = None
+    videos: Videos | None = None
 
 
 def take_back(jobs: JobManager, job: str, guiding: Guiding | None) -> None:
@@ -346,6 +360,16 @@ class RigExecutor:
         self._sleep = sleep
         self._guided = False
         """The sequence asked for guiding: frames are taken guided."""
+        self._gave_up_guiding = False
+        """Guiding did not start for frames that go on without it, or their mount stopped
+        tracking: not tried again until the sequence asks, the mount flips, or
+        ``_guide_again``."""
+        self._guide_again: float | None = None
+        """When to try again after all, in ``time.monotonic``: PHD2 was not there."""
+        self._unguided: str | None = None
+        """Why guiding was given up, to be said with the next frame."""
+        self._guide_start: anyio.CancelScope | None = None
+        """A start of guiding under way."""
         self._recalibrate = False
         """The mount flipped: PHD2 calibrates again when it next starts guiding."""
         self._cooling: Cool | None = None
@@ -357,8 +381,15 @@ class RigExecutor:
 
     async def frame(self, plan: ExposurePlan, row: PlanRow, target: Target | None) -> FrameResult:
         with self._blamed(), _classified(CAMERA):
-            await self._keep_guiding()
-            return await self._frame(plan, row, target)
+            if plan.timelapse is None:
+                await self._keep_guiding()
+            else:
+                await self._guide_if_it_can()
+            result = await self._frame(plan, row, target)
+        if self._unguided is not None:
+            result = replace(result, unguided=self._unguided)
+            self._unguided = None
+        return result
 
     async def _action(self, action: Action, target: Target | None) -> dict[str, Json] | None:
         context, parts = self._context, self._parts
@@ -424,7 +455,22 @@ class RigExecutor:
                 if parts.guiding is None:
                     raise ValueError("the rig has no guiding")
                 self._guided = action.on
-                if action.on:
+                self._gave_up_guiding, self._guide_again = False, None
+                if action.on and action.optional:
+                    if not self.tracking():
+                        self._guided = False
+                        return {"skipped": "the mount does not track"}
+                    try:
+                        await self._start_guiding()
+                    except NotSettledError as e:
+                        log.info("a timelapse is guided unsettled: %s", e)
+                        return {"settled": False}
+                    except Exception as e:
+                        await self._give_up_guiding(e)
+                        if isinstance(e, TimeoutError):  # PHD2's, not a device's
+                            raise StepError("guiding", str(e) or "PHD2 does not answer") from e
+                        raise
+                elif action.on:
                     await self._start_guiding()
                 else:
                     await self._stop_guiding()  # PHD2 may be someone else's when not guiding
@@ -442,7 +488,7 @@ class RigExecutor:
                 for output in action.outputs:
                     await parts.power.set_output(output, on=action.on, job=context.id)
             case Aim():
-                return await self._aim()
+                return await (self._aim() if action.solve else self._as_it_points())
             case Flats():
                 raise TypeError("a flats step goes through RigExecutor.flats")
 
@@ -462,6 +508,7 @@ class RigExecutor:
         if exposure is None:  # a bias: the camera's shortest
             limits = camera.exposure_range
             exposure = limits.min if limits is not None and limits.min > 0 else BIAS_EXPOSURE
+        began = time.monotonic()
         captured = await capture.capture(
             self._context,
             CAMERA,
@@ -469,9 +516,11 @@ class RigExecutor:
             FRAME_TYPES[plan.frame_type],
             save=plan.save,
             target=target.name if target is not None and plan.frame_type == "light" else None,
+            stack=plan.timelapse is None,
         )
+        since = max(time.monotonic() - began - exposure, 0.0)
         guiding = captured.result.get("guiding")
-        if self._guided and isinstance(guiding, dict):
+        if self._guided and plan.timelapse is None and isinstance(guiding, dict):
             lost, steps = guiding.get("lost"), guiding.get("steps")
             if (
                 isinstance(lost, int)
@@ -483,7 +532,10 @@ class RigExecutor:
                 )
         frame = captured.result.get("id")
         return FrameResult(
-            stars=captured.stars, hfr=captured.hfr, frame=frame if isinstance(frame, int) else None
+            stars=captured.stars,
+            hfr=captured.hfr,
+            frame=frame if isinstance(frame, int) else None,
+            since_exposure=since,
         )
 
     async def _keep_guiding(self) -> None:
@@ -498,15 +550,67 @@ class RigExecutor:
         self._context.progress(None, "guiding again")
         await self._start_guiding()
 
+    async def _guide_if_it_can(self) -> None:
+        """Guide again before a timelapse's frame after a flip stopped it, or PHD2 went
+        away. PHD2 looks for a star it lost by itself, and frames never wait for it: one
+        that fails to start is left at that, or tried again later if PHD2 was not there."""
+        guiding = self._parts.guiding
+        if not self._guided or guiding is None or guiding.guiding or not self.tracking():
+            return
+        if self._gave_up_guiding and (
+            self._guide_again is None or time.monotonic() < self._guide_again
+        ):
+            return
+        self._context.progress(None, "guiding again")
+        said = self._gave_up_guiding
+        try:
+            await self._start_guiding()
+        except NotSettledError as e:
+            log.info("a timelapse is guided unsettled: %s", e)
+        except Exception as e:  # whatever it is, not the camera's
+            if not said:
+                self._unguided = str(e) or type(e).__name__
+            await self._give_up_guiding(e)
+            return
+        self._gave_up_guiding, self._guide_again = False, None
+
+    async def _give_up_guiding(self, why: Exception) -> None:
+        """Frames go on without guiding, which failed to start."""
+        known = (GuidingError, GuidingNotReadyError, Phd2Error, Phd2ConnectionError)
+        unexpected = not isinstance(why, (*known, TimeoutError, StepError))
+        log.warning(
+            "going on without guiding: %s", str(why) or type(why).__name__, exc_info=unexpected
+        )
+        away = isinstance(why, GuidingNotReadyError | Phd2ConnectionError)
+        self._gave_up_guiding = True
+        self._guide_again = time.monotonic() + GUIDE_AGAIN if away else None
+        try:
+            await self._stop_guiding()  # half started, it would still move the mount
+        except Exception as e:
+            log.warning("PHD2 did not stop: %s", str(e) or type(e).__name__)
+
     async def _start_guiding(self) -> None:
         guiding = self._parts.guiding
         assert guiding is not None
-        await guiding.start(self._context, recalibrate=self._recalibrate)
+        with anyio.CancelScope() as scope:
+            self._guide_start = scope
+            try:
+                await guiding.start(self._context, recalibrate=self._recalibrate)
+            finally:
+                self._guide_start = None
+        if scope.cancelled_caught:
+            raise StepError("guiding", "the mount stopped tracking")
         self._recalibrate = False
 
     async def plan_ended(self, plan: ExposurePlan, frames: list[int]) -> dict[str, Json] | None:
-        """A group of lights keeps its stack; darks, bias and flats their master."""
+        """A group of lights keeps its stack; darks, bias and flats their master; a
+        timelapse its video, made after this."""
         parts = self._parts
+        if plan.timelapse is not None:
+            if parts.videos is None or not plan.timelapse.video or len(frames) < 2:
+                return None
+            await parts.videos.make(frames, fps=plan.timelapse.fps)
+            return {"video": len(frames)}
         if plan.frame_type == "light":
             if parts.stacking is None:
                 return None
@@ -578,6 +682,7 @@ class RigExecutor:
         """Go to the target again on the other side of the pier (ADR 0033); whether it
         crossed is the runner's to check, against the side it had before the meridian."""
         await self._stop_guiding()
+        self._gave_up_guiding = False
         done: dict[str, Json] = {}
         if action.center is not None:
             done.update(await self._center(action.center, aim))
@@ -597,12 +702,30 @@ class RigExecutor:
         side = self._store.get(("mount", "pier_side"))
         return side if side in ("east", "west") else None
 
-    async def stop_tracking(self) -> None:
+    def tracking(self) -> bool:
+        return self._store.get(("mount", "tracking")) is True
+
+    async def stop_tracking(self, *, stay: bool = False) -> str | None:
+        if stay:
+            self._gave_up_guiding, self._guide_again = True, None
         mount = self._mount()
         try:
             await mount.set_tracking(False, job=self._context.id)
         except ResourceBusyError:
             await mount.set_tracking(False)  # paused: the sequence lent the mount
+        if not stay:
+            return None
+        # PHD2 would push a mount that stands still after stars that leave.
+        if self._guide_start is not None:
+            # Not ``guiding.stop``, which cancels the job that starts it: the sequence.
+            self._guide_start.cancel()
+            return None
+        try:
+            await self._stop_guiding()
+        except Exception as e:
+            log.warning("PHD2 did not stop: %s", str(e) or type(e).__name__)
+            return f"guiding goes on: {str(e) or 'PHD2 does not answer'}"
+        return None
 
     async def _center(self, action: Center, aim: tuple[float, float]) -> dict[str, Json]:
         """Centre ``aim`` (3.3's centring); how many frames it took and how far it was."""
@@ -630,7 +753,7 @@ class RigExecutor:
         mount points; named after the last go to, or the object nearest it."""
         parts = self._parts
         ra = dec = None
-        radius = 0.5
+        radius = NEAR
         solved_here = False
         if parts.pointing is not None:
             try:
@@ -662,6 +785,20 @@ class RigExecutor:
                     name = await anyio.to_thread.run_sync(framing.nearest, ra, dec, radius)
             name = name or goto
         return {"name": name or UNTITLED, "ra": ra, "dec": dec}
+
+    async def _as_it_points(self) -> dict[str, Json]:
+        """Where the mount points, without solving; nowhere when it does not track, as what
+        is framed then does not follow the sky (nor is there a meridian to flip at)."""
+        framing = self._parts.framing
+        if framing is None:
+            return {"name": UNTITLED, "ra": None, "dec": None}
+        name = framing.last_goto()
+        at = framing.position()
+        if at is None or not self.tracking():
+            return {"name": name or UNTITLED, "ra": None, "dec": None}
+        if name is None:
+            name = await anyio.to_thread.run_sync(framing.nearest, at.ra, at.dec, NEAR)
+        return {"name": name or UNTITLED, "ra": at.ra, "dec": at.dec}
 
     async def flats(self, action: Flats, kept: FlatKept) -> dict[str, Json]:
         with self._blamed(), _classified(_role(action)):

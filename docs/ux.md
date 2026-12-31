@@ -293,6 +293,8 @@ Session: the night's frames (phase 2 field test):
 - The night's zip is the screen's primary action and says its size before it
   starts (a night is several GB); each group and each frame has its own download.
   Downloads are plain links, so the phone's browser keeps and shows them.
+- A timelapse's video is a row of its own ("Timelapse video"), outside the night's count
+  and exposure; its entry plays it in the browser or downloads it.
 - Tapping a group lists only its frames. A frame whose drive is not connected is
   dimmed, without a download, under a banner naming the drive.
 - Only the owner's devices list frames.
@@ -642,12 +644,16 @@ Sequences:
   (Light, Dark, Bias, Flat), a filter (lights and flats), an exposure (bias take the
   camera's shortest; flats find theirs from the last frame's level, or take a fixed
   one), frames, gain, offset, binning, and a temperature when cooling is per group.
+  Lights also take a delay between frames and a Timelapse switch: no stack, solving,
+  centring, dither or autofocus between frames. With it, Make a video (on) and its
+  speed in frames per second (30), with how long the video will last.
   Groups are taken in their order, each to its last frame; the night's end (dawn,
   the minimum altitude) can cut the lights short, leaving later light groups with
   fewer frames or none. When the run starts it
   solves what is framed (or takes where the mount points) and names it after the
   last go to or the catalog object nearest it: the target of the flip, the centring
-  and the altitude.
+  and the altitude. A timelapse does not solve: it takes where the mount points, or nowhere
+  when it is still, and the first lights after it solve.
 - Whenever the kind of frames changes between lights, darks and bias (covered) and
   flats (a panel), and before the first group when it is not lights, the run stops
   and asks: a dialog on any screen of the owner's devices ("Cover the telescope",
@@ -667,8 +673,10 @@ Sequences:
   frame or now, each with the end or leaving the rig as it is).
 - The widget: the state (Ready, Running, Waiting for you, Paused…, Completed), what
   is framed, each group with its frames done and a bar (the current one marked),
-  the frame in progress with its countdown or what the run is doing, the time left
-  and when it ends, the three latest events, and Configure the sequence.
+  the frame in progress with its countdown or what the run is doing, the time to the
+  next frame during a delay (in the status bar too), the time left and when it ends,
+  a timelapse's video as it is made (or that it waits for its drive), then the link to
+  download it; those that could not be made, with the reason, Try again and Discard; the three latest events, and Configure the sequence.
 - Configure the sequence (`#/sequence/edit`): the saved sequences when there are
   several (the one shown is the running one, else the one chosen last on this
   device), New sequence, the name, the groups (a sheet each; up and down to reorder),
@@ -676,7 +684,7 @@ Sequences:
   lack in the library and the sequence does not plan), the prompts the run will
   make, the estimates; Advanced: minutes past the meridian, the
   steps, delete.
-- Each group of lights keeps its live stacks (`<night>/Stack/…`); each group of
+- Each group of lights, timelapses apart, keeps its live stacks (`<night>/Stack/…`); each group of
   darks, bias or flats its master (`<night>/Master/`, flats by filter): the median in
   the sensor's own pixels, 16 bits, flats not bias-subtracted.
 

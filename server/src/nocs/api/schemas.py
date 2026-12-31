@@ -156,9 +156,18 @@ class EquipmentState(StateModel):
 
 type FrameTypeName = Literal["light", "dark", "bias", "flat"]
 type SavedFrameTypeName = Literal[
-    "light", "dark", "bias", "flat", "stack", "master_dark", "master_bias", "master_flat"
+    "light",
+    "dark",
+    "bias",
+    "flat",
+    "stack",
+    "timelapse",
+    "master_dark",
+    "master_bias",
+    "master_flat",
 ]
-"""What a saved frame can be: a camera's frame types, and live stacks (ADR 0039)."""
+"""What a saved frame can be: a camera's frame types, live stacks, timelapse videos and
+masters."""
 type JobStateName = Literal["running", "succeeded", "failed", "cancelled"]
 
 
@@ -1336,11 +1345,15 @@ class SequencePlanRow(StateModel):
         description="Frames taken; flats whose exposure is found count only once done "
         "(`flats` has them as they come)."
     )
+    delay: float = Field(
+        default=0, description="Seconds from a frame's exposure to the next one's, at least."
+    )
 
 
 class SequencePlan(StateModel):
     target: str | None = Field(description="What the frames are named after, once known.")
     frame_type: Literal["light", "dark", "flat", "bias"]
+    timelapse: bool = Field(default=False, description="Lights that are not stacked.")
     rows: list[SequencePlanRow]
 
 
@@ -1365,6 +1378,11 @@ class SequenceRun(StateModel):
     )
     outcome: Literal["completed", "stopped", "failed"] | None
     error: str | None
+    next_frame: str | None = Field(
+        default=None,
+        description="When the next frame starts, while it waits for its group's delay; UTC, "
+        "ISO 8601.",
+    )
     prompt: Literal["light", "dark", "flat"] | None = Field(
         description="The run waits (paused) until the user readies the rig for these frames: "
         "uncovered, covered (darks and bias), on a panel."
@@ -1430,6 +1448,42 @@ class SequenceState(StateModel):
         description="Id of the sequence a restart interrupted, while NOCS waits for the rig to go"
         " on with it; None: none.",
     )
+
+
+class TimelapseBuild(StateModel):
+    target: str | None
+    frames: int
+    progress: float = Field(description="0..1.")
+
+
+class TimelapseVideo(StateModel):
+    target: str | None
+    frames: int
+    asked: int = Field(description="Frames taken: more than ``frames`` when some were left out.")
+    fps: int
+    frame_id: int = Field(description="Its id in the catalog, as a frame's.")
+    path: str = Field(description="Below <destination>/NOCS/.")
+    url: str = Field(description="Download URL.")
+    size: int
+    time: str = Field(description="When it was done; UTC, ISO 8601.")
+
+
+class TimelapseFailure(StateModel):
+    id: str = Field(description="To try it again or discard it (``/api/timelapse/{id}``).")
+    target: str | None
+    frames: int
+    message: str = Field(description="Why it could not be made.")
+    time: str | None = Field(description="UTC, ISO 8601.")
+
+
+class TimelapseState(StateModel):
+    """The videos of the sequences' timelapses, made in the background."""
+
+    building: TimelapseBuild | None
+    waiting: int = Field(description="Videos to make besides that one.")
+    away: str | None = Field(description="Why one of those cannot be made now: its drive is away.")
+    last: TimelapseVideo | None = Field(description="The latest made since nocsd started.")
+    failed: list[TimelapseFailure] = Field(description="Kept until tried again or discarded.")
 
 
 class FlatFilterState(StateModel):
@@ -1728,6 +1782,7 @@ class AppState(StateModel):
     guiding: GuidingState | None = None
     system: SystemState | None = None
     sequence: SequenceState | None = None
+    timelapse: TimelapseState | None = None
     gps: GpsState | None = None
     sites: SitesState | None = None
     updates: UpdatesState | None = Field(
@@ -2475,6 +2530,9 @@ class FrameRecord(WireModel):
     url: str = Field(description="Download URL.")
     image_url: str | None = Field(
         default=None, description="A live stack's stretched JPEG (ADR 0039); None for others."
+    )
+    video_url: str | None = Field(
+        default=None, description="A timelapse's video, to play in the browser."
     )
     camera: str
     profile: str | None

@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Jorge Valencia <jorjazo@gmail.com>
 Installed-Size: @SIZE@
-Depends: indi-bin (>= 2.0), systemd, init-system-helpers
+Depends: indi-bin (>= 2.0), ffmpeg, systemd, init-system-helpers
 Recommends: indi-3rdparty-drivers, phd2, xvfb
 Section: science
 Priority: optional

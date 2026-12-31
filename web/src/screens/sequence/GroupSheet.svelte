@@ -1,7 +1,8 @@
 <script lang="ts">
   // One group of a sequence: what kind of frames, the filter, the exposure (found for
   // flats, the camera's shortest for bias), how many, and the camera settings it
-  // takes (empty: as the camera is set). Its temperature when cooling is per group.
+  // takes (empty: as the camera is set). Its temperature when cooling is per group. Lights
+  // may wait between frames, and be a timelapse.
   // Edits apply as they are made.
   import { untrack } from "svelte";
   import Button from "../../components/Button.svelte";
@@ -11,10 +12,10 @@
   import Sheet from "../../components/Sheet.svelte";
   import Stepper from "../../components/Stepper.svelte";
   import Toggle from "../../components/Toggle.svelte";
-  import { formatPlain } from "../../lib/format";
+  import { formatPlain, formatSeconds } from "../../lib/format";
   import { i18n } from "../../lib/i18n";
   import { live } from "../../lib/live.svelte";
-  import { DEFAULT_EXPOSURE, fitGroup, type FrameKind } from "../../lib/sequence";
+  import { DEFAULT_EXPOSURE, DEFAULT_FPS, fitGroup, videoSeconds, type FrameKind } from "../../lib/sequence";
   import type { Group } from "../../lib/types";
 
   let {
@@ -48,6 +49,8 @@
   let gain: number | null = $state(initial.gain ?? null);
   let offset: number | null = $state(initial.offset ?? null);
   let temperature: number | null = $state(initial.temperature ?? null);
+  let delay: number | null = $state(initial.delay || null);
+  let fps: number | null = $state(initial.timelapse?.fps ?? DEFAULT_FPS);
   const kind = $derived(group.frame_type ?? "light");
   const auto = $derived(kind === "flat" && group.exposure == null);
   const filtered = $derived(kind === "light" || kind === "flat");
@@ -57,6 +60,12 @@
   });
   $effect(() => {
     if (count !== null) group.count = kind === "flat" && auto ? Math.min(count, 200) : count;
+  });
+  $effect(() => {
+    if (kind === "light") group.delay = delay ?? 0;
+  });
+  $effect(() => {
+    if (group.timelapse && fps !== null) group.timelapse.fps = fps;
   });
   $effect(() => {
     group.gain = gain;
@@ -109,6 +118,30 @@
       <NumberField label={s.row.exposure} bind:value={exposure} min={0.001} max={7200} unit="s" />
     {/if}
     <Stepper label={s.row.count} bind:value={count} min={1} max={auto ? 200 : 10000} />
+    {#if kind === "light"}
+      <NumberField label={s.row.delay} bind:value={delay} min={0} max={86400} unit="s" hint={s.row.delayHint} />
+      <Toggle
+        label={s.timelapse}
+        hint={s.row.timelapseHint}
+        checked={!!group.timelapse}
+        onchange={(on) => (group.timelapse = on ? { video: true, fps: fps ?? DEFAULT_FPS } : null)} />
+      {#if group.timelapse}
+        <Toggle
+          label={s.row.video}
+          hint={s.row.videoHint}
+          checked={group.timelapse.video !== false}
+          onchange={(on) => group.timelapse && (group.timelapse.video = on)} />
+        {#if group.timelapse.video !== false}
+          <Stepper
+            label={s.row.fps}
+            bind:value={fps}
+            min={1}
+            max={60}
+            unit="fps"
+            hint={s.row.videoLasts(formatSeconds(Math.round(videoSeconds(group.count, group.timelapse.fps) * 10) / 10, i18n.locale))} />
+        {/if}
+      {/if}
+    {/if}
     {#if perGroupCooling}
       <NumberField label={s.row.temperature} bind:value={temperature} min={-60} max={40} unit="°C" hint={s.row.temperatureHint} />
     {/if}

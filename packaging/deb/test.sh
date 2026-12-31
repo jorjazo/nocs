@@ -34,7 +34,8 @@ RUN apt-get update \
 COPY *.deb /debs/
 COPY appliance/ /debs/appliance/
 # Without systemd running, the package enables nocsd but starts nothing.
-RUN apt-get install -y /debs/*.deb phd2 xvfb
+# Again: Docker may have the layer above cached, with an index out of date.
+RUN apt-get update && apt-get install -y /debs/*.deb phd2 xvfb
 # Docker's images forbid starting services (exit 101); a real system does not.
 RUN rm /usr/sbin/policy-rc.d
 CMD ["/sbin/init"]

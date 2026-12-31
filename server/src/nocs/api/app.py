@@ -84,6 +84,7 @@ from nocs.api.solver import align_router, saved_frames_router, solver_router
 from nocs.api.stacking import stacking_router
 from nocs.api.system import system_router
 from nocs.api.targets import targets_router
+from nocs.api.timelapse import timelapse_router
 from nocs.api.tour import tour_router
 from nocs.api.video import video_router
 from nocs.api.visit import visit_router
@@ -172,6 +173,7 @@ from nocs.system.client import HelperUnavailableError
 from nocs.system.protocol import HelperError
 from nocs.targets import TargetCatalog, bundled_catalog, loaded_catalog
 from nocs.targets.catalog import separation
+from nocs.timelapse import TimelapseService
 from nocs.tour import TourService
 from nocs.video import VideoService
 
@@ -223,6 +225,10 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     def storage() -> StorageService:
         assert services.storage is not None
         return services.storage
+
+    def timelapse() -> TimelapseService:
+        assert services.timelapse is not None
+        return services.timelapse
 
     def stacking() -> LiveStackService:
         assert services.stacking is not None
@@ -372,6 +378,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             stacking=services.stacking,
             masters=services.masters,
             framing=Framing(),
+            videos=services.timelapse,
         )
 
     def sequence_place() -> Place | None:
@@ -610,6 +617,9 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
         )
         await anyio.to_thread.run_sync(services.pictures.clear)
         services.masters = GroupMasterService(store, services.worker, storage, settings.data_dir)
+        services.timelapse = TimelapseService(
+            store, services.worker, storage, settings.data_dir, now=services.clock.now
+        )
         services.flats = FlatsService(
             store,
             services.jobs,
@@ -652,6 +662,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
         task = asyncio.create_task(bridge.run(), name="indi-bridge")
         guiding_task = asyncio.create_task(services.guiding.run(), name="phd2")
         stacking_task = asyncio.create_task(services.stacking.run(), name="live-stack")
+        timelapse_task = asyncio.create_task(services.timelapse.run(), name="timelapse")
         system_task = asyncio.create_task(services.system.run(), name="nocs-system")
         tailscale_task = asyncio.create_task(tailscale.run(), name="tailscale")
         time_keeper = TimeKeeper(
@@ -687,9 +698,12 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
             # and a stack saved twice.
             with contextlib.suppress(Exception):
                 await stacking().close()
+            with contextlib.suppress(Exception):
+                await timelapse().close()
             for background in (
                 preparation_task,
                 stacking_task,
+                timelapse_task,
                 recovery_task,
                 watchdog_task,
                 gps_task,
@@ -767,6 +781,7 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
     )
     app.include_router(visit_router(pictures, video))
     app.include_router(stacking_router(stacking, storage))
+    app.include_router(timelapse_router(timelapse))
     app.include_router(video_router(video, lambda: explore_allowed("Video")))
 
     @app.get("/api/autofocus/runs")
@@ -1091,7 +1106,19 @@ def create_app(settings: Settings, store: StateStore | None = None) -> FastAPI:
         with _catalog_errors():
             _, path = await anyio.to_thread.run_sync(storage().frame_file, frame_id)
         # Starlette answers range requests, so interrupted downloads can resume.
-        return FileResponse(path, media_type="application/fits", filename=path.name)
+        media_type = "video/mp4" if path.suffix == ".mp4" else "application/fits"
+        return FileResponse(path, media_type=media_type, filename=path.name)
+
+    @app.get("/api/frames/{frame_id}/video")
+    async def frame_video(frame_id: int) -> FileResponse:  # pyright: ignore[reportUnusedFunction]
+        """A timelapse's video, to play in the browser rather than download."""
+        with _catalog_errors():
+            row, path = await anyio.to_thread.run_sync(storage().frame_file, frame_id)
+            if row.frame_type != "timelapse":
+                raise KeyError(frame_id)
+        return FileResponse(
+            path, media_type="video/mp4", filename=path.name, content_disposition_type="inline"
+        )
 
     @app.get("/api/nights/{night_id}/zip")
     async def night_zip(  # pyright: ignore[reportUnusedFunction]
@@ -1233,6 +1260,7 @@ class _Services:
     sites: SiteService | None = None
     stacking: LiveStackService | None = None
     masters: GroupMasterService | None = None
+    timelapse: TimelapseService | None = None
     video: VideoService | None = None
 
 
@@ -1325,7 +1353,8 @@ def _night_info(row: NightRow) -> NightInfo:
         site=row.site,
         first_frame=row.first_frame,
         last_frame=row.last_frame,
-        frames=sum(g.frames for g in groups),
+        # Stacks and videos are made of the others.
+        frames=sum(g.frames for g in groups if g.frame_type not in ("stack", "timelapse")),
         size=sum(g.size for g in groups),
         groups=groups,
         zip_url=f"/api/nights/{row.id}/zip",
@@ -1348,6 +1377,7 @@ def _frame_record(frame: Located) -> FrameRecord:
         available=frame.path is not None,
         url=f"/api/frames/{row.id}/file",
         image_url=f"/api/frames/{row.id}/image" if row.frame_type == "stack" else None,
+        video_url=f"/api/frames/{row.id}/video" if row.frame_type == "timelapse" else None,
         camera=row.camera,
         profile=row.profile,
         gain=row.gain,

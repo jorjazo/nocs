@@ -36,9 +36,10 @@ from typing import TYPE_CHECKING
 # The module, not its names: nocs.stacking.stack imports nocs.imaging.pipeline, whose
 # package imports this module, so its names may not exist yet when this runs.
 from nocs.calibration import master as group_master
-from nocs.imaging import disc, pipeline
+from nocs.imaging import disc, movie, pipeline
 from nocs.imaging.disc import Disc
-from nocs.imaging.pipeline import FrameAnalysis, StarMetrics
+from nocs.imaging.movie import Measured
+from nocs.imaging.pipeline import FrameAnalysis, StarMetrics, Stretch
 from nocs.stacking import masters, stack
 
 if TYPE_CHECKING:
@@ -138,6 +139,14 @@ class ImageWorker:
         except BrokenProcessPool:
             self._died()
             raise
+
+    async def movie_measure(self, fits_path: str) -> Measured:
+        """A timelapse's frame, measured for its video (``movie.measure``)."""
+        return await self._run(functools.partial(movie.measure, fits_path))
+
+    async def movie_picture(self, fits_path: str, stretch: tuple[Stretch, ...]) -> bytes:
+        """A timelapse's frame as a JPEG for its video (``movie.picture``)."""
+        return await self._run(functools.partial(movie.picture, fits_path, stretch))
 
     async def disc(self, fits_path: str, bayer: str | None, radius: float) -> Disc:
         """Where the Sun's or the Moon's disc is in a frame (``disc.find_disc``)."""

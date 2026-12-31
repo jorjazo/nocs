@@ -85,6 +85,8 @@ class CalibrationService:
         planned: list[tuple[Group, float | None, str | None]] = []
         if template is not None:
             for group in template.groups:
+                if group.timelapse is not None:
+                    continue  # its video is made of the frames as they are
                 temperature = {
                     "off": None,
                     "global": template.temperature,
@@ -93,6 +95,8 @@ class CalibrationService:
                 planned.append((group, temperature, None))
         else:
             for _, plan, target in plans(sequence):
+                if plan.timelapse is not None:
+                    continue
                 for row in plan.rows:
                     group = Group(
                         frame_type=plan.frame_type,

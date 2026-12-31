@@ -136,6 +136,10 @@ through each filter, then darks, bias and flats if you want them (**Configure** 
 or **Add missing calibration**). It flips at the meridian, focuses and guides as you
 set, keeps each group's stack (lights) or master (darks, bias, flats), and stops to ask
 you to cover the telescope or put the flat panel on when the kind of frames changes.
+A group of lights can wait between its frames (**Delay between frames**) and can be a
+**Timelapse**: the frames are saved without stacking, solving or centring, and at the end
+NOCS makes a video of them in the background, which you download from Sequences or watch
+from **Session**. Leave the mount tracking to follow an object, or still to see the sky turn.
 **Plan** is for nights you know what you want: add your targets (from the catalog,
 by coordinates, or from one of your frames), give each its lines of lights, and order
 them by priority. Started, it takes the first target that is up with frames left,

@@ -8,14 +8,17 @@ import {
   focusReason,
   frameLabel,
   freeId,
+  groupSeconds,
   isActive,
   newGroup,
   newTemplate,
   nextFilter,
+  nextFrameIn,
   prompts,
   runProgress,
   sequenceId,
   triggerDue,
+  videoSeconds,
   workingView,
 } from "./sequence.ts";
 import type { SequenceRun } from "./types.ts";
@@ -149,4 +152,31 @@ test("a frame's label names its filter, or only its number without one", () => {
   assert.equal(frameLabel({ filter: null, done: 5, count: 20 }), "#5");
   assert.equal(frameLabel({ filter: "", done: 5 }), "#5");
   assert.equal(frameLabel({ filter: "L" }), "L");
+});
+
+test("a delay counts once it is longer than what a frame costs anyway", () => {
+  const group = { frame_type: "light" as const, exposure: 10, count: 10 };
+  assert.equal(groupSeconds(group), 130);
+  assert.equal(groupSeconds({ ...group, delay: 2 }), 130);
+  assert.equal(groupSeconds({ ...group, delay: 20 }), 300);
+  assert.equal(videoSeconds(500, null), 500 / 30);
+  assert.equal(videoSeconds(500, 25), 20);
+});
+
+test("only lights are a timelapse", () => {
+  const lapse = { exposure: 10, count: 5, delay: 20, timelapse: { video: true, fps: 30 } };
+  assert.deepEqual(fitGroup({ frame_type: "light", ...lapse }).timelapse, lapse.timelapse);
+  const dark = fitGroup({ frame_type: "dark", ...lapse });
+  assert.equal(dark.delay, 0);
+  assert.equal(dark.timelapse, null);
+});
+
+test("a run says when its next frame comes, and how long its delays take", () => {
+  const plan = { target: null, frame_type: "light" as const, timelapse: true, rows: [{ filter: null, exposure: 10, delay: 50, count: 4, done: 1 }] };
+  const run = { current: "targets.0.1", next_frame: "2026-12-30T01:00:30.000+00:00", plans: { "targets.0.1": plan } } as unknown as SequenceRun;
+  assert.equal(nextFrameIn(run, Date.parse("2026-12-30T01:00:07.500Z")), 23);
+  assert.equal(nextFrameIn(run, Date.parse("2026-12-30T01:01:00Z")), 0);
+  assert.equal(nextFrameIn({ ...run, next_frame: null }, 0), null);
+  assert.equal(runProgress(run).left, 3 * 60);
+  assert.equal(currentRow(run)?.timelapse, true);
 });
