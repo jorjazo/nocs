@@ -3,9 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from weakref import WeakKeyDictionary
 
 from nocs.devices.base import DEFAULT_TIMEOUT, Device, DeviceError, DeviceInterface
-from nocs.indi import Property, PropertyState
+from nocs.indi import IndiClient, Property, PropertyState
 
 SLEW_TIMEOUT = 300.0
 MOTION_TIMEOUT = 2.0
@@ -102,6 +103,18 @@ _AXES: dict[str, tuple[str, dict[Direction, str]]] = {
     "we": ("TELESCOPE_MOTION_WE", {Direction.WEST: "MOTION_WEST", Direction.EAST: "MOTION_EAST"}),
 }
 
+_OPPOSITE = {
+    Direction.NORTH: Direction.SOUTH,
+    Direction.SOUTH: Direction.NORTH,
+    Direction.WEST: Direction.EAST,
+    Direction.EAST: Direction.WEST,
+}
+
+_ZWO_MODELS = ("AM3", "AM5", "AM7")
+
+_crossed: WeakKeyDictionary[IndiClient, dict[tuple[str, str], bool]] = WeakKeyDictionary()
+"""Whether each axis (device, axis) in motion was started by its opposite switch."""
+
 
 class Mount(Device):
     INTERFACE = DeviceInterface.TELESCOPE
@@ -190,8 +203,41 @@ class Mount(Device):
                 prop = self.prop(name)
                 for direction, element in elements.items():
                     if element in prop.elements and prop.switch(element):
-                        found[axis] = direction
+                        crossed = self._started_crossed.get((self.name, axis))
+                        if crossed is None:
+                            crossed = self._crosses(axis)
+                        found[axis] = _OPPOSITE[direction] if crossed else direction
         return Motion(found["ns"], found["we"])
+
+    @property
+    def _started_crossed(self) -> dict[tuple[str, str], bool]:
+        return _crossed.setdefault(self.client, {})
+
+    def _crosses(self, axis: str) -> bool:
+        """Whether the mount moves the opposite way to the one its driver is asked for.
+
+        ZWO's mounts turn their motors the same way whatever the sky does: asked for west
+        they go east in the southern hemisphere, and asked for north they go south while
+        on the west side of the pier, in both hemispheres. Measured on an AM5N (firmware
+        1.7.7) and an AM7 (1.8.6); the AM3, with the same driver, is taken to do the same.
+        """
+        if not self.has("MOUNT_FIRMWARE"):
+            return False
+        firmware = self.prop("MOUNT_FIRMWARE")
+        if "MODEL" not in firmware.elements or not firmware.text("MODEL").startswith(_ZWO_MODELS):
+            return False
+        if axis == "we":
+            location = self.location
+            crosses = location is not None and location.latitude < 0
+        else:
+            crosses = self.pier_side is PierSide.WEST
+        # The driver's own switch to reverse an axis, which someone may have set for this.
+        reverse = f"REVERSE_{axis.upper()}"
+        if self.has("TELESCOPE_REVERSE_MOTION"):
+            prop = self.prop("TELESCOPE_REVERSE_MOTION")
+            if reverse in prop.elements and prop.switch(reverse):
+                return not crosses
+        return crosses
 
     @property
     def slew_rates(self) -> list[str]:
@@ -422,8 +468,17 @@ class Mount(Device):
 
     async def _axis(self, axis: str, direction: Direction | None, timeout: float) -> None:
         name, elements = _AXES[axis]
+        wanted = direction
+        if direction is None:
+            self._started_crossed.pop((self.name, axis), None)
+        else:
+            # Kept until it stops: held past the pole, an axis changes the pier side, and
+            # reading it the other way then would turn the mount back.
+            crossed = self._crosses(axis)
+            self._started_crossed[self.name, axis] = crossed
+            wanted = _OPPOSITE[direction] if crossed else direction
         values: dict[str, str | float | bool] = {
-            element: d == direction for d, element in elements.items()
+            element: d == wanted for d, element in elements.items()
         }
         # Drivers answer a start with Busy, a stop with Idle, and a start they refuse
         # (parked, limits) with Idle or Alert.
@@ -433,10 +488,10 @@ class Mount(Device):
             timeout=timeout,
             accept=frozenset({PropertyState.OK, PropertyState.BUSY, PropertyState.IDLE}),
         )
-        if direction is None:
+        if wanted is None:
             if _on(prop) is not None:
                 raise DeviceError(f"{self.name} did not stop moving {axis.upper()}")
-        elif not prop.switch(elements[direction]) or prop.state is not PropertyState.BUSY:
+        elif not prop.switch(elements[wanted]) or prop.state is not PropertyState.BUSY:
             detail = f": {prop.message}" if prop.message else ""
             raise DeviceError(f"{self.name} refused to move {direction}{detail}")
 
